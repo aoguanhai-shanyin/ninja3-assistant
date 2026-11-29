@@ -17,6 +17,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     private long generation, nextTap, lastKnown;
     private bool createSent, roomKnown, fought, leaving, settled;
     private bool rosterSeen, invitedThisRoom;
+    private bool rewardPending;
     private int pages;
 
     public Task Completion => completion.Task;
@@ -90,14 +91,22 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         bool Act(OcrQueue.Word[] words)
         {
             OcrLabels.Hit? Find(string pattern, Rect area) => OcrLabels.FindStable(words, evidence, bgra, pattern, area);
+            if (rewardPending && Find("恭喜获得|奖励领取成功", new(360, 30, 560, 345)) is not null &&
+                Tap(Find("确定|确认", new(400, 460, 480, 240))?.Center ??
+                    navigation.ReadUpright(frame, rgba).ConfirmResult, 1000))
+            {
+                rewardPending = false;
+                CompletedForDay = leaving = true;
+                status("家族首领奖励已领取。");
+                return true;
+            }
             if (Find("确定离开队伍", new(495, 317, 301, 100)) is not null &&
                 Tap(Find("^确定$", new(702, 466, 217, 116))?.Center)) return true;
             if (fought && Find("挑战成功|挑战失败|战斗胜利|本次对(?i:boss)造成伤害|家族首领", new(275, 5, 720, 357)) is { } result &&
                 Tap(Find("^确定$", new(455, 505, 714, 207))?.Center, 1000))
             {
-                CompletedForDay |= result.Text is "挑战成功" or "战斗胜利";
                 leaving = settled = true;
-                status(CompletedForDay ? "家族首领成功结算。" : "家族首领已确认本局结算。");
+                status(result.Text is "挑战成功" or "战斗胜利" ? "家族首领成功结算，返回检查奖励。" : "家族首领已确认本局结算。");
                 return true;
             }
             if (Find("家族(?i:boss)|家族首领", new(100, 6, 211, 78)) is not null &&
@@ -123,10 +132,25 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                     return Tap(new(empty.Center.X, 338));
                 return true;
             }
-            if (Find("家族首领", new(107, 4, 288, 75)) is not null && Find("切换|创建队伍|打败这个", new(18, 346, 852, 328)) is not null)
+            if (Find("家族首领", new(100, 4, 300, 80)) is not null)
             {
-                if (Find("今日奖励已领取|已击败|首领已被击败", new(502, 327, 343, 97)) is not null)
+                if (Find("奖励已领取|已领取奖励|今日已领取", new(105, 275, 1090, 430)) is not null)
+                {
+                    if (rewardPending) status("家族首领奖励已领取。");
+                    rewardPending = false;
                     CompletedForDay = leaving = true;
+                    return Tap(new(65, 40));
+                }
+                Rect rewardStatus = new(105, 120, 1090, 530);
+                bool canClaim = Find("可以领取奖励", rewardStatus) is not null;
+                if ((canClaim || Find("(?:已打败|已击败)(?i:boss)", rewardStatus) is not null) &&
+                    FindRewardButton(words, evidence, bgra, rgba) is { } claim)
+                {
+                    if (Tap(claim, 1250)) rewardPending = true;
+                    return true;
+                }
+                if (canClaim) return false; // A label or color miss must not leave a claimable page.
+                if (Find("切换|创建队伍|打败这个", new(18, 346, 852, 358)) is null) return false;
                 if (guest || leaving || createSent)
                 {
                     leaving = true;
@@ -147,6 +171,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                 if (leaving || guest)
                 {
                     if (!guest && !settled && !CompletedForDay) status("家族首领本轮未凑齐队伍，15 分钟后复查。");
+                    else if (!guest && !CompletedForDay) status("家族首领奖励尚未确认领取，15 分钟后复查。");
                     completion.TrySetResult();
                     return true;
                 }
@@ -191,6 +216,21 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             lastKnown = now;
             return true;
         }
+    }
+
+    internal static ScreenPoint? FindRewardButton(OcrQueue.Word[] words, Mat evidence, Mat bgra, Mat rgba)
+    {
+        // The same phrase appears as a status hint. Only a stable label between the
+        // two yellow edges of the actual button is clickable.
+        foreach (var hit in OcrLabels.Find(words, "领取奖励", new(100, 350, 1120, 356)))
+        {
+            int margin = Math.Max(4, hit.Bounds.Height / 2);
+            if (FamilyWarScreen.Yellow(rgba, hit.Bounds.Left - margin, hit.Center.Y) &&
+                FamilyWarScreen.Yellow(rgba, hit.Bounds.Right + margin, hit.Center.Y) &&
+                OcrLabels.SameGlyphs(evidence, bgra, hit.Bounds, dark: true))
+                return hit.Center;
+        }
+        return null;
     }
 
     public void Dispose()

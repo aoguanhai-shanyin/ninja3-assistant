@@ -87,6 +87,7 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
     {
         VerifyRosterScrollPosition();
         VerifyFamilyWarRules();
+        VerifyFamilyBossRewardButton();
         await SlowSdk();
         await ExpiryAtSdkBoundary();
         await VerifyAdditionalWeapon();
@@ -171,6 +172,23 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
             !FamilyWarSchedule.CanFill(false, 5, true, false) &&
             !FamilyWarSchedule.CanFill(true, null, true, false),
             "battlefield autofill must independently respect its switch, occupancy, and last five seconds");
+    }
+
+    private static void VerifyFamilyBossRewardButton()
+    {
+        OcrQueue.Word[] words = [new("可以领取奖励", 651, 465, 118, 22), new("领取奖励", 438, 591, 73, 23)];
+        using var rgba = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, new Scalar(21, 35, 59, 255));
+        Cv2.Rectangle(rgba, new Rect(411, 582, 126, 41), new Scalar(252, 209, 81, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(455, 596, 32, 12), new Scalar(65, 43, 19, 255), -1);
+        using var evidence = rgba.CvtColor(ColorConversionCodes.RGBA2BGRA);
+        using var current = evidence.Clone();
+        Check(FamilyBoss.FindRewardButton(words, evidence, current, rgba) == new ScreenPoint(474, 602),
+            "the family boss reward hint must not displace the usable button");
+        Check(FamilyBoss.FindRewardButton(words[..1], evidence, current, rgba) is null,
+            "a family boss reward hint alone must not send a click");
+        Cv2.Rectangle(rgba, new Rect(410, 582, 127, 41), Scalar.Gray, -1);
+        Check(FamilyBoss.FindRewardButton(words, evidence, current, rgba) is null,
+            "a disabled family boss reward button must not send a click");
     }
 
     private static async Task VerifyOcrRequestLifecycle()
