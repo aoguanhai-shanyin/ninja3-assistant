@@ -18,6 +18,8 @@ __pycache__/
 dist/
 winui/bin/
 winui/obj/
+worker/bin/
+worker/obj/
 data/
 tests/fixtures/
 configs/*

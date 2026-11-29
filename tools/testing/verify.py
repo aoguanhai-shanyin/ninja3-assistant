@@ -1,4 +1,5 @@
 """Build and run the asset-free Windows verification checks."""
+import argparse
 import subprocess
 import sys
 
@@ -10,8 +11,20 @@ def main():
         sys.exit('verify requires Windows. Run python -m tools.testing.run_portable_tests for the Python-only suite.')
 
     root = project_root()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--dotnet', default='dotnet', help='Path to the .NET 11 SDK executable')
+    args = parser.parse_args()
+    worker = root / 'build' / 'core-worker'
     steps = (
         ('Compile NinjaTouch', ['cmd.exe', '/d', '/c', r'native_touch\build.cmd']),
+        ('Publish frame Worker', [args.dotnet, 'publish', 'worker/Ninja3Worker.csproj', '-c', 'Release',
+                                  '-o', str(worker)]),
+        ('Frame-loop and SDK timing regression', [str(worker / 'Ninja3Worker.exe'), '--mode', 'verify']),
+        ('Slow control reader regression', [str(worker / 'Ninja3Worker.exe'), '--mode', 'verify-output']),
+        ('Family abyss schedule, settings and progress', [str(worker / 'Ninja3Worker.exe'),
+                                                        '--mode', 'verify-family-abyss-schedule']),
+        ('Shared SDK capture and touch connection', [sys.executable, '-m', 'tools.testing.verify_sdk_session',
+                                                   '--worker', str(worker / 'Ninja3Worker.exe')]),
         ('Portable regression', [sys.executable, '-m', 'tools.testing.run_portable_tests']),
         ('Native mock regression', [
             sys.executable, '-m', 'unittest',

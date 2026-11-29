@@ -9,7 +9,7 @@ python -m ruff check src tests tools
 python -m tools.testing.verify
 ```
 
-`verify` 使用 Windows C++ Build Tools 编译 NinjaTouch，再运行公开核心测试和原生 mock 回归。Python 核心测试可单独执行 `python -m tools.testing.run_portable_tests`。验证范围见 [tests/README.md](tests/README.md)。
+`verify` 使用 Windows C++ Build Tools 和 .NET 11 SDK 构建原生输入与 Worker，验证帧循环、控制协议、Python 核心与原生 mock。可用 `--dotnet <dotnet.exe>` 指定 SDK。Python 核心测试可单独执行 `python -m tools.testing.run_portable_tests`。验证范围见 [tests/README.md](tests/README.md)。
 
 Git for Windows 可用 `git config --local core.hooksPath .githooks` 启用提交检查。先用 `git config --show-origin --get core.hooksPath` 确认现有设置。钩子检查暂存内容的空白和 Python lint。GitHub Actions 在 push 和 PR 上运行 lint 和 verify。
 

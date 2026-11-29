@@ -1,0 +1,1250 @@
+using OpenCvSharp;
+
+namespace Ninja3Worker;
+
+internal enum GameScene
+{
+    Unknown,
+    NetworkError,
+    Login,
+    Home,
+    Hall,
+    ReverseBountyMenu,
+    BountyMenu,
+    DailyBounty,
+    BountyOrders,
+    BountyTasks,
+    BountyDifficulty,
+    BountyFreeQuota,
+    BountyOwnedOrders,
+    BountyLeaveRoom,
+    BountyDefeat,
+    BountyBoard,
+    TeamInvitation,
+    TeamRoom,
+    TrainingSetup,
+    IntelligenceTasks,
+    IntelligenceLobby,
+    XumiTasks,
+    XumiLobby,
+    XumiSetup,
+    AbyssAdventure,
+    AbyssPreparation,
+    AbyssRewards,
+    Battle,
+    Settlement,
+    MonthlySignIn,
+    Reward,
+    DefaultPreset,
+    Summon,
+    SilverVault,
+    GoldVault,
+    CurseRefinement,
+    FamilyHall,
+    FamilyPrayer,
+    Guide,
+    Anniversary,
+    TenDaySignIn,
+    TenDayRewardDetails,
+    House,
+    Friends,
+    RiceInbox,
+    RankTasks,
+    RankPreview,
+    VillageTrial,
+    PetPatrol,
+    DuelArena,
+    LandladyQuiz,
+    Shop,
+    LimitedShop,
+    DailyShop,
+    BountyShop,
+    ShopPurchase,
+    BattlePass,
+    SquadDeployment,
+    CreativeWorkshop, OniActivity, VillageRewardTooltip, Mailbox
+}
+
+internal enum GameControl
+{
+    Jump,
+    Slide,
+    Refresh,
+    Ready,
+    ConfirmResult,
+    OpenMonthlySignIn,
+    Back,
+    Entry,
+    FreeAttempt,
+    LimitedSignIn,
+    ClaimTraining,
+    OpenGatheringHall,
+    OpenFamilyHall,
+    OpenMail,
+    OpenDuelArena,
+    OpenHouse,
+    OpenNinjaRank,
+    OpenFriends,
+    OpenRiceInbox,
+    OpenShop,
+    OpenDailyShop,
+    OpenBountyShop
+}
+
+internal readonly record struct ScreenPoint(int X, int Y);
+
+internal readonly partial record struct GameScreen(FrameStamp Frame, GameScene Scene,
+    ScreenPoint? Jump = null, ScreenPoint? Slide = null, ScreenPoint? Refresh = null,
+    ScreenPoint? Ready = null, ScreenPoint? ConfirmResult = null, PlayerBody? Player = null,
+    ScreenPoint? OpenMonthlySignIn = null, bool SignInSidebar = false,
+    ScreenPoint? Back = null, ScreenPoint? Entry = null, ScreenPoint? FreeAttempt = null,
+    ScreenPoint? LimitedSignIn = null, ScreenPoint? ClaimTraining = null,
+    ScreenPoint? OpenFriends = null, HayabusaObject[]? Attacks = null, HayabusaAdvice? Advice = null,
+    HayabusaBoard? Formation = null, ScreenPoint? BuyWithNinjaCoins = null,
+    HayabusaDodgeControls? DodgeControls = null, int? RopeHeight = null, RopePosition? PlayerPosition = null,
+    HayabusaFlashResponse? FlashResponse = null, double? PlayerVerticalVelocity = null)
+{
+    public bool Is(GameScene scene) => Scene == scene;
+    public bool IsBountyInviteCheckpoint => Scene is GameScene.Home or GameScene.Hall or GameScene.BountyMenu or
+        GameScene.DailyBounty or GameScene.BountyOrders;
+
+    public bool BrowseHall(TouchLoop touch, bool moveLeft, int distance = 750)
+    {
+        ScreenPoint from = new(moveLeft ? 1050 : 300, 400);
+        return Is(GameScene.Hall) && touch.Swipe(Frame, from, new(from.X + (moveLeft ? -distance : distance), 400),
+            durationMs: 480);
+    }
+
+    public ScreenPoint? Find(GameControl control) => control switch
+    {
+        GameControl.Jump => Jump,
+        GameControl.Slide => Slide,
+        GameControl.Refresh => Refresh,
+        GameControl.Ready => Ready,
+        GameControl.ConfirmResult => ConfirmResult,
+        GameControl.OpenMonthlySignIn => OpenMonthlySignIn,
+        GameControl.Back => Back,
+        GameControl.Entry => Entry,
+        GameControl.FreeAttempt => FreeAttempt,
+        GameControl.LimitedSignIn => LimitedSignIn,
+        GameControl.ClaimTraining => ClaimTraining,
+        _ => FindNavigation(control)
+    };
+
+    public bool Tap(GameControl control, TouchLoop touch, int holdMs = 20)
+    {
+        if (Find(control) is not { } point)
+            return false;
+        return TapAt(point, touch, control == GameControl.Slide ? 1 : 3, holdMs);
+    }
+
+    public bool TapAt(ScreenPoint point, TouchLoop touch, int finger = 3, int holdMs = 20,
+        TaskCompletionSource<bool>? pressed = null, TouchDownTiming? timing = null)
+    {
+        if (holdMs is <= 0 or >= 180)
+            throw new ArgumentOutOfRangeException(nameof(holdMs));
+        long now = Qpc.Now;
+        long expires = Frame.CapturedAt + Qpc.Milliseconds(200);
+        long hold = Qpc.Milliseconds(holdMs);
+        long deadline = Math.Min(expires - hold, now + Qpc.Milliseconds(15));
+        if (deadline < now)
+            return false;
+        return touch.Submit(new(Frame, now, expires, finger, false,
+            [new TouchStep(point.X, point.Y, now, deadline, deadline + hold, true, holdMs)], pressed, timing));
+    }
+}
+
+internal sealed class GameScreenReader : IDisposable
+{
+    private sealed record Template(Mat Image, Rect Search, double Threshold, double? MaxError, Mat? Mask);
+
+    private readonly Dictionary<string, Template> templates = new(StringComparer.Ordinal);
+    private readonly Mat matches = new();
+    private readonly Mat difference = new();
+    private readonly Mat gray = new();
+    private readonly Mat intelligenceEvidence = new();
+    private IntelligenceScreen lastIntelligence;
+    private readonly bool navigation;
+    private readonly bool bossOnly;
+    private readonly HayabusaPlayer? player;
+    private readonly HayabusaObjectModel? attacks;
+    private readonly HayabusaGuidance? guidance;
+    private readonly bool monthly;
+    private readonly bool freeAttempts;
+    private readonly bool limited;
+    private readonly bool house;
+    private readonly bool friends;
+    private readonly bool shops;
+
+    public GameScreenReader(string assets, bool navigation = false, HayabusaPlayer? player = null,
+        bool monthly = false, bool freeAttempts = false, bool limited = false, bool house = false,
+        bool friends = false, bool petPatrol = false, bool village = false, bool shops = false,
+        bool arena = false, bool bountyBoard = false, bool reverseBounty = false, bool dailyBounty = false,
+        HayabusaObjectModel? attacks = null, bool intelligence = false, bool bossOnly = false, bool systemControlsOnly = false,
+        bool mailbox = false, bool regionalChat = false, bool familyBossRoom = false, bool abyssResult = false)
+    {
+        this.navigation = navigation;
+        this.bossOnly = bossOnly;
+        this.player = player;
+        this.attacks = attacks;
+        guidance = attacks is null ? null : new(assets);
+        this.monthly = monthly;
+        this.freeAttempts = monthly || freeAttempts || limited || house || friends || village || shops;
+        this.limited = limited;
+        this.house = house;
+        this.friends = friends;
+        try
+        {
+            if (navigation || systemControlsOnly)
+            {
+                Add("startup-login", new(500, 470, 300, 90), .93, 25);
+                Add("startup-server", new(620, 390, 230, 80), .93, 25);
+                if (systemControlsOnly)
+                {
+                    Add("intelligence/navigation-home", new(730, 570, 270, 135), .94, 28);
+                    Add("intelligence/navigation-home-summon", new(180, 600, 590, 120), .94, 28);
+                    Add("invite-family-boss-title", new(495, 182, 307, 64), .94, 25);
+                    Add("invite-accept", new(680, 475, 260, 110), .92);
+                    Add("invite-decline", new(340, 475, 270, 110), .92);
+                    return;
+                }
+            }
+            Add("training-title", new(80, 0, 240, 110), .95, 25);
+            Add("training-parameters", new(1130, 0, 150, 125), .95, 25);
+            Add("startup-home", new(700, 540, 300, 150), .92, 25);
+            if (regionalChat)
+                Add("regional-boss/home-chat", new(16, 387, 78, 131), .94, 29);
+            if (familyBossRoom)
+            {
+                Add("family-boss/room-title", new(99, 10, 199, 75), .94, 21);
+                Add("family-boss/room-wait", new(1040, 614, 178, 64), .94, 20);
+                Add("family-boss/invite-slot", new(345, 299, 85, 78), .95, 16);
+            }
+            if (abyssResult)
+                Add("abyss/result-continue", new(511, 607, 260, 55), .93, 25);
+            if (mailbox)
+            {
+                Add("daily-cleanup/mail-title", new(584, 65, 117, 60), .94, 26);
+                Add("daily-cleanup/mail-empty", new(110, 380, 214, 90), .93, 27);
+                Add("daily-cleanup/mail-claim", new(977, 561, 178, 68), .93, 27);
+                Add("daily-cleanup/mail-claimed", new(977, 561, 178, 68), .94, 27);
+                Add("daily-cleanup/mail-bulk", new(244, 596, 154, 66), .93, 26);
+                Add("daily-cleanup/mail-no-attachment", new(474, 220, 343, 79), .94, 28);
+                Add("daily-cleanup/mail-payout", new(495, 64, 292, 108), .94, 27);
+                Add("daily-cleanup/mail-confirm", new(577, 606, 122, 75), .94, 26);
+            }
+            Add("battle-slide", new(110, 570, 170, 130), .85);
+            Add("battle-down", new(110, 570, 170, 130), .90);
+            Add("battle-jump", new(1010, 550, 180, 150), .85);
+            if (monthly || this.freeAttempts)
+            {
+                if (monthly)
+                    Add("daily-cleanup/check", new(0, 0, 1, 1), .86);
+                Add("daily-cleanup/monthly-sidebar", new(20, 130, 230, 90), .92, 28);
+                Add("daily-cleanup/monthly", new(130, 20, 970, 205), .92, 28);
+                Add("daily-cleanup/home-monthly", new(10, 150, 93, 250), .92, 28);
+                Add("daily-cleanup/reward-continue", new(500, 640, 300, 75), .92, 28);
+                Add("daily-cleanup/reward", new(300, 0, 600, 180), .92, 28);
+                Add("daily-cleanup/reward-banner", new(500, 50, 290, 125), .94, 28);
+                Add("daily-cleanup/confirm", new(200, 560, 550, 155), .92, 28);
+            }
+            if (navigation || this.freeAttempts)
+            {
+                Add("intelligence/navigation-home", new(730, 570, 270, 135), .94, 28);
+                Add("intelligence/navigation-home-summon", new(180, 600, 590, 120), .94, 28);
+                Add("daily-cleanup/home", new(180, 600, 590, 120), .90, 28);
+            }
+            if (this.freeAttempts)
+            {
+                Add("daily-cleanup/summon", new(0, 0, 220, 110), .92, 28);
+                Add("daily-cleanup/summon-guide", new(620, 220, 200, 80), .94, 28);
+                Add("daily-cleanup/weapon", new(800, 70, 480, 190), .92, 28);
+                Add("daily-cleanup/vault", new(800, 70, 480, 190), .92, 28);
+                Add("daily-cleanup/weapon-entry", new(20, 95, 260, 505), .94, 28);
+                Add("daily-cleanup/gold-vault-entry", new(20, 95, 260, 505), .94, 28);
+                Add("daily-cleanup/weapon-free", new(620, 610, 330, 85), .95, 28);
+                Add("daily-cleanup/weapon-result-confirm", new(422, 640, 82, 48), .93, 20);
+                Add("daily-cleanup/weapon-result-repeat", new(816, 640, 132, 49), .93, 20);
+                Add("daily-cleanup/curse-result-repeat", new(810, 638, 145, 59), .93, 20);
+                Add("daily-cleanup/curse", new(0, 0, 500, 120), .92, 28);
+                Add("daily-cleanup/curse-free", new(300, 590, 265, 70), .95, 28);
+                Add("daily-cleanup/prayer", new(0, 0, 470, 120), .92, 28);
+                Add("daily-cleanup/blessing-free", new(185, 620, 255, 70), .95, 28);
+                Add("daily-cleanup/blessing-free", new(220, 643, 181, 47), .92, 28,
+                    alias: "blessing-expanded", scale: 1.12);
+                Add("daily-cleanup/family-welcome-members", new(1000, 0, 140, 90), .98, foreground: true);
+                Add("daily-cleanup/family", new(330, 390, 155, 165), .92,
+                    crop: new Rect(5, 11, 29, 29), foreground: true);
+            }
+            if (limited)
+            {
+                Add("daily-cleanup/anniversary", new(0, 0, 650, 220), .92, 28);
+                Add("daily-cleanup/ten-signin", new(100, 0, 750, 220), .92, 28);
+                Add("daily-cleanup/ten-signin-entry", new(0, 600, 580, 115), .94, 28);
+                Add("daily-cleanup/home-thanks", new(80, 130, 250, 470), .94, 28);
+                Add("daily-cleanup/limited-check", new(0, 0, 1, 1), .9, 28);
+            }
+            if (petPatrol)
+                Add("daily-cleanup/pet-exp-reward", new(239, 595, 108, 109), .96, 28);
+            if (arena)
+            {
+                Add("daily-cleanup/duel-arena-menu", new(275, 105, 330, 145), .92, 28);
+                Add("daily-cleanup/arena-previous-coins-title", new(451, 74, 378, 76), .94, 28);
+                Add("daily-cleanup/arena-previous-coins-label", new(571, 406, 144, 67), .94, 28);
+            }
+            if (this.freeAttempts)
+            {
+                Add("daily-cleanup/friend-guide", new(243, 300, 382, 57), .97, 28);
+                Add("daily-cleanup/friend-rice-title", new(580, 26, 160, 50), .92, 28);
+                Add("daily-cleanup/friend-list", new(112, 10, 128, 73), .92, 28);
+                Add("daily-cleanup/friend-inbox-entry", new(1170, 20, 98, 85), .92, 28);
+                Add("daily-cleanup/rank-preview", new(120, 0, 300, 110), .92, 28);
+                Add("daily-cleanup/rank", new(120, 0, 200, 110), .92, 28);
+                Add("daily-cleanup/hall", new(0, 0, 400, 120), .92, 28);
+                Add("daily-cleanup/trial", new(0, 0, 470, 120), .92, 28);
+                Add("daily-cleanup/shop", new(80, 0, 320, 110), .92, 28);
+                Add("daily-cleanup/limited-shop", new(80, 0, 370, 110), .92, 28);
+                Add("daily-cleanup/daily-shop", new(80, 0, 370, 110), .92, 28);
+                Add("daily-cleanup/bounty-tab", new(1080, 330, 200, 90), .92, 28);
+            }
+            if (shops)
+            {
+                Add("daily-cleanup/purchase-label", new(500, 450, 380, 268), .95, 17);
+                Add("daily-cleanup/shop-guide", new(250, 280, 770, 100), .94, 28);
+                Add("daily-cleanup/shop-guide", new(330, 297, 210, 68), .98, 28,
+                    alias: "limited-shop-guide", crop: new(99, 5, 121, 33));
+                Add("daily-cleanup/shop-stone-guide", new(250, 280, 770, 100), .94, 28);
+                foreach (string name in new[] { "coin-buy", "coin-slot", "coin-bounty", "coin-store", "coin-spent" })
+                    Add("daily-cleanup/" + name, new(0, 0, 1, 1), .94, 28);
+                Add("daily-cleanup/bounty-d-title", new(0, 127, 1080, 73), .975, 20);
+                Add("daily-cleanup/bounty-c-title", new(0, 127, 1080, 73), .975, 20);
+            }
+            this.shops = shops;
+            if (village)
+            {
+                Add("daily-cleanup/trial-hall-title", new(0, 117, FrameLoop.Width, 102), .90, 28,
+                    foreground: true, foregroundCutoff: 155);
+                Add("daily-cleanup/food-4", new(1175, 27, 47, 40), .98, 28);
+                Add("daily-cleanup/food-9", new(1175, 27, 47, 40), .98, 28);
+            }
+            if (friends)
+            {
+                Add("daily-cleanup/friend-home", new(10, 320, 84, 98), .92, 28);
+                Add("daily-cleanup/friend-rice-claim", new(0, 0, 1, 1), .91, 28);
+                Add("daily-cleanup/friend-rice-envelope", new(0, 0, 1, 1), .92, 28);
+                Add("daily-cleanup/friend-row-gift", new(0, 0, 1, 1), .92, 28);
+                Add("daily-cleanup/friend-rice-return", new(326, 625, 205, 54), .92, 28);
+                Add("daily-cleanup/friend-rice-collect", new(810, 625, 202, 55), .92, 28);
+            }
+            // Other daily tasks can begin on the house page after the previous task.
+            if (monthly || this.freeAttempts)
+            {
+                Add("daily-cleanup/house", new(1067, 76, 100, 40), .94, 22,
+                    alias: "house-catalog", crop: new(0, 22, 73, 21), foreground: true);
+                Add("daily-cleanup/house", new(1170, 76, 98, 40), .94, 22,
+                    alias: "house-shop", crop: new(100, 22, 70, 21), foreground: true);
+                if (house)
+                    Add("daily-cleanup/house-complete", new(270, 670, 110, 41), .94, 15, foreground: true);
+            }
+            if (navigation || dailyBounty)
+                Add("hayabusa-defeat", new(508, 36, 256, 136), .95, 28);
+            if (navigation)
+            {
+                Add("startup-network", new(480, 240, 320, 100), .92, 25);
+                Add("startup-hall-title", new(80, 0, 300, 110), .93, 30);
+                // The invite dims the hall header with a gradient. Its central title strokes remain intact.
+                Add("startup-hall-title", new(142, 26, 182, 44), .98,
+                    alias: "invite-over-hall", crop: new(24, 10, 178, 40));
+                Add("startup-hall-bounty", new(910, 100, 330, 120), .92, 30);
+                Add("board-title", new(80, 0, 340, 120), .95, 30);
+                Add("refresh", new(1040, 120, 210, 100), .92);
+                Add("prepared", new(940, 610, 330, 106), .92);
+                Add("ready", new(940, 610, 330, 106), .92);
+                Add("result-title", new(540, 40, 280, 95), .92);
+                Add("result-confirm", new(500, 620, 300, 100), .92);
+            }
+            if (bountyBoard)
+            {
+                Add("bounty-daily/order-title", new(90, 0, 350, 110), .92, 28);
+                Add("bounty-daily/order-locked-title", new(90, 0, 350, 110), .94, 28);
+                Add("join", new(0, 0, 1, 1), .95, 28);
+                Add("join-bottom", new(0, 0, 1, 1), .95, 28);
+                Add("bounty-daily/join-daily", new(0, 0, 1, 1), .95, 28);
+                Add("join-disbanded", new(420, 220, 445, 75), .92, 28);
+                Add("join-closed", new(420, 220, 445, 75), .86, 28);
+                Add("battle-word", new(680, 220, 180, 75), .85, 28);
+                Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28);
+                Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28, alias: "order-join-success-early", scale: .84);
+                using var notice = Cv2.ImRead(Path.Combine(assets, "bounty-daily/order-join-started.png"), ImreadModes.Grayscale);
+                double[] scales = [1, .992, .986, .98, .974, .968];
+                Rect words = new(4, 4, notice.Width - 8, 27);
+                for (int i = 0; i < scales.Length; i++)
+                {
+                    Add("bounty-daily/order-join-started", new(420, 225, 445, 70), .88, alias: $"order-join-started-{i}",
+                        crop: words, scale: scales[i]);
+                }
+                Add("bounty-daily/order-join-started", new(558, 310, 164, 26), .80, alias: "order-join-started-tail",
+                    crop: words, scale: .365);
+            }
+            if (reverseBounty || dailyBounty)
+            {
+                Add("result-boss", new(460, 20, 140, 110), .92);
+                Add("invite-accept", new(680, 475, 260, 110), .92);
+                Add("invite-decline", new(340, 475, 270, 110), .92);
+                Add("invite-label", new(80, 198, 126, 48), .95, 25);
+            }
+            if (reverseBounty)
+            {
+                Add("menu-title", new(80, 0, 250, 120), .92, 30);
+                Add("menu-reverse", new(900, 410, 320, 130), .92);
+            }
+            if (dailyBounty)
+            {
+                Add("bounty-daily/hub-title", new(90, 0, 350, 110), .92, 28);
+                Add("bounty-daily/daily-title", new(90, 0, 350, 110), .92, 28);
+                Add("bounty-daily/tasks-title", new(500, 155, 260, 70), .95, 28);
+                Add("bounty-daily/tasks-close", new(975, 115, 100, 80), .95, 28, crop: new(12, 12, 33, 29));
+                Add("bounty-daily/grade-title", new(460, 160, 360, 65), .92, 28);
+                Add("bounty-daily/free-title", new(480, 165, 320, 70), .92, 28);
+                Add("bounty-daily/free-claim", new(530, 450, 216, 57), .96, 24);
+                Add("bounty-daily/own-empty", new(480, 290, 320, 60), .92, 28);
+                Add("bounty-daily/leave-title", new(530, 340, 230, 55), .92, 28);
+                Add("bounty-daily/leave-room-context", new(1030, 580, 190, 45), .92, 28);
+                Add("bounty-daily/room-footer", new(1030, 580, 190, 45), .92, 28);
+                Add("bounty-daily/minimum-players", new(970, 620, 300, 90), .92, 28);
+                Add("bounty-daily/invite-slot", new(595, 300, 90, 76), .96, 28);
+                Add("bounty-daily/recruit-invite", new(1140, 90, 140, 585), .91, 24);
+                Add("bounty-daily/recruit-offline", new(1180, 88, 68, 587), .91, 17);
+                Add("bounty-daily/order-locked", new(440, 330, 435, 70), .92, 28);
+                Add("bounty-daily/daily-result-title", new(600, 50, 250, 80), .92, 28);
+                Add("bounty-daily/defeat-confirm", new(575, 513, 132, 60), .94, 24);
+                Add("bounty-daily/defeat-damage", new(410, 292, 213, 49), .93, 25);
+                Add("bounty-daily/order-result-title", new(570, 49, 255, 74), .96, 28);
+                Add("bounty-daily/reward-blank-title", new(550, 120, 185, 65), .95, 28);
+                Add("bounty-daily/reward-blank-close", new(500, 610, 290, 70), .95, 28);
+                Add("startup-hall-bounty", new(0, 115, 1280, 95), .93, 28, alias: "hall-bounty-label");
+                Add("startup-hall-bounty", new(0, 115, 180, 95), .97, 17, alias: "hall-bounty-right-letter",
+                    crop: new(115, 3, 69, 73));
+                Add("startup-hall-bounty", new(1100, 115, 180, 95), .97, 17, alias: "hall-bounty-left-letter",
+                    crop: new(1, 3, 60, 73));
+                Add("xumi/hall-entry", new(0, 104, 1280, 128), .92, 25, alias: "hall-before-bounty");
+                Add("daily-cleanup/trial-hall-title", new(0, 117, 1280, 102), .92, 25, alias: "hall-after-bounty");
+                foreach (string name in new[] { "grade-D", "grade-A", "room-grade-D", "room-grade-A", "rank-A", "result-grade-D" })
+                    Add("bounty-daily/" + name, new(0, 0, 1, 1), .96, 28);
+                Add("bounty-daily/room-grade-S", new(300, 17, 45, 53), .91, 14);
+                Add("bounty-daily/room-grade-A", new(300, 17, 45, 53), .91, 20,
+                    alias: "room-letter-A", crop: new(7, 10, 18, 27));
+            }
+            if (intelligence)
+            {
+                Add("intelligence/home-title", new(70, 0, 400, 110), .94, 22);
+                Add("intelligence/hall-title", new(220, 110, 310, 100), .94, 22);
+                Add("intelligence/start", new(480, 520, 330, 90), .94, 22);
+                Add("intelligence/daily-title", new(500, 95, 280, 90), .94, 22);
+                Add("intelligence/achievement-title", new(500, 155, 280, 400), .94, 22);
+                Add("intelligence-tasks/reward-title", new(520, 60, 260, 120), .94, 22);
+                Add("intelligence-tasks/reward-medal", new(550, 230, 190, 190), .94, 22);
+                Add("intelligence-tasks/reward-medal-daily", new(550, 230, 190, 190), .94, 22);
+                Add("intelligence-tasks/reward-confirm", new(570, 590, 160, 100), .94, 22);
+                Add("intelligence-tasks/claim-label", new(0, 0, 1, 1), .94, 22);
+                Add("intelligence-tasks/claimed-label", new(0, 0, 1, 1), .94, 22);
+                Add("intelligence-battle/result-title", new(480, 104, 280, 66), .94, 25);
+                Add("intelligence-battle/result-confirm", new(588, 512, 106, 58), .94, 25);
+                Add("intelligence-battle/matching", new(595, 535, 95, 57), .94, 25);
+                Add("intelligence-battle/round-suffix", new(610, 10, 150, 65), .94, 25);
+                Add("intelligence-battle/combat-corner", new(664, 104, 54, 60), .94, 25);
+                Add("intelligence-battle/shop-title", new(637, 148, 158, 47), .94, 25);
+                Add("intelligence-battle/ready", new(1048, 627, 149, 55), .94, 25);
+                Add("intelligence-battle/refresh-one", new(1168, 560, 28, 31), .96, 15);
+                foreach (string name in new[] { "plus", "plus-variant", "empty-board", "selected-board", "empty-shop",
+                    "empty-board-dark-variant", "empty-board-selected-variant", "empty-shop-blue-variant", "empty-shop-dark-variant" })
+                    Add($"intelligence-battle/{name}", new(0, 0, 1, 1), .92, 30);
+                for (int i = 0; i < 9; i++)
+                {
+                    Add($"intelligence-battle/empty-board-{i}", new(0, 0, 1, 1), .88, 32);
+                    Add($"intelligence-battle/selected-board-{i}", new(0, 0, 1, 1), .88, 32);
+                }
+                for (int i = 1; i <= 5; i++)
+                    Add($"intelligence-battle/round-{i}", new(581, 15, 34, 54), .92, 22);
+            }
+            if (guidance is not null)
+            {
+                Add("hayabusa-name", new(280, 8, 360, 90), .83, 32);
+                Add("hayabusa-portrait", new(270, 4, 250, 110), .80, 32);
+                Add("hayabusa-shadow-name", new(280, 8, 360, 90), .90, 25);
+                Add("hayabusa-shadow-portrait", new(270, 4, 250, 110), .90, 25);
+                Add("hayabusa-down", new(80, 550, 230, 165), .82, 35);
+                Add("hayabusa-right-up", new(1010, 550, 180, 165), .84, 35);
+                Add("hayabusa-right-jump", new(1010, 550, 180, 165), .84, 35);
+                Add("hayabusa-right-jump-live", new(1010, 550, 180, 165), .84, 35);
+                Add("weapon-ready", new(280, 550, 220, 165), .94, 25);
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+
+        void Add(string name, Rect area, double threshold, double? maxError = null, string? alias = null,
+            Rect? crop = null, bool foreground = false, double scale = 1, double? foregroundCutoff = null, int dilation = 3)
+        {
+            string path = Path.Combine(assets, name + ".png");
+            var image = Cv2.ImRead(path, ImreadModes.Grayscale);
+            if (image.Empty())
+            {
+                image.Dispose();
+                throw new InvalidOperationException($"无法读取识别模板 {path}。");
+            }
+            if (crop is { } region)
+            {
+                using var fragment = new Mat(image, region);
+                Mat cropped = fragment.Clone();
+                image.Dispose();
+                image = cropped;
+            }
+            if (scale != 1)
+                Cv2.Resize(image, image, default, scale, scale);
+            Mat? mask = null;
+            if (foreground)
+            {
+                Cv2.MinMaxLoc(image, out double low, out double high);
+                mask = new Mat();
+                Cv2.InRange(image, new Scalar(foregroundCutoff ?? low + .55 * (high - low)), new Scalar(255), mask);
+                using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(dilation, dilation));
+                Cv2.Dilate(mask, mask, kernel);
+            }
+            templates.Add(alias ?? name, new(image, area, threshold, maxError, mask));
+        }
+    }
+
+    public GameScreen ReadBgr(FrameStamp frame, Mat pixels)
+    {
+        if (pixels.Width == FrameLoop.Width && pixels.Height == FrameLoop.Height &&
+            PresetSwitch.IsVisible(pixels, rgba: false))
+            return new(frame, GameScene.DefaultPreset);
+        Cv2.CvtColor(pixels, gray, ColorConversionCodes.BGR2GRAY);
+        return ReadBattleObjects(ReadGray(frame, pixels, rgba: false), pixels, rgba: false);
+    }
+
+    public BountyBoard? ReadBountyBoard(FrameStamp frame, Mat upright, IBountyRankMatcher rank, bool reverse, bool rgba)
+    {
+        Cv2.CvtColor(upright, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
+        if (reverse ? Match("board-title") is null :
+            Match("bounty-daily/order-title") is null && Match("bounty-daily/order-locked-title") is null)
+            return null;
+        GradeFilter a = Filter(766), s = Filter(876), ss = Filter(978);
+        JoinFeedback feedback = Match("bounty-daily/order-join-success") is not null ||
+            Match("order-join-success-early") is not null ? JoinFeedback.Joined : JoinFeedback.None;
+        if (feedback == JoinFeedback.None && (Match("join-disbanded") is not null || Match("join-closed") is not null ||
+            Match("battle-word") is not null || Match("order-join-started-tail") is not null))
+            feedback = JoinFeedback.Unavailable;
+        for (int i = 0; feedback == JoinFeedback.None && i < 6; i++)
+            if (Match($"order-join-started-{i}") is not null)
+                feedback = JoinFeedback.Unavailable;
+        var board = new BountyBoard(frame, a, s, ss, Match("refresh"), null, feedback);
+        if (feedback != JoinFeedback.None || !board.ShowsOnlyS(reverse))
+            return board;
+        ReadOnlySpan<ScreenPoint> badges = [new(90, 185), new(460, 185), new(830, 185),
+            new(90, 361), new(460, 361), new(830, 361)];
+        ReadOnlySpan<float> errors = rank.Errors(frame, gray, badges);
+        for (int i = 0; i < badges.Length; i++)
+        {
+            if (errors[i] >= .012)
+                continue;
+            var badge = badges[i];
+            Rect card = new(badge.X + 5, badge.Y + 13, 360, 176);
+            ScreenPoint? join = reverse ? Match("join", card) : Match("bounty-daily/join-daily", card) ?? Match("join", card);
+            if (reverse && join is null && Match("join-bottom", card) is { } bottom)
+                join = bottom with { Y = bottom.Y - 16 };
+            if (join is not null)
+                return board with { JoinS = join };
+        }
+        return board;
+
+        GradeFilter Filter(int x)
+        {
+            using var box = new Mat(upright, new Rect(x - 3, 168, 7, 7));
+            var color = Cv2.Mean(box);
+            double r = rgba ? color.Val0 : color.Val2, g = color.Val1, b = rgba ? color.Val2 : color.Val0;
+            if (r is >= 45 and <= 135 && g <= 90 && b <= 50 && r >= g + 25)
+                return GradeFilter.On;
+            if (r >= 180 && g >= 140 && b >= 95)
+                return GradeFilter.Off;
+            return GradeFilter.Unconfirmed;
+        }
+    }
+
+    public IntelligenceScreen ReadIntelligence(FrameStamp frame, Mat upright, IntelligencePortraits portraits, bool rgba)
+    {
+        Cv2.CvtColor(upright, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
+        if (lastIntelligence.Phase == IntelligencePhase.Placement &&
+            !intelligenceEvidence.Empty() && SamePlacement(upright))
+            return lastIntelligence with { Frame = frame };
+        lastIntelligence = default;
+        if (ReadIntelligenceScore(frame)?.ConfirmResult is { } confirm)
+            return new(frame, IntelligencePhase.Score, Confirm: confirm);
+        if (Battle("matching"))
+            return new(frame, IntelligencePhase.Matching);
+        if (Battle("round-suffix"))
+        {
+            int? round = null;
+            for (int i = 1; i <= 5; i++)
+            {
+                if (!Battle($"round-{i}"))
+                    continue;
+                if (round is not null)
+                    return new(frame, IntelligencePhase.Unconfirmed);
+                round = i;
+            }
+            if (Battle("combat-corner"))
+                return new(frame, IntelligencePhase.Combat, round);
+            if (Battle("shop-title"))
+            {
+                if (!Battle("ready"))
+                    return new(frame, IntelligencePhase.Prepared, round);
+                var matches = portraits.MatchBoardAndShop(frame, upright, rgba);
+                var board = new IntelligenceSlot[9];
+                var shop = new IntelligenceSlot[5];
+                for (int i = 0; i < board.Length; i++)
+                {
+                    if (matches[i] is { Score: >= .88f, Margin: >= .15f } known)
+                    {
+                        board[i] = new(CardSlotState.Known, known.Card);
+                        continue;
+                    }
+                    Rect cell = IntelligencePortraits.Slots[i];
+                    var center = new ScreenPoint(cell.X + 73, cell.Y + 94);
+                    Rect background = new(center.X - 55, center.Y - 55, 110, 110);
+                    Rect plus = new(center.X - 23, center.Y - 24, 47, 49);
+                    bool open = Battle("empty-board", background) ||
+                        Battle("empty-board-dark-variant", background) ||
+                        Battle("empty-board-selected-variant", background) || Battle("selected-board", background);
+                    for (int j = 0; !open && j < 9; j++)
+                        open = Battle($"empty-board-{j}", background) || Battle($"selected-board-{j}", background);
+                    board[i] = open || EmptyCardBack("board", background)
+                        ? new(CardSlotState.Empty, Place: Battle("plus", plus) || Battle("plus-variant", plus) ? center : null)
+                        : portraits.Classify(i, upright, rgba, selected: false);
+                }
+                List<int> selected = [];
+                bool selecting = board.Any(cell => cell.Place is not null);
+                for (int i = 0; i < shop.Length; i++)
+                {
+                    Rect card = IntelligencePortraits.Slots[i + 9];
+                    Rect background = new(card.X + 25, card.Y + 40, card.Width - 45, card.Height - 80);
+                    bool highlighted = selecting && GreenEdge(card);
+                    if (highlighted)
+                        selected.Add(i);
+                    if (matches[i + 9] is { Score: >= .88f, Margin: >= .15f } known)
+                    {
+                        shop[i] = new(CardSlotState.Known, known.Card);
+                        continue;
+                    }
+                    shop[i] = Battle("empty-shop", background) || Battle("empty-shop-blue-variant", background) ||
+                        Battle("empty-shop-dark-variant", background) || EmptyCardBack("shop", background) ? new(CardSlotState.Empty) :
+                        portraits.Classify(i + 9, upright, rgba, highlighted);
+                }
+                lastIntelligence = new(frame, IntelligencePhase.Placement, round, board, shop, selected.Count == 1 ? selected[0] : null,
+                    Ready: new(1118, 654), Refresh: Battle("refresh-one") ? new(1115, 535) : null);
+                upright.CopyTo(intelligenceEvidence);
+                return lastIntelligence;
+            }
+        }
+        if (Match("intelligence-tasks/reward-title") is not null &&
+            (Match("intelligence-tasks/reward-medal") is not null || Match("intelligence-tasks/reward-medal-daily") is not null) &&
+            Match("intelligence-tasks/reward-confirm") is not null)
+            return new(frame, IntelligencePhase.DailyReward, Confirm: new(640, 644));
+        if (Match("intelligence/daily-title") is { } daily && Match("intelligence/achievement-title") is { } achievement &&
+            achievement.Y > daily.Y)
+            return new(frame, IntelligencePhase.DailyTasks);
+        if (Match("intelligence/home-title") is not null && Match("intelligence/start") is { } start)
+            return new(frame, IntelligencePhase.Lobby, Start: start);
+        return new(frame, IntelligencePhase.Unconfirmed);
+
+        bool Battle(string label, Rect? area = null) => Match("intelligence-battle/" + label, area) is not null;
+
+        bool EmptyCardBack(string kind, Rect region)
+        {
+            using var crop = new Mat(gray, region);
+            using var edges = new Mat();
+            using var outline = new Mat();
+            Cv2.Canny(crop, edges, 15, 50);
+            foreach (var (key, template) in templates)
+            {
+                if (!key.StartsWith("intelligence-battle/empty-" + kind, StringComparison.Ordinal) ||
+                    key.EndsWith("-variant", StringComparison.Ordinal))
+                    continue;
+                Cv2.MatchTemplate(crop, template.Image, this.matches, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(this.matches, out _, out double likeness, out _, out _);
+                if (likeness < .60)
+                    continue;
+                Cv2.Canny(template.Image, outline, 15, 50);
+                Cv2.MatchTemplate(edges, outline, this.matches, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(this.matches, out _, out double shape, out _, out _);
+                if (shape >= .65)
+                    return true;
+            }
+            return false;
+        }
+
+        bool SamePlacement(Mat image)
+        {
+            if (!Same(new(480, 10, 280, 192)) || !Same(new(588, 512, 106, 60)) ||
+                !Same(new(1038, 560, 168, 123)))
+                return false;
+            foreach (Rect slot in IntelligencePortraits.Slots)
+                if (!Same(new(slot.X, slot.Y, slot.Width + 3, slot.Height)))
+                    return false;
+            return true;
+
+            bool Same(Rect region)
+            {
+                using var old = new Mat(intelligenceEvidence, region);
+                using var now = new Mat(image, region);
+                return Cv2.Norm(old, now, NormTypes.L1) == 0;
+            }
+        }
+
+        unsafe bool GreenEdge(Rect card)
+        {
+            int count = 0;
+            for (int y = card.Y + 8; y < card.Bottom; y++)
+            {
+                byte* row = (byte*)upright.Ptr(y);
+                for (int x = card.Right - 6; x < card.Right + 3; x++)
+                {
+                    byte* pixel = row + x * (rgba ? 4 : 3);
+                    int red = pixel[rgba ? 0 : 2], green = pixel[1], blue = pixel[rgba ? 2 : 0];
+                    if (green > 150 && green - red > 35 && green - blue > 15)
+                        count++;
+                }
+            }
+            return count > .18 * 9 * (card.Height - 8);
+        }
+    }
+
+    public unsafe GameScreen ReadMuMu(FrameStamp frame, ReadOnlySpan<byte> pixels, Mat upright)
+    {
+        CopyUpright(pixels, upright);
+        return ReadUpright(frame, upright);
+    }
+
+    public static unsafe void CopyUpright(ReadOnlySpan<byte> pixels, Mat upright)
+    {
+        fixed (byte* address = pixels)
+        {
+            using var bottomUp = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4,
+                (nint)address);
+            Cv2.Flip(bottomUp, upright, FlipMode.X);
+        }
+    }
+
+    public GameScreen ReadUpright(FrameStamp frame, Mat upright)
+    {
+        if (PresetSwitch.IsVisible(upright, rgba: true))
+            return new(frame, GameScene.DefaultPreset);
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return ReadBattleObjects(ReadGray(frame, upright, rgba: true), upright, rgba: true);
+    }
+
+    public bool ReadHall(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return IsHall();
+    }
+
+    private GameScreen ReadBattleObjects(GameScreen screen, Mat pixels, bool rgba)
+    {
+        if (player is null && attacks is null)
+            return screen;
+        bool boss = guidance is not null &&
+            (Match("hayabusa-name") is not null && Match("hayabusa-portrait") is not null ||
+             Match("hayabusa-shadow-name") is not null && Match("hayabusa-shadow-portrait") is not null);
+        if (boss || !bossOnly && screen.Is(GameScene.Battle))
+        {
+            var identified = screen with
+            {
+                Scene = GameScene.Battle,
+                Player = player?.Locate(screen.Frame, pixels, rgba),
+                Attacks = attacks?.Detect(screen.Frame, pixels, rgba).ToArray()
+            };
+            bool rightUp = boss && Match("hayabusa-right-up") is not null;
+            HayabusaDodgeControls? controls = boss && Match("hayabusa-down") is not null && (rightUp ||
+                Match("hayabusa-right-jump") is not null || Match("hayabusa-right-jump-live") is not null)
+                ? new(rightUp) : null;
+            var advice = boss ? guidance?.Evaluate(identified, pixels, rgba, controls.HasValue,
+                controls.HasValue ? Match("weapon-ready") : null, rightUp) : null;
+            return identified with
+            {
+                Advice = advice, Formation = boss ? guidance?.Formation : null, DodgeControls = controls,
+                RopeHeight = boss ? guidance?.RopeHeight(screen.Frame) : null,
+                PlayerPosition = boss ? guidance?.PlayerPosition : null,
+                PlayerVerticalVelocity = boss ? guidance?.PlayerVerticalVelocity : null,
+                FlashResponse = boss ? guidance?.FlashResponse : null
+            };
+        }
+        player?.Reset();
+        attacks?.Reset();
+        guidance?.Reset();
+        return screen;
+    }
+
+    private GameScreen ReadGray(FrameStamp frame, Mat pixels, bool rgba)
+    {
+        if (gray.Width != FrameLoop.Width || gray.Height != FrameLoop.Height)
+            throw new InvalidOperationException("界面识别需要 1280×720 画面。");
+        if (monthly || freeAttempts)
+        {
+            if (ReadReward(frame) is { } reward)
+                return reward;
+            if (limited && Match("daily-cleanup/anniversary") is not null)
+                return new(frame, GameScene.Anniversary, Back: new(1195, 98));
+            if (limited && TenDaySignInPage.Read(frame, this, gray) is { } calendar)
+                return calendar;
+            if (Match("daily-cleanup/monthly-sidebar") is not null)
+                return new(frame, GameScene.MonthlySignIn, SignInSidebar: true, Back: new(1238, 48));
+            if (Match("daily-cleanup/monthly") is not null)
+                return new(frame, GameScene.MonthlySignIn, Back: new(1200, 710));
+            if (Match("house-catalog") is not null && Match("house-shop") is not null)
+                return new(frame, GameScene.House, Back: new(65, 50),
+                    ClaimTraining: house && Match("daily-cleanup/house-complete") is not null ? new(320, 650) : null);
+        }
+        if (freeAttempts && ReadFreeAttempts(frame, pixels, rgba) is { } daily)
+            return daily;
+        if (Match("training-title") is not null && Match("training-parameters") is not null)
+            return new(frame, GameScene.TrainingSetup);
+        if (navigation)
+        {
+            if (Match("startup-network") is not null)
+                return new(frame, GameScene.NetworkError);
+            if (LoginPage.Read(frame, this) is { } login)
+                return new(frame, GameScene.Login, Entry: login.LoginButton);
+            if (Match("result-title") is not null && Match("result-confirm") is { } result)
+                return new(frame, GameScene.Settlement, ConfirmResult: result);
+            if (Match("board-title") is not null)
+                return new(frame, GameScene.BountyBoard, Refresh: Match("refresh"));
+            if (Match("startup-hall-title") is not null && Match("startup-hall-bounty") is not null)
+                return new(frame, GameScene.Hall);
+        }
+        if (Match("startup-home") is not null || navigation && !freeAttempts &&
+            Match("intelligence/navigation-home") is not null &&
+            (Match("intelligence/navigation-home-summon") ?? Match("daily-cleanup/home")) is not null)
+            return new(frame, GameScene.Home, OpenMonthlySignIn: monthly ? Match("daily-cleanup/home-monthly") : null);
+        ScreenPoint? slide = Match("battle-slide") ?? Match("battle-down");
+        ScreenPoint? jump = Match("battle-jump");
+        if (slide is not null && jump is not null)
+            return new(frame, GameScene.Battle, Jump: jump, Slide: slide);
+        if (navigation)
+        {
+            if (Match("prepared") is not null)
+                return new(frame, GameScene.TeamRoom);
+            if (Match("ready") is { } ready)
+                return new(frame, GameScene.TeamRoom, Ready: ready);
+        }
+        return new(frame, GameScene.Unknown);
+    }
+
+    private GameScreen? ReadFreeAttempts(FrameStamp frame, Mat pixels, bool rgba)
+    {
+        if (shops && ReadShopPurchase(frame, pixels, rgba) is { } checkout)
+            return checkout;
+        if (Match("daily-cleanup/friend-guide") is not null)
+            return new(frame, GameScene.Guide, Entry: new(640, 331));
+        if (Match("daily-cleanup/friend-rice-title") is not null)
+            return new(frame, GameScene.RiceInbox, Back: new(640, 700));
+        if (Match("daily-cleanup/friend-list") is not null &&
+            Match("daily-cleanup/friend-inbox-entry") is not null)
+            return new(frame, GameScene.Friends, Entry: new(1217, 49), Back: new(55, 46));
+        if (Match("daily-cleanup/rank-preview") is not null)
+            return new(frame, GameScene.RankPreview, Back: new(75, 50));
+        if (Match("daily-cleanup/rank") is not null)
+            return new(frame, GameScene.RankTasks, Back: new(75, 50));
+        if (Match("daily-cleanup/trial") is not null)
+            return new(frame, GameScene.VillageTrial, Back: new(58, 53));
+        if (Match("daily-cleanup/hall") is not null)
+            return new(frame, GameScene.Hall, Back: new(78, 53));
+        if (shops && (Match("limited-shop-guide") ?? Match("daily-cleanup/shop-guide") ??
+            Match("daily-cleanup/shop-stone-guide")) is not null)
+            return new(frame, GameScene.Guide, Entry: new(640, 100));
+        if (Match("daily-cleanup/bounty-tab") is not null)
+            return new(frame, GameScene.BountyShop, Back: new(75, 45));
+        if (Match("daily-cleanup/limited-shop") is not null)
+            return new(frame, GameScene.LimitedShop, Back: new(75, 45));
+        if (Match("daily-cleanup/daily-shop") is not null)
+            return new(frame, GameScene.DailyShop, Back: new(75, 45));
+        if (Match("daily-cleanup/shop") is not null)
+            return new(frame, GameScene.Shop, Back: new(75, 45));
+        if (Match("daily-cleanup/summon-guide") is not null)
+            return new(frame, GameScene.Guide, Entry: new(640, 100));
+        if (ReadFamilyPrayer(frame) is { } prayer)
+            return prayer;
+        if (Match("daily-cleanup/curse") is not null)
+            return new(frame, GameScene.CurseRefinement, Back: new(78, 52),
+                FreeAttempt: Match("daily-cleanup/curse-free") is null ? null : new(430, 625));
+        if (Match("daily-cleanup/weapon") is not null)
+            return new(frame, GameScene.SilverVault, Back: new(40, 48),
+                FreeAttempt: Match("daily-cleanup/weapon-free") is null ? null : new(780, 650));
+        if (Match("daily-cleanup/vault") is not null)
+            return new(frame, GameScene.GoldVault, Back: new(40, 48), Entry: new(1215, 365));
+        if (Match("daily-cleanup/summon") is not null)
+            return new(frame, GameScene.Summon, Back: new(40, 48), Entry: Match("daily-cleanup/weapon-entry"),
+                LimitedSignIn: limited ? Match("daily-cleanup/ten-signin-entry") : null);
+        if (ReadFamilyCourtyard(frame, pixels, rgba) is { } courtyard)
+            return courtyard;
+        if (Match("intelligence/navigation-home") is not null &&
+            (Match("intelligence/navigation-home-summon") ?? Match("daily-cleanup/home")) is { } summon)
+            return new(frame, GameScene.Home, OpenMonthlySignIn: Match("daily-cleanup/home-monthly"), Entry: summon,
+                LimitedSignIn: limited ? Match("daily-cleanup/home-thanks") : null,
+                OpenFriends: friends ? Match("daily-cleanup/friend-home") : null);
+        return null;
+    }
+
+    public GameScreen? ReadFamilyPrayer(FrameStamp frame) => Match("daily-cleanup/prayer") is null ? null :
+        new(frame, GameScene.FamilyPrayer, Back: new(50, 55), FreeAttempt:
+            (Match("daily-cleanup/blessing-free") ?? Match("blessing-expanded")) is not null ? new(310, 651) : null);
+
+    public GameScreen? ReadFamilyCourtyard(FrameStamp frame, Mat pixels, bool rgba)
+    {
+        bool welcome = FamilyWelcomeVisible(pixels, rgba);
+        if ((!welcome && !IsFamilyHall()) ||
+            Match("daily-cleanup/family-welcome-members", threshold: welcome ? .90 : null) is null)
+            return null;
+        if (welcome)
+            return new(frame, GameScene.Guide, Entry: new(640, 650));
+        ScreenPoint? prayer = Match("daily-cleanup/family") is { } rim ? new(rim.X + 12, rim.Y - 2) : null;
+        return new(frame, GameScene.FamilyHall, Back: new(90, 65), Entry: prayer);
+    }
+
+    private static unsafe bool FamilyWelcomeVisible(Mat pixels, bool rgba)
+    {
+        int channels = pixels.Channels(), red = rgba ? 0 : 2, blue = rgba ? 2 : 0;
+        int dark = 0;
+        for (int y = 260; y < 480; y++)
+        {
+            byte* p = (byte*)pixels.Ptr(y) + 150 * channels;
+            for (int x = 150; x < 1130; x++, p += channels)
+                if (Math.Max(Math.Max(p[0], p[1]), p[2]) < 25) dark++;
+        }
+        return dark >= .9 * 980 * 220 && GoldLine(210) && GoldLine(505);
+
+        bool GoldLine(int top)
+        {
+            int count = 0;
+            for (int y = top; y < top + 20; y++)
+            {
+                byte* p = (byte*)pixels.Ptr(y) + 100 * channels;
+                for (int x = 100; x < 1180; x++, p += channels)
+                    if (p[red] > 140 && p[1] > 90 && p[red] > p[blue] + 30) count++;
+            }
+            return count >= .25 * 1080 * 20;
+        }
+    }
+
+    private unsafe bool IsFamilyHall()
+    {
+        int white = 0, dark = 0;
+        for (int y = 39; y < 91; y++)
+        {
+            byte* row = (byte*)gray.Ptr(y);
+            for (int x = 60; x < 119; x++)
+            {
+                if (row[x] > 215) white++;
+                if (row[x] < 80) dark++;
+            }
+        }
+        const int count = 52 * 59;
+        return white > count * .20 && dark > count * .40;
+    }
+
+    public bool IsLimitedSignInClaimed(ScreenPoint point)
+    {
+        int x = point.X + 30;
+        int y = point.Y + 5;
+        if (x >= FrameLoop.Width || y >= FrameLoop.Height)
+            return false;
+        return Match("daily-cleanup/limited-check", new(x, y, Math.Min(85, FrameLoop.Width - x),
+            Math.Min(90, FrameLoop.Height - y))) is not null;
+    }
+
+    public bool HasPetExperienceReward() => Match("daily-cleanup/pet-exp-reward") is not null;
+    public ScreenPoint? FindGoldVaultCard() => Match("daily-cleanup/gold-vault-entry");
+    public ScreenPoint? FindSilverVaultCard() => Match("daily-cleanup/weapon-entry");
+    public ScreenPoint? FindBountyShopBookletTitle(string grade) => Match("daily-cleanup/bounty-" + grade.ToLowerInvariant() + "-title");
+
+    public bool HasNinjaCoin(Rect area, bool large = false) => large
+        ? Match("daily-cleanup/coin-buy", area) is not null
+        : Match("daily-cleanup/coin-slot", area) is not null || Match("daily-cleanup/coin-bounty", area) is not null ||
+          Match("daily-cleanup/coin-store", area) is not null || Match("daily-cleanup/coin-spent", area) is not null;
+
+    private unsafe GameScreen? ReadShopPurchase(FrameStamp frame, Mat pixels, bool rgba)
+    {
+        if (Match("daily-cleanup/purchase-label") is not { } label ||
+            !Gold(label.X - 22, label.Y - 19) || !Gold(label.X + 17, label.Y + 19))
+            return null;
+        // Both product dialogs use the same button. Verify its own currency to the left of 购买.
+        bool coins = HasNinjaCoin(new(label.X - 203, label.Y - 27, 80, 54), large: true);
+        return new(frame, GameScene.ShopPurchase, Back: new(1100, 90),
+            BuyWithNinjaCoins: coins ? new(label.X - 78, label.Y) : null);
+
+        bool Gold(int x, int y)
+        {
+            byte* pixel = (byte*)pixels.Ptr(y) + x * pixels.Channels();
+            return pixel[rgba ? 0 : 2] >= 210 && pixel[1] >= 160 && pixel[rgba ? 2 : 0] < 140;
+        }
+    }
+
+    public int? TrialFoodTemplate()
+    {
+        if (Match("daily-cleanup/food-4") is not null)
+            return 4;
+        return Match("daily-cleanup/food-9") is not null ? 9 : null;
+    }
+
+    public ScreenPoint? ArenaPreviousCoins() => Match("daily-cleanup/arena-previous-coins-title") is not null &&
+        Match("daily-cleanup/arena-previous-coins-label") is not null
+        ? Match("daily-cleanup/confirm", new(525, 604, 231, 78)) : null;
+
+    public ScreenPoint? DeclineTeamInvitation() => Match("invite-accept") is not null ? Match("invite-decline") : null;
+    public ScreenPoint? DeclineTeamInvitation(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return DeclineTeamInvitation();
+    }
+    public bool ShowsBountySettlementOrReward() => IsBountySettlement() ||
+        Match("result-title") is not null && Match("result-confirm") is not null ||
+        BountyMatches("reward-blank-title") && BountyMatches("reward-blank-close") ||
+        Match("daily-cleanup/reward-continue") is not null || Match("daily-cleanup/reward") is not null ||
+        Match("daily-cleanup/reward-banner") is not null && Match("daily-cleanup/confirm") is not null;
+    private bool IsBountySettlement() => BountyMatches("daily-result-title") || BountyMatches("order-result-title") ||
+        Match("hayabusa-defeat") is not null;
+    public ScreenPoint? AcceptTeamInvitation() => Match("invite-accept");
+    public bool IsFriendInvitation() => Match("invite-label") is not null;
+    public bool InvitationOverSafeMenu() =>
+        Match("invite-over-hall") is not null ||
+        Match("intelligence/navigation-home", threshold: .97, dimmed: true) is not null &&
+        (Match("intelligence/navigation-home-summon", threshold: .97, dimmed: true) is not null ||
+         Match("daily-cleanup/home", threshold: .94, dimmed: true) is not null) ||
+        Match("bounty-daily/hub-title", dimmed: true) is not null ||
+        Match("bounty-daily/daily-title", dimmed: true) is not null ||
+        Match("bounty-daily/order-title", dimmed: true) is not null ||
+        Match("bounty-daily/order-locked-title", dimmed: true) is not null;
+
+    public ScreenPoint? OpenReverseBounty() => Match("menu-title") is not null ? Match("menu-reverse") : null;
+
+    public ScreenPoint? OpenHallBounty() => Match("startup-hall-bounty");
+    public ScreenPoint? FindVillageTrialCard() => Match("daily-cleanup/trial-hall-title") is { } title ? new(title.X, 400) : null;
+    public LoginPage? ReadLoginPage(FrameStamp frame, Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return LoginPage.Read(frame, this);
+    }
+    public bool ReadLoginHome(Mat upright, bool allowDailyVariant = false)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("intelligence/navigation-home") is not null &&
+            (Match("intelligence/navigation-home-summon") is not null ||
+                allowDailyVariant && Match("daily-cleanup/home") is not null);
+    }
+    public ScreenPoint? ReadFamilyBossDecline(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("invite-family-boss-title") is not null ? DeclineTeamInvitation() : null;
+    }
+    public bool ReadFamilyBossWaitingRoom(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("family-boss/room-title") is not null && Match("family-boss/room-wait") is not null;
+    }
+    public ScreenPoint? ReadAbyssResultContinue(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("abyss/result-continue");
+    }
+    public bool IsReverseSettlement() => Match("result-boss") is not null;
+    public void AcceptHayabusaAdvice(GameScreen screen, HayabusaAdvice action, Task<bool>? pressed = null) =>
+        guidance?.Accepted(action, screen.Frame, pressed);
+
+    private GameScreen? ReadReward(FrameStamp frame)
+    {
+        if (ReadDrawReward(frame) is { } draw) return draw;
+        if (Match("daily-cleanup/reward-continue") is not null)
+            return new(frame, GameScene.Reward, ConfirmResult: new(1130, 590));
+        if (Match("daily-cleanup/reward") is not null)
+            return new(frame, GameScene.Reward, ConfirmResult: Match("daily-cleanup/confirm"));
+        return Match("daily-cleanup/reward-banner") is not null && Match("daily-cleanup/confirm") is { } confirm
+            ? new(frame, GameScene.Reward, ConfirmResult: confirm) : null;
+    }
+
+    internal GameScreen? ReadDrawReward(FrameStamp frame)
+    {
+        if (Match("daily-cleanup/weapon-result-repeat") is not null &&
+            Match("daily-cleanup/weapon-result-confirm") is { } weapon)
+            return new(frame, GameScene.Reward, ConfirmResult: weapon);
+        if (Match("daily-cleanup/curse-result-repeat") is not null &&
+            Match("daily-cleanup/confirm", new(410, 635, 108, 64)) is { } curse)
+            return new(frame, GameScene.Reward, ConfirmResult: curse);
+        return null;
+    }
+
+    public GameScreen ReadDailyBounty(FrameStamp frame, Mat upright)
+    {
+        if (PresetSwitch.IsVisible(upright, rgba: true)) return new(frame, GameScene.DefaultPreset);
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        if (ReadBountyDefeat(frame) is { } defeat) return defeat;
+        if (ReadReward(frame) is { } reward) return reward;
+        var page = ReadBountyPage(GameScene.Unknown);
+        return page switch
+        {
+            GameScene.Unknown => ReadGray(frame, upright, rgba: true),
+            GameScene.TeamRoom => new(frame, page, Ready: Match("prepared") is null ? Match("ready") : null),
+            GameScene.Settlement => new(frame, page, ConfirmResult: Match("result-confirm")),
+            _ => new(frame, page)
+        };
+    }
+
+    internal GameScreen? ReadBountyDefeat(FrameStamp frame)
+    {
+        if (Match("bounty-daily/defeat-confirm") is not { } button ||
+            !BountyMatches("defeat-damage") || Match("hayabusa-defeat") is null)
+            return null;
+        return new(frame, GameScene.BountyDefeat, ConfirmResult: button, Back: button);
+    }
+
+    public GameScreen DailyBountyScreen(GameScreen common)
+    {
+        if (common.Scene is GameScene.Home or GameScene.Reward or GameScene.TrainingSetup or GameScene.DefaultPreset
+            or GameScene.Login or GameScene.NetworkError)
+            return common;
+        return common with { Scene = ReadBountyPage(common.Scene) };
+    }
+
+    private GameScene ReadBountyPage(GameScene fallback)
+    {
+        if (BountyMatches("reward-blank-title") && BountyMatches("reward-blank-close"))
+            return GameScene.Reward;
+        if (BountyMatches("tasks-title") && BountyMatches("tasks-close"))
+            return GameScene.BountyTasks;
+        if (IsBountySettlement())
+            return GameScene.Settlement;
+        if (BountyMatches("own-empty"))
+            return GameScene.BountyOwnedOrders;
+        if (BountyMatches("leave-title") && BountyMatches("leave-room-context"))
+            return GameScene.BountyLeaveRoom;
+        if (BountyMatches("grade-title"))
+            return GameScene.BountyDifficulty;
+        if (BountyMatches("free-title"))
+            return GameScene.BountyFreeQuota;
+        if (BountyMatches("room-footer"))
+            return GameScene.TeamRoom;
+        if (BountyMatches("daily-title"))
+            return GameScene.DailyBounty;
+        if (BountyMatches("order-title") || BountyMatches("order-locked-title"))
+            return GameScene.BountyOrders;
+        if (BountyMatches("hub-title"))
+            return GameScene.BountyMenu;
+        if (Match("startup-hall-title") is not null)
+            return GameScene.Hall;
+        return fallback;
+    }
+
+    public bool BountyMatches(string label, Rect? area = null) => Match("bounty-daily/" + label, area) is not null;
+    public ScreenPoint? FindHallBounty() => Match("hall-bounty-label") ??
+        Match("hall-bounty-right-letter") ?? Match("hall-bounty-left-letter");
+    public bool? BountyCardIsLater() => Match("hall-before-bounty") is not null ? true :
+        Match("hall-after-bounty") is not null ? false : null;
+
+    public ScreenPoint? OpenIntelligence() =>
+        Match("startup-hall-title") is not null && Match("intelligence/hall-title") is not null ? new(373, 389) : null;
+
+    public bool IsHall() => Match("startup-hall-title") is not null;
+
+    public bool IsTrainingMenu() => Match("training-title") is not null && Match("training-parameters") is not null;
+    public bool IsReverseBoard() => Match("board-title") is not null;
+    public bool IsIntelligenceLobby() => Match("intelligence/home-title") is not null && Match("intelligence/start") is not null;
+
+    public GameScreen? ReadIntelligenceScore(FrameStamp frame) =>
+        Match("intelligence-battle/result-title") is not null && Match("intelligence-battle/result-confirm") is { } confirm
+            ? new(frame, GameScene.Settlement, ConfirmResult: confirm) : null;
+
+    public ScreenPoint? LeavePracticeResult(Mat rgba)
+    {
+        if (Match("hayabusa-defeat") is null ||
+            WeekendVision.Share(rgba, new(421, 653, 147, 49), static p =>
+                p.Item0 >= 215 && p.Item1 >= 145 && p.Item2 <= 175) < .7 ||
+            WeekendVision.Share(rgba, new(705, 655, 157, 45), static p =>
+                p.Item0 < 120 && p.Item1 > 145 && p.Item2 > 200) < .5)
+            return null;
+        return new(495, 679);
+    }
+
+    public (int Top, int Bottom)? IntelligenceTaskArea()
+    {
+        if (Match("intelligence/daily-title") is not { } daily ||
+            Match("intelligence/achievement-title") is not { } achievement)
+            return null;
+        int top = daily.Y + (templates["intelligence/daily-title"].Image.Height + 1) / 2 + 2;
+        int bottom = achievement.Y - templates["intelligence/achievement-title"].Image.Height / 2 - 6;
+        return bottom - top >= 60 ? (top, bottom) : null;
+    }
+
+    public ScreenPoint? ClaimIntelligenceReward(Rect row) => Match("intelligence-tasks/claim-label", row);
+    public bool IntelligenceRewardClaimed(Rect row) => Match("intelligence-tasks/claimed-label", row) is not null;
+
+    internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false)
+    {
+        Template template = templates[name];
+        Rect area = searchArea ?? template.Search;
+        using var search = new Mat(gray, area);
+        int width = template.Image.Width;
+        int height = template.Image.Height;
+        if (search.Width < width || search.Height < height)
+            return null;
+        if (template.Mask is { } mask)
+        {
+            Cv2.MatchTemplate(search, template.Image, matches, TemplateMatchModes.CCoeffNormed, mask);
+            RemoveNonFinite();
+        }
+        else
+            Cv2.MatchTemplate(search, template.Image, matches, TemplateMatchModes.CCoeffNormed);
+        Cv2.MinMaxLoc(matches, out _, out double max, out _, out Point at);
+        if (max < (threshold ?? template.Threshold))
+            return null;
+        if (!dimmed && template.MaxError is { } tolerance)
+        {
+            using var candidate = new Mat(search, new Rect(at.X, at.Y, width, height));
+            Cv2.Absdiff(candidate, template.Image, difference);
+            double error = template.Mask is { } foreground
+                ? Cv2.Mean(difference, foreground).Val0 : Cv2.Mean(difference).Val0;
+            if (error > tolerance)
+                return null;
+        }
+        return new(area.X + at.X + width / 2, area.Y + at.Y + height / 2);
+    }
+
+    private unsafe void RemoveNonFinite()
+    {
+        int width = matches.Width;
+        int height = matches.Height;
+        for (int y = 0; y < height; y++)
+        {
+            float* row = (float*)matches.Ptr(y);
+            for (int x = 0; x < width; x++)
+                if (!float.IsFinite(row[x]))
+                    row[x] = -1;
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var template in templates.Values)
+        {
+            template.Mask?.Dispose();
+            template.Image.Dispose();
+        }
+        gray.Dispose();
+        intelligenceEvidence.Dispose();
+        guidance?.Dispose();
+        difference.Dispose();
+        matches.Dispose();
+    }
+}

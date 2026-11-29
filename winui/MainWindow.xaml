@@ -17,8 +17,11 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Image Width="40" Height="40" Source="Assets/Ninja3Icon.png" Stretch="Uniform"
-                           AutomationProperties.Name="忍3助手图标" />
+                    <Image Width="40" Height="40" Stretch="Uniform" AutomationProperties.Name="忍3助手图标">
+                        <Image.Source>
+                            <BitmapImage DecodePixelWidth="40" DecodePixelType="Logical" UriSource="ms-appx:///Assets/Ninja3Icon.png" />
+                        </Image.Source>
+                    </Image>
                     <StackPanel x:Name="BrandText" VerticalAlignment="Center">
                         <TextBlock Text="忍3助手" FontSize="18" FontWeight="SemiBold" />
                         <TextBlock Text="MUMU · WINDOWS" FontSize="9" Foreground="#98A6C3" />
@@ -34,6 +37,14 @@
                             <TextBlock x:Name="TaskNavLabel" Text="任务中心" />
                         </StackPanel>
                     </Button>
+                    <Button x:Name="SquadNav" Click="SquadNav_Click" HorizontalAlignment="Stretch"
+                            AutomationProperties.Name="小队设置" ToolTipService.ToolTip="小队设置"
+                            HorizontalContentAlignment="Left" Padding="14,10" Background="Transparent">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <FontIcon Glyph="&#xE77B;" FontSize="15" />
+                            <TextBlock x:Name="SquadNavLabel" Text="小队设置" />
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="SettingsNav" Click="SettingsNav_Click" HorizontalAlignment="Stretch"
                             AutomationProperties.Name="设备设置" ToolTipService.ToolTip="设备设置"
                             HorizontalContentAlignment="Left" Padding="14,10" Background="Transparent">
@@ -42,76 +53,12 @@
                             <TextBlock x:Name="SettingsNavLabel" Text="设备设置" />
                         </StackPanel>
                     </Button>
-                    <Button x:Name="VideoNav" Click="VideoNav_Click" HorizontalAlignment="Stretch"
-                            AutomationProperties.Name="离线调试" ToolTipService.ToolTip="离线调试"
-                            HorizontalContentAlignment="Left" Padding="14,10" Background="Transparent">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <FontIcon Glyph="&#xE714;" FontSize="15" />
-                            <TextBlock x:Name="VideoNavLabel" Text="离线调试" />
-                        </StackPanel>
-                    </Button>
                 </StackPanel>
                 <TextBlock x:Name="SidebarFooter" Grid.Row="2" Text="本地识图 · MuMu" Foreground="#71809B" FontSize="11" />
             </Grid>
         </Border>
 
         <Grid Grid.Column="1">
-            <Grid x:Name="VideoPage" Visibility="Collapsed" Padding="28,24" RowSpacing="12">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" MinHeight="150" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                    <StackPanel Spacing="5">
-                        <TextBlock Text="离线视频调试" FontSize="25" FontWeight="SemiBold" />
-                        <TextBlock x:Name="VideoFileText" Text="导入战斗录像，无需打开游戏或模拟器。" Foreground="#9EACC5"
-                                   FontSize="12" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <Button x:Name="VideoImportButton" Content="导入视频" Click="VideoImport_Click"
-                                Style="{StaticResource AccentButtonStyle}" />
-                        <Button x:Name="VideoCloseButton" Content="关闭视频" Click="VideoClose_Click" IsEnabled="False" />
-                    </StackPanel>
-                </Grid>
-                <Border Grid.Row="1" Background="#050810" CornerRadius="10" BorderBrush="#2D3D5B" BorderThickness="1">
-                    <Grid>
-                        <Image x:Name="VideoFrameImage" Stretch="Uniform" />
-                        <TextBlock x:Name="VideoPlaceholder" Text="导入 MP4、MKV、AVI、MOV 或哔哩哔哩 M4S 缓存"
-                                   Foreground="#8190AB" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   TextWrapping="Wrap" Margin="22" />
-                    </Grid>
-                </Border>
-                <StackPanel Grid.Row="2" Spacing="5">
-                    <Slider x:Name="VideoTimeline" Minimum="0" Maximum="1" StepFrequency="1" SmallChange="1"
-                            LargeChange="30" IsEnabled="False" ValueChanged="VideoTimeline_ValueChanged"
-                            AutomationProperties.Name="视频时间轴" />
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="VideoPreviousButton" Content="上一帧" Click="VideoPrevious_Click" IsEnabled="False" />
-                            <Button x:Name="VideoPlayButton" Content="播放" Click="VideoPlay_Click" IsEnabled="False" />
-                            <Button x:Name="VideoNextButton" Content="下一帧" Click="VideoNext_Click" IsEnabled="False" />
-                        </StackPanel>
-                        <TextBlock x:Name="VideoTimeText" Grid.Column="1" Text="00:00.000 / 00:00.000 · 帧 --"
-                                   Foreground="#B9C5D9" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                    </Grid>
-                </StackPanel>
-                <Border Grid.Row="3" Background="#151F31" CornerRadius="10" Padding="15,12">
-                    <StackPanel Spacing="5">
-                        <TextBlock x:Name="VideoBoardText" Text="板子：等待视频" FontSize="16" FontWeight="SemiBold" Foreground="#CBD2FF" />
-                        <TextBlock x:Name="VideoStepText" Text="流程：--" Foreground="#D6DDF0" FontSize="12" TextWrapping="Wrap" />
-                        <TextBlock x:Name="VideoActionText" Text="建议动作：--" Foreground="#9BDCC8" FontSize="12" TextWrapping="Wrap" />
-                        <TextBlock x:Name="VideoStatusText" Text="攻击框、历史轨迹和预测方向显示在画面中。" Foreground="#91A1BC"
-                                   FontSize="12" TextWrapping="Wrap" MaxLines="2" />
-                    </StackPanel>
-                </Border>
-                <TextBlock Grid.Row="4" Text="仅分析录像，不发送点击。拖动后重新同步当前波次；播放速度取决于分析耗时。建议动作不会改变录像中的角色。"
-                           Foreground="#7788A5" FontSize="11" TextWrapping="Wrap" />
-            </Grid>
             <Grid x:Name="TaskPage">
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                 <Border x:Name="TaskToolbar" Background="#172238" BorderBrush="#2D3D5B" BorderThickness="0,0,0,1" Padding="24,14">
@@ -127,18 +74,26 @@
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                 <ComboBox x:Name="InstanceBox" HorizontalAlignment="Stretch" PlaceholderText="请选择 MuMu 实例"
-                                          AutomationProperties.Name="任务实例" DisplayMemberPath="DisplayName"
+                                          AutomationProperties.Name="任务实例"
                                           SelectionChanged="Instance_SelectionChanged" />
                                 <Button x:Name="RefreshInstancesButton" Grid.Column="1" Content="刷新" Click="Scan_Click" />
                             </Grid>
                             <TextBlock x:Name="StatusText" Text="启动助手后自动打开所选模拟器和游戏，并识别当前场景。"
                                        Foreground="#D6DDF0" TextWrapping="Wrap" MaxLines="3" />
-                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
-                                <Button x:Name="StartButton" Content="启动" AutomationProperties.Name="启动所选实例"
-                                        Style="{StaticResource AccentButtonStyle}" Click="Start_Click" Padding="15,8" />
-                                <Button x:Name="PauseButton" Content="暂停" Click="Pause_Click" IsEnabled="False" Padding="15,8" />
-                                <Button x:Name="StopButton" Content="停止" Click="Stop_Click" IsEnabled="False" Padding="15,8" />
-                            </StackPanel>
+                            <Grid Margin="0,4,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="StartButton" Content="启动" AutomationProperties.Name="启动所选实例"
+                                            Style="{StaticResource AccentButtonStyle}" Click="Start_Click" Padding="15,8" />
+                                    <Button x:Name="PauseButton" Content="暂停" Click="Pause_Click" IsEnabled="False" Padding="15,8" />
+                                    <Button x:Name="StopButton" Content="停止" Click="Stop_Click" IsEnabled="False" Padding="15,8" />
+                                </StackPanel>
+                                <StackPanel x:Name="GameWindowActions" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="HideGameWindowButton" Content="隐藏游戏窗口" Click="GameWindow_Click" />
+                                    <Button x:Name="RestoreGameWindowButton" Content="还原游戏窗口" Click="GameWindow_Click" />
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                 </Border>
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
@@ -182,24 +137,57 @@
                             <SelectorBar x:Name="WeekendTabs" AutomationProperties.Name="周末活动">
                                 <SelectorBarItem x:Name="MultiplayerTab" Text="多人竞速" />
                                 <SelectorBarItem x:Name="SameScreenTab" Text="同屏竞速" />
+                                <SelectorBarItem x:Name="OniTab" Text="讨伐鬼族" />
                             </SelectorBar>
                             <Grid>
                                 <StackPanel x:Name="MultiplayerOptions" Spacing="10">
                                     <ToggleSwitch x:Name="WeekendEnabledSwitch" AutomationProperties.Name="启用多人竞速"
                                                   OffContent="关闭" OnContent="开启" Toggled="WeekendEnabled_Toggled" />
-                                    <ComboBox x:Name="WeekendModeBox" Header="任务结束方式" IsEnabled="False" />
+                                    <ContentControl x:Name="WeekendGoalOptions" IsEnabled="False" HorizontalContentAlignment="Stretch">
+                                        <StackPanel MaxWidth="320" HorizontalAlignment="Left">
+                                            <RadioButton x:Name="WeekendDailyGoal" Content="打满任务停止" GroupName="WeekendGoal" IsChecked="True" />
+                                            <RadioButton x:Name="WeekendCountGoal" Content="打满任务并达到指定场次" GroupName="WeekendGoal"
+                                                         Checked="WeekendCountGoal_Changed" Unchecked="WeekendCountGoal_Changed" />
+                                            <Slider x:Name="WeekendCountSlider" Minimum="4" Maximum="26" Value="4" StepFrequency="1" SmallChange="1"
+                                                    MinWidth="196" IsEnabled="False" IsThumbToolTipEnabled="False"
+                                                    AutomationProperties.Name="多人竞速目标场次，最右为不限次数" ValueChanged="WeekendCount_ValueChanged">
+                                                <Slider.Header>
+                                                    <TextBlock x:Name="WeekendCountText" Text="目标场次  4 场" />
+                                                </Slider.Header>
+                                            </Slider>
+                                        </StackPanel>
+                                    </ContentControl>
                                     <TextBlock Text="按当前多人竞速页面识别介绍页、排行榜主页与五项日常；死亡出现接力弹框时跳过不接，赛后结算、领取奖励和障碍动作均复核画面。"
                                                Foreground="#B9C5D9" TextWrapping="Wrap" />
                                 </StackPanel>
                                 <StackPanel x:Name="SameScreenOptions" Spacing="10" Visibility="Collapsed">
                                     <ToggleSwitch x:Name="SameScreenEnabledSwitch" AutomationProperties.Name="启用同屏竞速"
-                                                  OffContent="关闭" OnContent="开启" Toggled="SameScreenEnabled_Toggled" />
-                                    <ComboBox x:Name="SameScreenModeBox" Header="任务结束方式" IsEnabled="False" />
+                                                  OffContent="关闭" OnContent="开启" Toggled="WeekendEnabled_Toggled" />
+                                    <ContentControl x:Name="SameScreenGoalOptions" IsEnabled="False" HorizontalContentAlignment="Stretch">
+                                        <StackPanel MaxWidth="320" HorizontalAlignment="Left">
+                                            <RadioButton x:Name="SameScreenDailyGoal" Content="打满任务停止" GroupName="SameScreenGoal" IsChecked="True" />
+                                            <RadioButton x:Name="SameScreenCountGoal" Content="打满任务并达到指定场次" GroupName="SameScreenGoal"
+                                                         Checked="WeekendCountGoal_Changed" Unchecked="WeekendCountGoal_Changed" />
+                                            <Slider x:Name="SameScreenCountSlider" Minimum="4" Maximum="26" Value="4" StepFrequency="1" SmallChange="1"
+                                                    MinWidth="196" IsEnabled="False" IsThumbToolTipEnabled="False"
+                                                    AutomationProperties.Name="同屏竞速目标场次，最右为不限次数" ValueChanged="WeekendCount_ValueChanged">
+                                                <Slider.Header>
+                                                    <TextBlock x:Name="SameScreenCountText" Text="目标场次  4 场" />
+                                                </Slider.Header>
+                                            </Slider>
+                                        </StackPanel>
+                                    </ContentControl>
                                     <TextBlock Text="同屏竞速死亡后会自行复活，助手等待复活后先跳出危险区；与多人竞速共用同一套 WinML 识别和战斗内核。"
                                                Foreground="#B9C5D9" TextWrapping="Wrap" />
                                 </StackPanel>
+                                <StackPanel x:Name="OniOptions" Spacing="10" Visibility="Collapsed">
+                                    <ToggleSwitch x:Name="OniEnabledSwitch" AutomationProperties.Name="启用讨伐鬼族"
+                                                  OffContent="关闭" OnContent="开启" />
+                                    <TextBlock Text="依次挑战 1–3 星，3 星先邀队友。配队沿用设置中的悬赏小队。"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
                             </Grid>
-                            <TextBlock Text="两个周末活动按轮换开放，同一时间只运行当前所选的那个。"
+                            <TextBlock Text="自动识别本周开放的活动，仅运行已开启的项目。页签只用于设置。"
                                        Foreground="#91A1BC" FontSize="12" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
@@ -207,13 +195,57 @@
                     <Border Background="#172238" BorderBrush="#2D3D5B" BorderThickness="1" CornerRadius="16" Padding="24">
                         <StackPanel Spacing="12">
                             <TextBlock Text="家族" FontSize="21" FontWeight="SemiBold" />
+                            <ToggleSwitch x:Name="FamilyBossHelpSwitch" Header="接受族员的家族首领邀请"
+                                          OffContent="关闭" OnContent="开启" />
                             <SelectorBar x:Name="FamilyTabs" AutomationProperties.Name="家族">
                                 <SelectorBarItem x:Name="AbyssTab" Text="深渊备战" />
+                                <SelectorBarItem x:Name="FamilyAbyssTab" Text="家族深渊" />
+                                <SelectorBarItem x:Name="FamilyWarTab" Text="家族战" />
                             </SelectorBar>
-                            <ToggleSwitch x:Name="AbyssEnabledSwitch" AutomationProperties.Name="启用深渊备战"
-                                          OffContent="关闭" OnContent="开启" />
-                            <TextBlock Text="依次完成三个备战副本的个人进度并领取奖励。"
-                                       Foreground="#B9C5D9" TextWrapping="Wrap" />
+                            <StackPanel x:Name="AbyssPreparationOptions" Spacing="10">
+                                <ToggleSwitch x:Name="AbyssEnabledSwitch" AutomationProperties.Name="启用深渊备战"
+                                              OffContent="关闭" OnContent="开启" />
+                                <TextBlock Text="依次完成三个备战副本的个人进度并领取奖励。"
+                                           Foreground="#B9C5D9" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <ContentControl x:Name="FamilyAbyssOptions" Visibility="Collapsed" HorizontalContentAlignment="Stretch">
+                              <StackPanel Spacing="12">
+                                <ToggleSwitch x:Name="FamilyAbyssEnabledSwitch" AutomationProperties.Name="启用家族深渊"
+                                              OffContent="关闭" OnContent="开启" />
+                                <TextBlock Text="每周五 19:30 起进队准备，20:00–21:00 挑战，21:05 起领取奖励。"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <ComboBox x:Name="AbyssSquadBox" Header="深渊小队" MinWidth="160" />
+                                <Grid ColumnSpacing="12" MinWidth="256" HorizontalAlignment="Left">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="AbyssFirstRelayBox" Header="第一个接力" HorizontalAlignment="Stretch" />
+                                    <ComboBox x:Name="AbyssSecondRelayBox" Header="第二个接力" Grid.Column="1" HorizontalAlignment="Stretch" />
+                                </Grid>
+                                <CheckBox x:Name="AbyssPaidRelayOption">
+                                    <TextBlock x:Name="AbyssPaidRelayText" TextWrapping="Wrap" />
+                                </CheckBox>
+                                <NumberBox x:Name="AbyssCardFloorBox" Header="从第几层开始装备卡牌" Minimum="1" Maximum="2147483647"
+                                           Value="1" SpinButtonPlacementMode="Inline" MinWidth="200" HorizontalAlignment="Left" />
+                                <ComboBox x:Name="AbyssPercentModeBox" Header="百分比血量卡释放条件" MinWidth="200"
+                                          SelectionChanged="AbyssPercentMode_SelectionChanged">
+                                    <ComboBoxItem Content="在指定层释放" Tag="floor" />
+                                    <ComboBoxItem Content="完成指定次数挑战后" Tag="completed" />
+                                    <ComboBoxItem Content="剩余挑战次数不足指定值时" Tag="remaining" />
+                                </ComboBox>
+                                <NumberBox x:Name="AbyssPercentValueBox" Header="剩余挑战次数少于" Minimum="1" Maximum="2147483647"
+                                           Value="2" SpinButtonPlacementMode="Inline" MinWidth="200" HorizontalAlignment="Left" />
+                                <Button x:Name="AbyssSaveButton" Content="保存深渊设置" Click="Save_Click" HorizontalAlignment="Left" />
+                              </StackPanel>
+                            </ContentControl>
+                            <StackPanel x:Name="FamilyWarOptions" Spacing="10" Visibility="Collapsed">
+                                <ToggleSwitch x:Name="FamilyWarEnabledSwitch" Header="领取箱子并参加团体副本"
+                                              OffContent="关闭" OnContent="开启" />
+                                <TextBlock Text="周六、周日 20:00（北京时间）。领取参与、战场结束及族战结束箱子。"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                <ToggleSwitch x:Name="FamilyWarFillSwitch" Header="战场副本自动补位"
+                                              OffContent="关闭" OnContent="开启" />
+                                <TextBlock Text="独立开关。只在倒计时最后 5 秒内确认无人占位时补位。"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -223,7 +255,7 @@
                             <ContentControl x:Name="DailyOptionsControl" IsEnabled="False" HorizontalContentAlignment="Stretch">
                             <Grid x:Name="DailyOptionsPanel" ColumnSpacing="24" RowSpacing="4">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                 <CheckBox Content="每月日签到（最多25天）" Tag="monthly" IsChecked="True" />
                                 <CheckBox Grid.Row="1" Content="限时签到" Tag="limited" IsChecked="True" />
                                 <CheckBox Grid.Row="2" Content="家族免费祈福" Tag="blessing" IsChecked="True" />
@@ -249,7 +281,11 @@
                                 <CheckBox Grid.Row="8" Content="竞技场奖励领取" Tag="arena_reward" IsChecked="True" />
                                 <CheckBox Grid.Row="8" Grid.Column="1" Content="老板娘答题" Tag="landlady_quiz" IsChecked="True" />
                                 <CheckBox Grid.Row="9" Grid.ColumnSpan="2" Content="好友饭团领取与赠送" Tag="friend_rice" />
-                                <StackPanel Grid.Row="10" Grid.ColumnSpan="2" Spacing="6" Margin="0,12,0,0">
+                                <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="地区首领：其他任务完成后成功 10 次" Tag="regional_boss" IsChecked="True" />
+                                <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="创意工坊周任务：累计单人游玩 10 次" Tag="workshop" />
+                                <CheckBox Grid.Row="13" Content="检查邮件并领取附件" Tag="mail" IsChecked="True" />
+                                <CheckBox Grid.Row="13" Grid.Column="1" Content="家族首领间隔建队" Tag="family_boss" />
+                                <StackPanel Grid.Row="14" Grid.ColumnSpan="2" Spacing="6" Margin="0,12,0,0">
                                     <StackPanel Orientation="Horizontal" Spacing="12">
                                         <TextBlock Text="悬赏等级" Foreground="#B9C5D9" />
                                         <TextBlock x:Name="BountyGradeText" Text="D" Foreground="#A5B3FF" FontWeight="SemiBold" />
@@ -278,6 +314,7 @@
                                     <TextBlock Text="普通悬赏只清理所选等级，S级单独勾选。地面滑步，绳索保持不动；Boss血条出现后释放忍术并持续攻击。"
                                                TextWrapping="Wrap" Foreground="#91A1BC" FontSize="12" />
                                 </StackPanel>
+                                <CheckBox Grid.Row="10" Grid.ColumnSpan="2" Content="战令经验与奖励领取" Tag="battle_pass" IsChecked="True" />
                             </Grid>
                             </ContentControl>
                             <TextBlock Text="先处理每日清理，再做活动日常和上分。仅免费抽取与祈福；商店只用忍币，不付费刷新或购买体力。" TextWrapping="Wrap" Foreground="#B9C5D9" />
@@ -359,6 +396,36 @@
                 </ScrollViewer>
             </Grid>
 
+            <ScrollViewer x:Name="SquadPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="SquadContent" Padding="34,30,34,30" Spacing="20" MaxWidth="850" HorizontalAlignment="Stretch">
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="小队设置" FontSize="27" FontWeight="SemiBold" />
+                        <TextBlock Text="选择悬赏使用的已有小队，设置按当前实例保存。"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SquadInstanceText" Text="尚未选择实例"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" Padding="24">
+                        <StackPanel Spacing="16">
+                            <Grid ColumnSpacing="20">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBlock Text="悬赏" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <ComboBox x:Name="BountySquadBox" Grid.Column="1" MinWidth="220"
+                                          AutomationProperties.Name="悬赏小队" SelectedIndex="0" />
+                            </Grid>
+                            <TextBlock Text="小队编号按游戏方案列表的页面顺序排列，同页从左到右、从上到下。只切换已有小队。"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock Text="本次运行会记住已启用的小队，连续悬赏不重复切换。"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock Text="停止当前实例任务后可修改，下次启动时生效。"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                            <Button x:Name="SquadSaveButton" Content="保存小队设置" Click="Save_Click" HorizontalAlignment="Left" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
             <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel x:Name="SettingsContent" Padding="34,30,34,30" Spacing="20" MaxWidth="850" HorizontalAlignment="Stretch">
                     <StackPanel Spacing="5">
@@ -383,8 +450,6 @@
                             </Grid>
                             <TextBlock x:Name="ScanText" Text="等待扫描模拟器。" Foreground="#91A1BC" FontSize="12" TextWrapping="Wrap" />
                             <TextBlock x:Name="DeviceText" Text="识别设备：尚未检测" Foreground="#ACBAD1" TextWrapping="Wrap" />
-                            <ToggleSwitch x:Name="HideGameWindowSwitch" Header="运行时隐藏游戏窗口"
-                                          OffContent="保持显示" OnContent="自动隐藏" IsOn="False" />
                             <TextBlock x:Name="ProbeResultText" Foreground="#A5DCC8" FontSize="12" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">
                                 <Button x:Name="ProbeButton" Content="测试连接" Click="Probe_Click" />

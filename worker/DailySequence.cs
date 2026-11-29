@@ -1,0 +1,452 @@
+namespace Ninja3Worker;
+
+internal sealed class ActivityDeferredTodayException(string reason) : Exception(reason);
+
+internal interface IActivityCheckpoint
+{
+    bool CanYield { get; }
+    bool Parked { get; }
+    bool IsExtra { get; }
+    bool YieldToNextDaily => false;
+    void ReturnToHome();
+    void Resume();
+}
+
+internal sealed class DailySequence(Action<string> status, long? retryDelay = null,
+    Func<DateTimeOffset>? clock = null, TaskMenuNavigation? navigation = null,
+    Func<char, DailySequence.Entry>? resumeInvitation = null, bool stayOnline = false,
+    Func<DailySequence.Entry>? resumeFamilyBossInvitation = null) : IFramePolicy, IDisposable
+{
+    internal sealed record Entry(IFramePolicy Policy, IDisposable Resources, Task Completion, Action Save,
+        Func<DateTimeOffset?>? RecheckAt = null);
+
+    private sealed class Work(string label, Func<Entry?> start, bool extras, Func<bool>? eligible,
+        DateTimeOffset? recheckAt, bool checkDailyBeforeOpening, bool afterOtherTasks = false, bool highPriority = false)
+    {
+        public string Label { get; } = label;
+        public Func<Entry?> Start { get; } = start;
+        public bool Extras { get; } = extras;
+        public Func<bool>? Eligible { get; } = eligible;
+        public bool CheckDailyBeforeOpening { get; } = checkDailyBeforeOpening;
+        public bool AfterOtherTasks { get; } = afterOtherTasks;
+        public bool HighPriority { get; } = highPriority;
+        public DateOnly? LastAttemptDay { get; set; }
+        public long RetryAt { get; set; }
+        public long LastRun { get; set; }
+        public bool Done { get; set; }
+        public DateOnly? DeferredDay { get; set; }
+        public DateTimeOffset? RecheckAt { get; set; } = recheckAt;
+        public DateTimeOffset? IdleRecruitAt { get; set; }
+        public Entry? Parked { get; set; }
+        public bool Interrupted { get; set; }
+        public bool RunsAsExtra => Parked?.Policy is IActivityCheckpoint checkpoint ? checkpoint.IsExtra : Extras;
+    }
+
+    private readonly List<Work> entries = [];
+    private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private Entry? active;
+    private Work? current;
+    private Task<Entry?>? preparing;
+    private Task<(Exception? Error, DateTimeOffset? RecheckAt)>? finishing;
+    private long sequence;
+    private DateOnly day;
+    private Exception? activityError;
+    private long navigationWait;
+    private Work? navigating;
+    private bool reportedWait;
+    private bool hasSeenTaskMenu;
+    private bool invitationOverlay;
+    private bool waitingForWork;
+    private bool reportedDayComplete;
+
+    public bool Empty => entries.Count == 0 && resumeFamilyBossInvitation is null;
+    public int CaptureRate => active?.Policy.CaptureRate ?? FrameLoop.MenuRate;
+    public Task Completion => completion.Task;
+    internal bool CanAcceptFamilyBossInvitation => resumeFamilyBossInvitation is not null && preparing is null && finishing is null &&
+        (active?.Policy.CanReceiveBountyInvite == true || active is null && (hasSeenTaskMenu || waitingForWork));
+
+    internal void AcceptFamilyBossInvitation()
+    {
+        if (!CanAcceptFamilyBossInvitation || resumeFamilyBossInvitation is null) return;
+        navigating = null;
+        waitingForWork = false;
+        if (active is not null)
+        {
+            current!.Parked = active;
+            current.Interrupted = true;
+            active = null;
+            activityError = null;
+        }
+        current = new Work("族员家族首领邀请", resumeFamilyBossInvitation, extras: false,
+            eligible: null, recheckAt: null, checkDailyBeforeOpening: false);
+        preparing = Task.Run<Entry?>(current.Start);
+    }
+
+    public bool HasLoginDestination(FrameStamp stamp, ReadOnlySpan<byte> pixels)
+    {
+        navigation?.Recognize(stamp, pixels);
+        return navigation is null || navigation.HasEnteredGame;
+    }
+
+    public void WaitForLogin()
+    {
+        navigating = null;
+        hasSeenTaskMenu = false;
+    }
+
+    public void Add(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
+        DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false, bool highPriority = false) =>
+        entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority)
+            { Done = recheckAt is not null });
+
+    public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
+    {
+        invitationOverlay = false;
+        if (active is not { } entry)
+        {
+            if (waitingForWork)
+                navigation?.RecognizeIdleInvitation(stamp, pixels);
+            else if (preparing is null && finishing is null)
+                navigation?.Recognize(stamp, pixels);
+            return;
+        }
+        if (activityError is not null)
+            return;
+        if (!entry.Completion.IsCompleted && entry.Policy is not FamilyAbyssChallenge &&
+            navigation?.RecognizeActiveInvitation(stamp, pixels, entry.Policy.CanReceiveBountyInvite) == true)
+        {
+            invitationOverlay = true;
+            return;
+        }
+        try { entry.Policy.Recognize(stamp, pixels); }
+        catch (Exception error) { activityError = error; }
+    }
+
+    public void Decide(FrameStamp stamp, TouchLoop touch)
+    {
+        DateTimeOffset wall = clock?.Invoke() ?? DateTimeOffset.UtcNow;
+        long now = Qpc.Now;
+        DateOnly today = DailyProgress.GameDay(wall);
+        if (active is { } entry)
+        {
+            // Let a fight or a purchase settle. Discard yesterday's policy at the first safe menu.
+            if (day != today && !entry.Completion.IsCompleted && entries.Contains(current!) &&
+                (entry.Policy.CanReceiveBountyInvite || entry.Policy is IActivityCheckpoint { CanYield: true }))
+            {
+                if (touch.ChangeScene(stamp))
+                {
+                    entry.Resources.Dispose();
+                    active = null;
+                    current = null;
+                    activityError = null;
+                }
+                return;
+            }
+            if (invitationOverlay && HandleInvitation()) return;
+            if (activityError is null && !entry.Completion.IsCompleted)
+            {
+                try
+                {
+                    // Finish the current due task before servicing another deadline at the same safe point.
+                    bool interrupt = !Due(current!) && entries.Any(item => Ready(item) &&
+                        (Due(item) || item.HighPriority && !current!.HighPriority));
+                    if (interrupt && entry.Policy.CanReceiveBountyInvite && entry.Policy is not DailyBounty { WaitingForInvitation: true })
+                    {
+                        if (touch.ChangeScene(stamp))
+                        {
+                            current!.Interrupted = true;
+                            current.Parked = entry;
+                            current = null;
+                            active = null;
+                        }
+                        return;
+                    }
+                    if (entry.Policy is IActivityCheckpoint { CanYield: true } checkpoint)
+                    {
+                        // A daily keeps its turn at ordinary safe points. An empty bounty board
+                        // can offer its turn to unstarted work, but two parked boards never eject each other.
+                        if (interrupt)
+                        {
+                            current!.Interrupted = true;
+                            checkpoint.ReturnToHome();
+                        }
+                        else if (current!.AfterOtherTasks && entries.Any(item => item != current && Ready(item)))
+                            checkpoint.ReturnToHome();
+                        else if ((checkpoint.IsExtra || checkpoint.YieldToNextDaily) && entries.Any(item =>
+                            item != current && Ready(item) && !item.RunsAsExtra &&
+                            (!current.HighPriority || item.HighPriority || entry.Policy is DailyBounty { RewardQuotaExhausted: true }) &&
+                            (checkpoint.IsExtra || item.Parked is null)))
+                            checkpoint.ReturnToHome();
+                    }
+                    entry.Policy.Decide(stamp, touch);
+                }
+                catch (Exception error) { activityError = error; }
+            }
+            if (activityError is null && !entry.Completion.IsCompleted)
+            {
+                if (entry.Policy is IActivityCheckpoint { Parked: true } && touch.ChangeScene(stamp))
+                {
+                    current!.Parked = entry;
+                    if (entry.Policy is DailyBounty { WaitingForInvitation: true } bounty)
+                    {
+                        current.IdleRecruitAt = bounty.MayRecruitWhenIdle ? wall.AddSeconds(45) : DateTimeOffset.MaxValue;
+                        current.Interrupted = false;
+                    }
+                    active = null;
+                    current = null;
+                }
+                return;
+            }
+            if (!touch.ChangeScene(stamp))
+                return;
+            if (entry.Policy is DailyBounty { FinishedInvitedRound: true } && entry.Completion.IsCompletedSuccessfully)
+                foreach (Work waiting in entries)
+                {
+                    waiting.IdleRecruitAt = null; // A and S share the same friend/family reward rows.
+                    if (waiting.Parked?.Policy is DailyBounty interrupted) interrupted.RecheckTeamRewards();
+                }
+            active = null;
+            var failedEntry = activityError is { } errorWhileRunning
+                ? entry with { Completion = Task.FromException(errorWhileRunning) } : entry;
+            activityError = null;
+            finishing = Task.Run(() => Finish(failedEntry));
+            return;
+        }
+        if (finishing is { } closing)
+        {
+            if (!closing.IsCompleted)
+                return;
+            var (failure, recheckAt) = closing.Result;
+            finishing = null;
+            if (failure is null)
+            {
+                current!.Done = true;
+                current.RecheckAt = recheckAt;
+            }
+            else if (failure is ActivityDeferredTodayException)
+            {
+                current!.DeferredDay = day;
+                status($"{current.Label} · {failure.Message} · 本次暂缓，领取进度保留。");
+            }
+            else
+                Retry(current!, failure);
+            current = null;
+        }
+        if (preparing is { } opening)
+        {
+            if (!opening.IsCompleted)
+                return;
+            preparing = null;
+            if (opening.IsFaulted)
+            {
+                Retry(current!, opening.Exception!.GetBaseException());
+                current = null;
+            }
+            else
+            {
+                active = opening.Result;
+                if (active is not null)
+                {
+                    status($"正在检查{current!.Label}。");
+                    return;
+                }
+                current!.Done = true;
+                current = null;
+            }
+        }
+        if (day != today)
+        {
+            if (day != default)
+            {
+                foreach (Work item in entries)
+                {
+                    item.Done = item.RecheckAt.HasValue;
+                    item.RetryAt = 0;
+                    item.LastRun = 0;
+                    item.Parked?.Resources.Dispose();
+                    item.Parked = null;
+                    item.IdleRecruitAt = null;
+                    item.Interrupted = false;
+                    item.DeferredDay = null;
+                    item.LastAttemptDay = null;
+                }
+                navigating = null;
+                waitingForWork = false;
+                reportedDayComplete = false;
+                status("已到北京时间 05:00，开始检查新一天的日常。");
+            }
+            day = today;
+        }
+        bool abyssDue = entries.Any(item => item.Label == "家族深渊挑战" && Ready(item));
+        if (!abyssDue && HandleInvitation()) return;
+        if (entries.All(item => item.DeferredDay == day || item.Done && item.RecheckAt is null))
+        {
+            if (!stayOnline) completion.TrySetResult();
+            else if (!reportedDayComplete)
+            {
+                status("今日任务已处理，保持在线等待邀请及次日 05:00 刷新。");
+                reportedDayComplete = true;
+            }
+            WaitAtHome();
+            return;
+        }
+        var next = entries.Where(item => Ready(item) || item.HighPriority && item.IdleRecruitAt <= wall && Eligible(item))
+            .OrderBy(item => Due(item) ? 0 : item.HighPriority ? 1 : item.Interrupted ? 2 : item.AfterOtherTasks ? 5 : item.RunsAsExtra ? 4 : 3)
+            .ThenBy(item => item.Interrupted ? -item.LastRun : item.LastRun).FirstOrDefault()
+            ?? entries.Where(item => item.IdleRecruitAt <= wall && Eligible(item)).MinBy(item => item.IdleRecruitAt);
+        if (next is null)
+        {
+            navigating = null;
+            WaitAtHome();
+            return;
+        }
+        waitingForWork = false;
+        var destination = next.Label switch
+        {
+            "情报模拟战" => TaskMenuDestination.Intelligence,
+            "须弥幻境" => TaskMenuDestination.Xumi,
+            "深渊备战" => TaskMenuDestination.Abyss,
+            "家族深渊挑战" or "家族深渊领奖" => TaskMenuDestination.FamilyAbyss,
+            "家族战" => TaskMenuDestination.FamilyWar,
+            "家族首领" => TaskMenuDestination.FamilyWar,
+            "邮件奖励" => TaskMenuDestination.Mailbox,
+            "周末活动" or "讨伐鬼族" => TaskMenuDestination.WeekendActivity,
+            "创意工坊周任务" => TaskMenuDestination.CreativeWorkshop,
+            "老板娘问答" => TaskMenuDestination.LandladyQuiz,
+            "战令奖励" => TaskMenuDestination.BattlePass,
+            "地区首领" => TaskMenuDestination.RegionalBoss,
+            _ => TaskMenuDestination.Home
+        };
+        if (navigation?.ReturnToHome(stamp, touch, destination) == true)
+        {
+            hasSeenTaskMenu |= navigation.AtTaskMenu;
+            if (!hasSeenTaskMenu) return;
+            if (navigating != next)
+            {
+                navigating = next;
+                navigationWait = stamp.CapturedAt;
+                reportedWait = false;
+            }
+            else if (stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(40_000))
+            {
+                next.LastRun = ++sequence;
+                Retry(next, new TimeoutException("等待任务入口超时。"));
+                navigating = null;
+            }
+            else if (navigation.AwaitingKnownPage && !reportedWait && stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(3000))
+            {
+                status($"正在等待可识别的任务入口，尚未开始{next.Label}。");
+                reportedWait = true;
+            }
+            return;
+        }
+        navigating = null;
+        hasSeenTaskMenu = true;
+        next.LastRun = ++sequence;
+        next.LastAttemptDay = day;
+        next.IdleRecruitAt = null;
+        next.Interrupted = false;
+        current = next;
+        if (next.Parked is { } parked)
+        {
+            next.Parked = null;
+            active = parked;
+            if (parked.Policy is IActivityCheckpoint { Parked: true } checkpoint) checkpoint.Resume();
+        }
+        else
+            preparing = Task.Run<Entry?>(next.Start);
+
+        bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) &&
+            (!item.AfterOtherTasks || entries.All(other => other == item || FinishedForNow(other)));
+        bool FinishedForNow(Work item) => item.DeferredDay == day ||
+            item.Done && (item.RecheckAt is null || item.RecheckAt > wall) ||
+            item.Eligible?.Invoke() == false && (!item.CheckDailyBeforeOpening || item.LastAttemptDay == day);
+        bool Due(Work item) => item.RecheckAt <= wall;
+        bool Eligible(Work item) => item.DeferredDay != day && (!item.Done || item.RecheckAt <= wall) && item.RetryAt <= now &&
+            (item.Eligible?.Invoke() != false || item.CheckDailyBeforeOpening && item.LastAttemptDay != day);
+
+        void WaitAtHome()
+        {
+            if (!waitingForWork)
+                waitingForWork = !stayOnline || navigation?.ReturnToHome(stamp, touch) != true;
+        }
+
+        bool HandleInvitation()
+        {
+            if (navigation?.HandleIncoming(stamp, touch) != true) return false;
+            navigating = null;
+            if (navigation.AcceptedInvite is { } invite && resumeInvitation is not null)
+            {
+                waitingForWork = false;
+                if (active is not null)
+                {
+                    current!.Parked = active;
+                    current.Interrupted = true;
+                    active = null;
+                }
+                string source = invite.Source == BountySocialGoal.Friend ? "好友" : "族员";
+                status($"已同意{source}的{invite.Grade}级悬赏邀请，正在等待进入队伍。");
+                current = new Work($"{invite.Grade}级悬赏邀请", () => resumeInvitation(invite.Grade), extras: false,
+                    eligible: null, recheckAt: null, checkDailyBeforeOpening: false);
+                preparing = Task.Run<Entry?>(current.Start);
+            }
+            return true;
+        }
+    }
+
+    private void Retry(Work item, Exception error)
+    {
+        if (!entries.Contains(item))
+        {
+            status($"{item.Label} · {error.Message} · 继续原任务。");
+            return;
+        }
+        item.Done = false;
+        item.Interrupted = false;
+        item.LastAttemptDay = null;
+        item.RecheckAt = null;
+        item.RetryAt = Qpc.Now + (retryDelay ?? Qpc.Milliseconds(item.Label == "家族首领"
+            ? (int)FamilyBoss.RetryInterval.TotalMilliseconds : 15_000));
+        status($"{item.Label} · {error.Message} · 保留进度，稍后重试");
+    }
+
+    private static (Exception? Error, DateTimeOffset? RecheckAt) Finish(Entry entry)
+    {
+        try
+        {
+            using (entry.Resources)
+            {
+                entry.Completion.GetAwaiter().GetResult();
+                entry.Save();
+                return (null, entry.RecheckAt?.Invoke());
+            }
+        }
+        catch (Exception error)
+        {
+            return (error, null);
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (Work work in entries)
+            work.Parked?.Resources.Dispose();
+        if (preparing is { } opening)
+        {
+            try { opening.GetAwaiter().GetResult()?.Resources.Dispose(); }
+            catch (Exception error) { status(error.Message); }
+        }
+        if (finishing is { } closing && closing.GetAwaiter().GetResult().Error is { } failure)
+            status(failure.Message);
+        if (active is { } entry)
+        {
+            if (entry.Completion.IsCompletedSuccessfully)
+            {
+                if (Finish(entry).Error is { } error)
+                    status(error.Message);
+            }
+            else
+                entry.Resources.Dispose();
+        }
+    }
+}

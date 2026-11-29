@@ -1,6 +1,7 @@
 """Daily chores use the shared task planner and native input executor."""
 
 CHORES = {
+    'mail': '邮件附件领取',
     'monthly': '每月日签到（最多25天）',
     'limited': '限时签到',
     'blessing': '家族免费祈福',
@@ -17,6 +18,10 @@ CHORES = {
     'pet_feed': '通灵兽每日喂养',
     'arena_reward': '竞技场奖励领取',
     'landlady_quiz': '老板娘答题',
+    'battle_pass': '战令经验与奖励领取',
+    'workshop': '创意工坊周任务（单人游玩10次）',
+    'regional_boss': '地区首领挂机（其他任务完成后，成功10次）',
+    'family_boss': '家族首领间隔建队',
 }
 
 PET_FEED_REWARDS = {'exp': '经验', 'coins': '忍币', 'hammers': '强化锤'}

@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.UI.Xaml.Shapes;
+using System.Runtime.InteropServices;
 
 // To learn more about WinUI, the WinUI project structure,
 // and more about our project templates, see: http://aka.ms/winui-project-info.
@@ -22,6 +23,14 @@ namespace Ninja3Assistant;
 public partial class App : Application
 {
     private Window? _window;
+#if ATTACK_DEBUGGER
+    private static bool IsAttackDebugger => true;
+#else
+    private static bool IsAttackDebugger => Environment.GetCommandLineArgs().Contains("--boss-debugger", StringComparer.Ordinal);
+#endif
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
     /// <summary>
     /// Initializes the singleton application object.  This is the first line of authored code
@@ -29,6 +38,12 @@ public partial class App : Application
     /// </summary>
     public App()
     {
+        // This runtime needs XAML source information to present the debugger without an attached inspector.
+        if (IsAttackDebugger)
+        {
+            Environment.SetEnvironmentVariable("ENABLE_XAML_DIAGNOSTICS_SOURCE_INFO", "1");
+            Marshal.ThrowExceptionForHR(SetCurrentProcessExplicitAppUserModelID("Ninja3.AttackDebugger"));
+        }
         InitializeComponent();
     }
 
@@ -38,7 +53,8 @@ public partial class App : Application
     /// <param name="args">Details about the launch request and process.</param>
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
-        _window = new MainWindow();
+        _window = IsAttackDebugger
+            ? new BossDebuggerWindow() : new MainWindow();
         _window.Activate();
     }
 }

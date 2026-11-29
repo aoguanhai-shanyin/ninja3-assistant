@@ -12,7 +12,7 @@ license = {file = "LICENSE"}
 dynamic = ["dependencies"]
 
 [project.scripts]
-ninja3-worker = "ninja3_assistant.entrypoints.worker:main"
+ninja3-worker = "ninja3_assistant.entrypoints.published:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

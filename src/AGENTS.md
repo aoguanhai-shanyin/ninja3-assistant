@@ -1,10 +1,12 @@
-# Python 运行代码约定
+# Python 工具与回放库约定
 
-本文件适用于 `src/` 及其子目录，补充根目录 `AGENTS.md`。以下路径均相对项目根目录。
+本文件适用于 `src/` 及其子目录，补充根目录 `AGENTS.md`。模块职责中的 `ninja3_assistant/` 指 `src/ninja3_assistant/`。
+
+正式任务的调度、识别、游戏输入和 WinUI 协议由 `worker/` 下的 C# Worker 执行。此处保留 Python 命令行转发入口、供数据工具及历史回放使用的算法，以及独立诊断所需的设备与试炼模块。
 
 ## 模块职责
 
-- `ninja3_assistant/entrypoints/`：Worker 参数、控制命令和事件输出；不承载活动策略。WinUI 是当前用户界面，`app.py` 是旧 Tk 入口，不能当作当前界面的修改位置。
+- `ninja3_assistant/entrypoints/published.py` 将参数转给已发布的 C# Worker，沿用调用方的标准输入输出并返回 Worker 的退出码。
 - `ninja3_assistant/scheduling/`：任务各自实现 `run`；Plan 管任务、进度、重试及优先级；Scheduler 按优先级串行调度，不判断具体玩法。
 - `ninja3_assistant/runtime/`：任务运行控制和共用实时战斗内核；自动战斗与活动复用同一套帧时效、动作计划和撤回机制。
 - `ninja3_assistant/device/`：MuMu 采集和 C++ 输入协议适配；实际触控执行在 `native_touch/`，不在 Python 中新增竞争的输入循环。
@@ -14,15 +16,15 @@
 
 ## 修改边界
 
-- 使用 `ninja3_assistant.*` 绝对包导入；Worker 入口为 `python -m ninja3_assistant`。不添加根目录模块副本或 `sys.path` 引导。
-- 项目与资源路径统一通过 `ninja3_assistant.paths` 解析；兼顾源码运行和冻结程序，不能依赖当前工作目录或业务文件层级。
+- 使用 `ninja3_assistant.*` 绝对包导入。兼容命令 `python -m ninja3_assistant` 和 `ninja3-worker` 共用 `published.main` 入口。
+- Python 工具统一通过 `ninja3_assistant.paths` 解析项目、资源和已发布 Worker 的位置。
 - 导入模块不得启动游戏、进程或输入。采集工具、标注、训练和回放脚本放 `tools/`；测试放 `tests/` 对应领域。
 - 高频路径避免重复加载模型、启动子进程、无界排队和大对象分配。性能优化分别测量采集、识别、排队与执行延迟；不未经测量就全局关闭 GC。
 - 连续移动计划最多 3 秒，点击计划遵循现有更短的协议窗口；不能把移动期限直接套到点击。新帧可替换或撤回旧计划，过期动作不得补发。
 - 暂停、停止、异常和场景退出必须取消剩余输入并释放手指。任务异常保留未完成状态，交由 Plan 重试，不冒充完成或中断全部任务。
 - 识别状态、流程决策与设备执行保持职责分离；不得为了通过测试跳过识别边界、输入截止时间或停止屏障。
 - 日常依据进度、领取状态和完整滚动扫描判断；不绑定固定任务类型。周末活动轮换时须确认玩法后再进入。
-- 修改 Worker 的命令、事件或参数时，同时检查 `winui/` 消费端；JSON 行事件不能混入普通日志。
+- 修改转发入口时保留 C# Worker 的参数和标准流协议，并用 `tests/entrypoints/test_published.py` 验证。
 
 ## 视觉识别与抗干扰
 
@@ -40,6 +42,6 @@
 - 按改动领域运行对应测试，例如：`python -m unittest tests.scheduling.test_task_planner tests.runtime.test_realtime_battle -q`。
 - C++ 输入协议改动：先执行 `cmd /c native_touch\build.cmd`，再执行 `python -m unittest tests.device.test_native_touch_protocol tests.device.test_native_plans -q`；使用 mock，不连接正式游戏。
 - 本地素材齐备时全量验证：`python -m unittest discover -s tests -t . -q`。
-- 入口、导入或资源路径变更需检查冻结 Worker；完整构建统一使用 `tools/build/build_assistant.ps1 -Python <python.exe>`。
+- 正式入口或资源路径变更后，检查转发命令能启动 `dist/Ninja3Assistant/worker/Ninja3Worker.exe --help`。完整构建使用 `tools/build/build_assistant.ps1 -Python <python.exe>`。
 
 测试通过只能证明检查范围内的行为。移动、绳索及避障改动按根目录约定先在训练所验证连续画面，不把协议日志当作稳定上分证据。不提交私有素材、模型、截图和运行数据。

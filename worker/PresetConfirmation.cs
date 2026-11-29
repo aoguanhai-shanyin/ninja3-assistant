@@ -1,0 +1,283 @@
+using OpenCvSharp;
+
+namespace Ninja3Worker;
+
+internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream = null, bool networkOnly = false,
+    string? systemAssets = null, Action<string>? status = null, Action? presetChanged = null)
+    : IFramePolicy, IDisposable
+{
+    private enum Modal { None, Preset, Update, Network, Login, LoginTransition, FamilyBossInvite }
+
+    private readonly Mat rgba = new();
+    private readonly Mat bgra = new();
+    private readonly Mat evidence = new();
+    private readonly Mat difference = new();
+    private readonly TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private FrameStamp? request;
+    private long startedAt;
+    private long nextAction;
+    private int clearFrames;
+    private Modal current;
+    private Modal owned;
+    private bool pressed;
+    private readonly GameScreenReader? controls = systemAssets is null ? null : new(systemAssets, systemControlsOnly: true);
+    private LoginPage? loginPage;
+    private ScreenPoint? declineButton;
+    private (Modal Dialog, Task<bool> Pressed)? pendingPress;
+    private bool acceptingFamilyBoss;
+    private bool waitingForGame;
+    private long nextMenuCheck;
+    private long loginRetryAt;
+
+    public Task<bool> Completion => completion.Task;
+    public int CaptureRate => current == Modal.None ? downstream?.CaptureRate ?? FrameLoop.FullRate : FrameLoop.MenuRate;
+
+    public unsafe void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
+    {
+        fixed (byte* address = pixels)
+        {
+            using var raw = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, (nint)address);
+            current = networkOnly ? (BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None) :
+                PresetSwitch.IsVisible(raw, rgba: true, bottomUp: true) ? Modal.Preset :
+                downstream is null ? Modal.None :
+                BannerVisible(raw, 259, 265, 452, 457) ? Modal.Update :
+                BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None;
+            if (current != Modal.None)
+            {
+                Cv2.Flip(raw, rgba, FlipMode.X);
+                Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+            }
+            else if (controls is not null && TeamInviteButtonsVisible(pixels))
+            {
+                Cv2.Flip(raw, rgba, FlipMode.X);
+                if ((declineButton = controls.ReadFamilyBossDecline(rgba)).HasValue)
+                {
+                    current = Modal.FamilyBossInvite;
+                    Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+                }
+            }
+            if (current == Modal.None && controls is not null && LoginPage.AccountSignInInProgress(raw))
+            {
+                waitingForGame = true;
+                current = Modal.LoginTransition;
+            }
+            else if (current == Modal.None && controls is not null && LoginPage.MayBeVisible(raw))
+            {
+                Cv2.Flip(raw, rgba, FlipMode.X);
+                if ((loginPage = controls.ReadLoginPage(stamp, rgba)).HasValue)
+                    current = Modal.Login;
+            }
+            if (current == Modal.None && waitingForGame && controls is not null)
+            {
+                if (stamp.CapturedAt >= nextMenuCheck)
+                {
+                    Cv2.Flip(raw, rgba, FlipMode.X);
+                    bool home = controls.ReadLoginHome(rgba);
+                    if (home || downstream is DailySequence daily && daily.HasLoginDestination(stamp, pixels))
+                    {
+                        waitingForGame = false;
+                        loginRetryAt = 0;
+                        if (home) status?.Invoke("已进入游戏主页。");
+                    }
+                    nextMenuCheck = stamp.CapturedAt + Qpc.Milliseconds(250);
+                }
+                if (waitingForGame && downstream is DailySequence)
+                    current = Modal.LoginTransition;
+            }
+        }
+        if (current == Modal.None)
+            downstream?.Recognize(stamp, pixels);
+    }
+
+    public void Decide(FrameStamp stamp, TouchLoop touch)
+    {
+        long now = Qpc.Now;
+        if (pendingPress is { } sentAction && sentAction.Pressed.IsCompleted)
+        {
+            if (sentAction.Pressed.IsCompletedSuccessfully && sentAction.Pressed.Result)
+            {
+                if (sentAction.Dialog == Modal.Preset && !pressed) presetChanged?.Invoke();
+                pressed = true;
+                if (sentAction.Dialog == Modal.Login)
+                {
+                    waitingForGame = true;
+                    nextMenuCheck = 0;
+                    // The SDK briefly returns to the enabled button between sign-in and the game loading screen.
+                    loginRetryAt = now + Qpc.Milliseconds(12_000);
+                    status?.Invoke("已点击登录，等待进入游戏。");
+                }
+                else if (sentAction.Dialog == Modal.FamilyBossInvite)
+                {
+                    if (acceptingFamilyBoss && downstream is DailySequence dailyFamily)
+                    {
+                        dailyFamily.AcceptFamilyBossInvitation();
+                        status?.Invoke("已同意族员的家族首领邀请，等待进入队伍。");
+                    }
+                    else status?.Invoke("已拒绝家族BOSS组队邀请，继续当前任务。");
+                }
+                nextAction = now + Qpc.Milliseconds(sentAction.Dialog switch
+                {
+                    Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
+                });
+            }
+            pendingPress = null;
+            acceptingFamilyBoss = false;
+        }
+        if (current == Modal.None)
+        {
+            if (owned != Modal.None)
+            {
+                owned = Modal.None;
+                touch.ChangeScene(stamp);
+                return;
+            }
+            if (downstream is null && ++clearFrames == 3)
+                completion.TrySetResult(pressed);
+            downstream?.Decide(stamp, touch);
+            return;
+        }
+
+        clearFrames = 0;
+        if (current is Modal.Login or Modal.LoginTransition or Modal.Network or Modal.Update && downstream is DailySequence daily)
+            daily.WaitForLogin();
+        if (owned != current)
+        {
+            owned = current;
+            pressed = false;
+            request = null;
+            startedAt = now;
+            nextAction = 0;
+            if (current is Modal.Network or Modal.Update)
+                loginRetryAt = 0;
+            touch.ChangeScene(stamp);
+            return;
+        }
+        if (current == Modal.LoginTransition || pendingPress is not null || now < nextAction ||
+            current == Modal.Login && loginRetryAt != 0 &&
+            (now < loginRetryAt || now - startedAt < Qpc.Milliseconds(1500)))
+            return;
+        if (current is Modal.Login or Modal.FamilyBossInvite)
+        {
+            ScreenPoint? familyButton = declineButton;
+            if (current == Modal.FamilyBossInvite && downstream is DailySequence { CanAcceptFamilyBossInvitation: true })
+            {
+                if (ocr.TakeConfirmed(stamp, item => request == item.Frame && item.Region == "family-boss-invitation") is { } invite)
+                {
+                    if (OcrLabels.FindStable(invite.Words, evidence, bgra, "来自族员", new(126, 194, 147, 55)) is not null)
+                    {
+                        familyButton = controls?.AcceptTeamInvitation();
+                        acceptingFamilyBoss = familyButton is not null;
+                    }
+                }
+                else if (now - startedAt < Qpc.Milliseconds(1200))
+                {
+                    if (request is null)
+                    {
+                        bgra.CopyTo(evidence);
+                        ocr.Submit(stamp, "family-boss-invitation", bgra);
+                        request = stamp;
+                    }
+                    return;
+                }
+            }
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool submitted = current == Modal.Login
+                ? loginPage is { } login && login.EnterSelectedServer(touch, receipt)
+                : familyButton is { } button && new GameScreen(stamp, GameScene.TeamInvitation)
+                    .TapAt(button, touch, holdMs: 70, pressed: receipt);
+            if (submitted) pendingPress = (current, receipt.Task);
+            else acceptingFamilyBoss = false;
+            return;
+        }
+        if (downstream is null && now - startedAt > Qpc.Milliseconds(8_000))
+            throw new InvalidOperationException(current switch
+            {
+                Modal.Preset => "无法确认默认方案弹窗已关闭。",
+                Modal.Update => "无法确认游戏客户端更新弹窗已关闭。",
+                _ => "游戏断线提示尚未关闭。"
+            });
+        var result = ocr.TakeConfirmed(stamp, item => request == item.Frame &&
+            (current != Modal.Preset || PresetSwitch.SameDialog(evidence, bgra, difference)));
+        if (result is not null || request is { } sent &&
+            (stamp.Generation != sent.Generation || ocr.RequestExpired(sent, now, 950)))
+            request = null;
+        if (result?.Error is { } error)
+            throw new InvalidOperationException("无法识别游戏弹窗。", error);
+        if (result is { } observed && DialogPoint(observed.Words) is { } point)
+        {
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (new GameScreen(stamp, current == Modal.Network ? GameScene.NetworkError : GameScene.DefaultPreset)
+                .TapAt(point, touch, holdMs: 70, pressed: receipt))
+                pendingPress = (current, receipt.Task);
+            return;
+        }
+        if (request is null)
+        {
+            bgra.CopyTo(evidence);
+            ocr.Submit(stamp, current.ToString(), bgra);
+            request = stamp;
+        }
+    }
+
+    private ScreenPoint? DialogPoint(OcrQueue.Word[] words)
+    {
+        if (current == Modal.Preset)
+            return PresetSwitch.ConfirmPoint(words);
+        if (current == Modal.Network)
+            return LoginPage.NetworkButton(Read);
+        if (Read("游[戏蜮]有更新", new(485, 282, 305, 67)) is null ||
+            Read("重启客户端进行游[戏蜮]更新", new(420, 360, 445, 70)) is null)
+            return null;
+        return Read("^重启客户端$", new(510, 484, 265, 68))?.Center;
+
+        OcrLabels.Hit? Read(string pattern, Rect area)
+        {
+            var hits = OcrLabels.Find(words, pattern, area);
+            return hits.Length == 1 &&
+                (OcrLabels.SameGlyphs(evidence, bgra, hits[0].Bounds, 5) ||
+                 OcrLabels.SameGlyphs(evidence, bgra, hits[0].Bounds, 5, dark: true)) ? hits[0] : null;
+        }
+    }
+
+    private static unsafe bool BannerVisible(Mat raw, int top, int afterTop, int bottom, int afterBottom)
+    {
+        Vec4b* middle = (Vec4b*)raw.Ptr(719 - 350);
+        if (!Panel(middle[100]) || !Panel(middle[1180]))
+            return false;
+        return HasBorder(top, afterTop) && HasBorder(bottom, afterBottom);
+
+        static bool Panel(Vec4b p) => p.Item0 < 65 && p.Item1 < 65 && p.Item2 < 65 && p.Item2 > p.Item0;
+
+        bool HasBorder(int from, int to)
+        {
+            for (int y = from; y < to; y++)
+            {
+                Vec4b* row = (Vec4b*)raw.Ptr(719 - y);
+                int white = 0;
+                for (int x = 25; x < 1255; x += 40)
+                    if (row[x].Item0 >= 230 && row[x].Item1 >= 230 && row[x].Item2 >= 230)
+                        white++;
+                if (white >= 28)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    internal static bool TeamInviteButtonsVisible(ReadOnlySpan<byte> pixels)
+    {
+        const int row = (FrameLoop.Height - 1 - 523) * FrameLoop.Width;
+        int left = (row + 401) * 4, right = (row + 747) * 4;
+        return pixels[left + 2] > pixels[left] + 60 && pixels[left + 1] > pixels[left] + 35 &&
+            pixels[right] > 195 && pixels[right + 1] > pixels[right + 2] + 65;
+    }
+
+    public void Dispose()
+    {
+        controls?.Dispose();
+        difference.Dispose();
+        evidence.Dispose();
+        bgra.Dispose();
+        rgba.Dispose();
+    }
+}

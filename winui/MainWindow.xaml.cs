@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Serialization;
 using System.Text;
 using System.Text.Json;
@@ -7,6 +8,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Ninja3.MuMu;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
 
@@ -15,15 +17,15 @@ namespace Ninja3Assistant;
 public sealed partial class MainWindow : Window
 {
     private static readonly string[] BountyGrades = ["D", "C", "B", "A"];
-    private static readonly string[] NewDailyTasks = ["pet_feed", "arena_reward", "landlady_quiz"];
-    private const int DailyTasksVersion = 1;
-    // This week's rotation has no 25-match cap, so the goal is a choice: the
-    // dailies need 4 races, up to 25 may be asked for, and 无限打 keeps racing.
-    private static readonly string[] WeekendGoals = ["daily", .. Enumerable.Range(4, 22).Select(n => n.ToString()), "unlimited"];
+    private static readonly string[] DailyTasksAddedInV1 = ["pet_feed", "arena_reward", "landlady_quiz"];
+    private const int DailyTasksVersion = 4;
+    private static string WorkerExecutable => Path.Combine(AppContext.BaseDirectory, "worker", "Ninja3Worker.exe");
     private readonly string _settingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Ninja3Assistant", "settings.json");
+        "Ninja3Assistant", "settings-v2.json");
     private readonly Queue<string> _log = new();
+    private Queue<string>? _shownLog;
+    private bool _logChanged;
     private readonly Dictionary<string, WorkerSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Settings> _profiles = new(StringComparer.OrdinalIgnoreCase);
     private Settings _defaults = new();
@@ -31,6 +33,7 @@ public sealed partial class MainWindow : Window
     private WorkerSession? SelectedSession => _selectedInstance?.Session;
     private bool AnyWorker => _sessions.Values.Any(session => session.Process is not null);
     private bool _scanning;
+    private bool _changingGameWindow;
     private bool _updatingInstances;
     private bool? _compactLayout;
     private int _restoredCount;
@@ -52,13 +55,27 @@ public sealed partial class MainWindow : Window
         public string WeekendActivity { get; set; } = "multiplayer";
         public bool SameScreenEnabled { get; set; }
         public string SameScreenMode { get; set; } = "daily";
+        public bool OniEnabled { get; set; }
         public bool XumiEnabled { get; set; }
         public bool AbyssEnabled { get; set; }
+        public bool FamilyAbyssEnabled { get; set; }
+        public bool FamilyWarEnabled { get; set; }
+        public bool FamilyWarAutoFill { get; set; }
+        public bool FamilyBossHelp { get; set; }
+        public int AbyssSquad { get; set; }
+        public int AbyssFirstRelay { get; set; }
+        public int AbyssSecondRelay { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? AbyssPaidRelayDate { get; set; }
+        public int AbyssCardFloor { get; set; } = 1;
+        public string AbyssPercentMode { get; set; } = "remaining";
+        public int AbyssPercentValue { get; set; } = 2;
         public bool HideGameWindow { get; set; }
         public bool DailyEnabled { get; set; }
-        public string[] DailyTasks { get; set; } = ["monthly", "limited", "blessing", "weapon", "curse", "bounty_shop", "daily_shop", "village", "house", "bounty", "bounty_s", "rank", .. NewDailyTasks];
+        public string[] DailyTasks { get; set; } = ["monthly", "limited", "blessing", "weapon", "curse", "bounty_shop", "daily_shop", "village", "house", "bounty", "bounty_s", "rank", .. DailyTasksAddedInV1, "battle_pass", "regional_boss", "mail"];
         public int DailyTaskOptionsVersion { get; set; }
         public string BountyGrade { get; set; } = "D";
+        public int BountySquad { get; set; }
         public bool BountyActiveInvite { get; set; } = true;
         public bool BountyPassiveInvite { get; set; } = true;
         public string PetFeedReward { get; set; } = "exp";
@@ -68,6 +85,16 @@ public sealed partial class MainWindow : Window
         public Dictionary<string, Settings>? InstanceProfiles { get; set; }
     }
 
+    private sealed record SettingsDocument(int Version, Settings Settings);
+    private sealed record ControlCommand(string command);
+
+    [JsonSerializable(typeof(SettingsDocument))]
+    [JsonSerializable(typeof(ControlCommand))]
+    private partial class AssistantJson : JsonSerializerContext
+    {
+        public static AssistantJson Indented { get; } = new(new JsonSerializerOptions { WriteIndented = true });
+    }
+
     private sealed class WorkerSession
     {
         public Process? Process { get; set; }
@@ -75,6 +102,7 @@ public sealed partial class MainWindow : Window
         public bool Paused { get; set; }
         public bool Stopping { get; set; }
         public bool CommandPending { get; set; }
+        public bool WaitingForGameWindow { get; set; }
         public int Completed { get; set; }
         public string State { get; set; } = "未运行";
         public string Status { get; set; } = "可以启动当前实例。";
@@ -86,18 +114,16 @@ public sealed partial class MainWindow : Window
         public Queue<string> Log { get; } = new();
     }
 
-    private sealed class InstanceOption : INotifyPropertyChanged
+    private sealed partial class InstanceOption : ComboBoxItem
     {
         public required string Folder { get; init; }
         public required string Key { get; init; }
         public required int Index { get; init; }
-        public required string Name { get; init; }
+        public required string InstanceName { get; init; }
         public required bool Started { get; init; }
         public required WorkerSession Session { get; init; }
-        public string DisplayName => $"{Name}  ·  #{Index}  ·  {(Session.Process is not null
+        public void Refresh() => Content = $"{InstanceName}  ·  #{Index}  ·  {(Session.Process is not null
             ? Session.State : Started ? "模拟器已启动" : "模拟器未启动")}";
-        public event PropertyChangedEventHandler? PropertyChanged;
-        public void Refresh() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DisplayName)));
     }
 
     public MainWindow()
@@ -105,12 +131,21 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ActivityTabs.SelectionChanged += ActivityTabs_SelectionChanged;
         ActivityTabs.SelectedItem = IntelligenceTab;
-        FillWeekendGoals(WeekendModeBox);
-        FillWeekendGoals(SameScreenModeBox);
         WeekendTabs.SelectionChanged += WeekendTabs_SelectionChanged;
         WeekendTabs.SelectedItem = MultiplayerTab;
+        FamilyTabs.SelectionChanged += FamilyTabs_SelectionChanged;
         FamilyTabs.SelectedItem = AbyssTab;
-        InitializeVideoDebug();
+        foreach (var box in new[] { BountySquadBox, AbyssSquadBox })
+        {
+            box.Items.Add("沿用当前小队");
+            foreach (int number in Enumerable.Range(1, 20)) box.Items.Add($"小队 {number}");
+        }
+        foreach (var box in new[] { AbyssFirstRelayBox, AbyssSecondRelayBox })
+        {
+            box.Items.Add(new ComboBoxItem { Content = "不接力" });
+            for (int i = 1; i <= 3; i++) box.Items.Add(new ComboBoxItem { Content = $"候补位 {i}" });
+            box.SelectionChanged += AbyssRelay_SelectionChanged;
+        }
         AppWindow.Resize(new SizeInt32(1080, 760));
         Closed += Window_Closed;
         LoadSettings();
@@ -137,13 +172,19 @@ public sealed partial class MainWindow : Window
         try
         {
             if (File.Exists(_settingsPath))
-                settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(_settingsPath)) ?? settings;
+            {
+                string document = File.ReadAllText(_settingsPath);
+                var saved = JsonSerializer.Deserialize(document, AssistantJson.Default.SettingsDocument);
+                if (saved is not { Version: 2, Settings: { } profile })
+                    throw new JsonException("无法读取当前设置版本。");
+                settings = profile;
+            }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
         {
             AddLog("设置读取失败，已使用默认值：" + error.Message);
         }
-        _defaults = settings with { InstanceProfiles = null };
+        _defaults = settings with { InstanceProfiles = null, AbyssPaidRelayDate = null };
         if (settings.InstanceProfiles is not null)
             foreach (var (key, profile) in settings.InstanceProfiles)
                 _profiles[key] = profile;
@@ -162,23 +203,49 @@ public sealed partial class MainWindow : Window
         ActivityModeBox.SelectedIndex = settings.ActivityMode == "continuous" ? 1 : 0;
         ActivityModeBox.IsEnabled = settings.ActivityEnabled;
         WeekendEnabledSwitch.IsOn = settings.WeekendEnabled;
-        SelectWeekendGoal(WeekendModeBox, settings.WeekendMode);
-        WeekendModeBox.IsEnabled = settings.WeekendEnabled;
+        ApplyWeekendGoal(WeekendDailyGoal, WeekendCountGoal, WeekendCountSlider, settings.WeekendMode);
         SameScreenEnabledSwitch.IsOn = settings.SameScreenEnabled;
-        SelectWeekendGoal(SameScreenModeBox, settings.SameScreenMode);
-        SameScreenModeBox.IsEnabled = settings.SameScreenEnabled;
-        WeekendTabs.SelectedItem = settings.WeekendActivity == "samescreen" ? SameScreenTab : MultiplayerTab;
+        ApplyWeekendGoal(SameScreenDailyGoal, SameScreenCountGoal, SameScreenCountSlider, settings.SameScreenMode);
+        OniEnabledSwitch.IsOn = settings.OniEnabled;
+        WeekendTabs.SelectedItem = settings.WeekendActivity switch
+        {
+            "samescreen" => SameScreenTab,
+            "oni" => OniTab,
+            _ => MultiplayerTab
+        };
         XumiEnabledSwitch.IsOn = settings.XumiEnabled;
         AbyssEnabledSwitch.IsOn = settings.AbyssEnabled;
-        HideGameWindowSwitch.IsOn = settings.HideGameWindow;
+        FamilyAbyssEnabledSwitch.IsOn = settings.FamilyAbyssEnabled;
+        FamilyWarEnabledSwitch.IsOn = settings.FamilyWarEnabled;
+        FamilyWarFillSwitch.IsOn = settings.FamilyWarAutoFill;
+        FamilyBossHelpSwitch.IsOn = settings.FamilyBossHelp;
+        FamilyTabs.SelectedItem = settings.FamilyWarEnabled || settings.FamilyWarAutoFill ? FamilyWarTab :
+            settings.FamilyAbyssEnabled ? FamilyAbyssTab : AbyssTab;
+        AbyssSquadBox.SelectedIndex = settings.AbyssSquad is >= 0 and <= 20 ? settings.AbyssSquad : 0;
+        AbyssSecondRelayBox.SelectedIndex = 0;
+        AbyssFirstRelayBox.SelectedIndex = settings.AbyssFirstRelay is >= 0 and <= 3 ? settings.AbyssFirstRelay : 0;
+        AbyssSecondRelayBox.SelectedIndex = AbyssFirstRelayBox.SelectedIndex > 0 &&
+            settings.AbyssSecondRelay is >= 1 and <= 3 && settings.AbyssSecondRelay != AbyssFirstRelayBox.SelectedIndex
+            ? settings.AbyssSecondRelay : 0;
+        ApplyAbyssPaidRelayDate(settings.AbyssPaidRelayDate);
+        AbyssCardFloorBox.Value = Math.Max(1, settings.AbyssCardFloor);
+        AbyssPercentModeBox.SelectedIndex = settings.AbyssPercentMode switch { "floor" => 0, "completed" => 1, _ => 2 };
+        AbyssPercentValueBox.Value = Math.Max(1, settings.AbyssPercentValue);
         DailyEnabledSwitch.IsOn = settings.DailyEnabled;
-        var dailyTasks = settings.DailyTasks ?? [];
-        if (settings.DailyTaskOptionsVersion < DailyTasksVersion)
-            dailyTasks = dailyTasks.Union(NewDailyTasks).ToArray();
+        var dailyTasks = (settings.DailyTasks ?? []).ToHashSet(StringComparer.Ordinal);
+        if (settings.DailyTaskOptionsVersion < 1)
+            dailyTasks.UnionWith(DailyTasksAddedInV1);
+        if (settings.DailyTaskOptionsVersion < 2)
+            dailyTasks.Add("battle_pass");
+        if (settings.DailyTaskOptionsVersion < 3)
+            dailyTasks.Add("regional_boss");
+        if (settings.DailyTaskOptionsVersion < 4)
+            dailyTasks.Add("mail");
         foreach (var option in DailyOptionsPanel.Children.OfType<CheckBox>())
             option.IsChecked = dailyTasks.Contains((string)option.Tag);
         DailyOptionsControl.IsEnabled = settings.DailyEnabled;
         BountyGradeSlider.Value = Math.Max(0, Array.IndexOf(BountyGrades, settings.BountyGrade));
+        BountySquadBox.SelectedIndex = settings.BountySquad is >= 0 and <= 20 ? settings.BountySquad : 0;
         BountyActiveInviteOption.IsChecked = settings.BountyActiveInvite;
         BountyPassiveInviteOption.IsChecked = settings.BountyPassiveInvite;
         UpdateBountyOptions();
@@ -212,6 +279,11 @@ public sealed partial class MainWindow : Window
             ShowMessage("抢队连点间隔请输入 20 到 1000 之间的整数毫秒。");
             return false;
         }
+        if (FamilyAbyssEnabledSwitch.IsOn && (!ValidAbyssValue(AbyssCardFloorBox) || !ValidAbyssValue(AbyssPercentValueBox)))
+        {
+            ShowMessage("请在家族深渊中输入大于零的整数层数或次数。");
+            return false;
+        }
         settings = ReadOptions(instance);
         return true;
     }
@@ -219,31 +291,50 @@ public sealed partial class MainWindow : Window
     private bool ValidJoinInterval() => JoinIntervalBox.Value is >= 20 and <= 1000 &&
         JoinIntervalBox.Value == Math.Truncate(JoinIntervalBox.Value);
 
+    private static bool ValidAbyssValue(NumberBox box) =>
+        box.Value is >= 1 and <= int.MaxValue && box.Value == Math.Truncate(box.Value);
+
     private Settings ReadOptions(InstanceOption instance)
     {
         var settings = new Settings
         {
             Folder = instance.Folder,
             Index = instance.Index,
-            InstanceName = instance.Name,
+            InstanceName = instance.InstanceName,
             JoinIntervalMs = ValidJoinInterval() ? (int)JoinIntervalBox.Value :
                 _profiles.GetValueOrDefault(instance.Key, _defaults).JoinIntervalMs
         };
         settings.ActivityEnabled = ActivityEnabledSwitch.IsOn;
         settings.ActivityMode = ActivityModeBox.SelectedIndex == 1 ? "continuous" : "daily";
         settings.WeekendEnabled = WeekendEnabledSwitch.IsOn;
-        settings.WeekendMode = ReadWeekendGoal(WeekendModeBox);
+        settings.WeekendMode = ReadWeekendGoal(WeekendCountGoal, WeekendCountSlider);
         settings.SameScreenEnabled = SameScreenEnabledSwitch.IsOn;
-        settings.SameScreenMode = ReadWeekendGoal(SameScreenModeBox);
-        settings.WeekendActivity = WeekendTabs.SelectedItem == SameScreenTab ? "samescreen" : "multiplayer";
+        settings.SameScreenMode = ReadWeekendGoal(SameScreenCountGoal, SameScreenCountSlider);
+        settings.OniEnabled = OniEnabledSwitch.IsOn;
+        settings.WeekendActivity = WeekendTabs.SelectedItem == OniTab ? "oni" :
+            WeekendTabs.SelectedItem == SameScreenTab ? "samescreen" : "multiplayer";
         settings.XumiEnabled = XumiEnabledSwitch.IsOn;
         settings.AbyssEnabled = AbyssEnabledSwitch.IsOn;
-        settings.HideGameWindow = HideGameWindowSwitch.IsOn;
+        settings.FamilyAbyssEnabled = FamilyAbyssEnabledSwitch.IsOn;
+        settings.FamilyWarEnabled = FamilyWarEnabledSwitch.IsOn;
+        settings.FamilyWarAutoFill = FamilyWarFillSwitch.IsOn;
+        settings.FamilyBossHelp = FamilyBossHelpSwitch.IsOn;
+        settings.AbyssSquad = Math.Max(0, AbyssSquadBox.SelectedIndex);
+        settings.AbyssFirstRelay = Math.Max(0, AbyssFirstRelayBox.SelectedIndex);
+        settings.AbyssSecondRelay = Math.Max(0, AbyssSecondRelayBox.SelectedIndex);
+        ApplyAbyssPaidRelayDate(SelectedAbyssPaidRelayDate());
+        settings.AbyssPaidRelayDate = SelectedAbyssPaidRelayDate();
+        var prior = _profiles.GetValueOrDefault(instance.Key, _defaults);
+        settings.AbyssCardFloor = ValidAbyssValue(AbyssCardFloorBox) ? (int)AbyssCardFloorBox.Value : prior.AbyssCardFloor;
+        settings.AbyssPercentMode = (AbyssPercentModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "remaining";
+        settings.AbyssPercentValue = ValidAbyssValue(AbyssPercentValueBox) ? (int)AbyssPercentValueBox.Value : prior.AbyssPercentValue;
+        settings.HideGameWindow = _profiles.GetValueOrDefault(instance.Key, _defaults).HideGameWindow;
         settings.DailyEnabled = DailyEnabledSwitch.IsOn;
         settings.DailyTasks = DailyOptionsPanel.Children.OfType<CheckBox>()
             .Where(option => option.IsChecked == true).Select(option => (string)option.Tag).ToArray();
         settings.DailyTaskOptionsVersion = DailyTasksVersion;
         settings.BountyGrade = BountyGrades[(int)Math.Round(BountyGradeSlider.Value)];
+        settings.BountySquad = Math.Max(0, BountySquadBox.SelectedIndex);
         settings.BountyActiveInvite = BountyActiveInviteOption.IsChecked == true;
         settings.BountyPassiveInvite = BountyPassiveInviteOption.IsChecked == true;
         settings.PetFeedReward = (PetFeedRewardBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "exp";
@@ -259,8 +350,8 @@ public sealed partial class MainWindow : Window
             Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
             string temp = _settingsPath + ".tmp";
             if (_selectedInstance is not null) _profiles[_selectedInstance.Key] = settings;
-            File.WriteAllText(temp, JsonSerializer.Serialize(settings with { InstanceProfiles = _profiles },
-                new JsonSerializerOptions { WriteIndented = true }));
+            Settings profile = settings with { InstanceProfiles = _profiles, AbyssPaidRelayDate = null };
+            File.WriteAllText(temp, JsonSerializer.Serialize(new SettingsDocument(2, profile), AssistantJson.Indented.SettingsDocument));
             File.Move(temp, _settingsPath, true);
             _savedIndex = settings.Index;
             _savedName = settings.InstanceName;
@@ -283,12 +374,7 @@ public sealed partial class MainWindow : Window
             AppWindow.Resize(new SizeInt32(Math.Min((int)(1050 * scale), area.Width),
                                            Math.Min((int)(750 * scale), area.Height)));
         }
-        string[] args = Environment.GetCommandLineArgs();
-        int videoIndex = Array.IndexOf(args, "--debug-video");
-        if (videoIndex >= 0 && videoIndex + 1 < args.Length)
-            await LoadVideoDebugAsync(args[videoIndex + 1]);
-        else
-            await ScanInstancesAsync();
+        await ScanInstancesAsync();
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -300,14 +386,17 @@ public sealed partial class MainWindow : Window
         Sidebar.Padding = compact ? new Thickness(10, 18, 10, 18) : new Thickness(20, 26, 20, 26);
         var visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         BrandText.Visibility = NavHeading.Visibility = SidebarFooter.Visibility = visibility;
-        TaskNavLabel.Visibility = SettingsNavLabel.Visibility = VideoNavLabel.Visibility = visibility;
-        foreach (var button in new[] { TaskNav, SettingsNav, VideoNav })
+        TaskNavLabel.Visibility = SettingsNavLabel.Visibility = SquadNavLabel.Visibility = visibility;
+        foreach (var button in new[] { TaskNav, SettingsNav, SquadNav })
         {
             button.Padding = new Thickness(compact ? 0 : 14, 10, compact ? 0 : 14, 10);
             button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         }
         TaskToolbar.Padding = compact ? new Thickness(16, 12, 16, 12) : new Thickness(24, 14, 24, 14);
-        TaskContent.Padding = SettingsContent.Padding = compact
+        Grid.SetColumn(GameWindowActions, compact ? 0 : 1);
+        Grid.SetRow(GameWindowActions, compact ? 1 : 0);
+        GameWindowActions.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
+        TaskContent.Padding = SettingsContent.Padding = SquadContent.Padding = compact
             ? new Thickness(16, 18, 16, 18) : new Thickness(34, 30, 34, 30);
     }
 
@@ -335,7 +424,7 @@ public sealed partial class MainWindow : Window
             instance.Session.Completed = _restoredCount;
             _restoredCount = 0;
         }
-        SettingsInstanceText.Text = instance is null ? "尚未选择实例" : $"{instance.Name}（#{instance.Index}）";
+        SettingsInstanceText.Text = SquadInstanceText.Text = instance is null ? "尚未选择实例" : $"{instance.InstanceName}（#{instance.Index}）";
         RenderSelectedSession();
         UpdateControls();
     }
@@ -344,49 +433,22 @@ public sealed partial class MainWindow : Window
 
     private async Task ScanInstancesAsync()
     {
-        if (_exiting || _scanning || VideoDebugBusy) return;
+        if (_exiting || _scanning) return;
         string folder = FolderBox.Text.Trim();
-        string manager = Path.Combine(folder, "nx_main", "MuMuManager.exe");
         var previous = InstanceBox.SelectedItem as InstanceOption;
         bool sameFolder = string.Equals(folder, _scannedFolder, StringComparison.OrdinalIgnoreCase);
         int? preferredIndex = sameFolder ? previous?.Index ?? _savedIndex :
             string.Equals(folder, _savedFolder, StringComparison.OrdinalIgnoreCase) ? _savedIndex : null;
-        string? preferredName = sameFolder ? previous?.Name ?? _savedName :
+        string? preferredName = sameFolder ? previous?.InstanceName ?? _savedName :
             string.Equals(folder, _savedFolder, StringComparison.OrdinalIgnoreCase) ? _savedName : null;
         _scanning = true;
         UpdateControls();
         ScanText.Text = "正在扫描 MuMu 多开实例…";
         try
         {
-            if (!File.Exists(manager)) throw new FileNotFoundException("未找到 MuMuManager.exe，请检查安装目录。", manager);
-            var info = new ProcessStartInfo(manager)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-            info.ArgumentList.Add("info");
-            info.ArgumentList.Add("--vmindex");
-            info.ArgumentList.Add("all");
-            using var process = Process.Start(info) ?? throw new InvalidOperationException("无法启动 MuMu 多开器查询。");
-            var outputTask = process.StandardOutput.ReadToEndAsync();
-            var errorTask = process.StandardError.ReadToEndAsync();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-            try { await process.WaitForExitAsync(timeout.Token); }
-            catch (OperationCanceledException)
-            {
-                if (!process.HasExited) process.Kill(true);
-                throw new TimeoutException("扫描超时，请检查 MuMu 多开器。");
-            }
-            string output = await outputTask;
-            string error = await errorTask;
-            if (process.ExitCode != 0) throw new InvalidOperationException("MuMu 查询失败：" + error.Trim());
-            using var json = JsonDocument.Parse(output.TrimStart('\uFEFF', ' ', '\r', '\n', '\t'));
+            var info = await new MuMuManager(folder).GetInfoAsync();
             var instances = new List<InstanceOption>();
-            foreach (var item in json.RootElement.EnumerateObject())
+            foreach (var item in info.EnumerateObject())
             {
                 if (!int.TryParse(item.Name, out int index) || item.Value.ValueKind != JsonValueKind.Object) continue;
                 var value = item.Value;
@@ -399,15 +461,20 @@ public sealed partial class MainWindow : Window
                     _sessions[key] = session = new WorkerSession();
                 instances.Add(new InstanceOption
                 {
-                    Folder = folder, Key = key, Index = index, Name = name, Started = started, Session = session
+                    Folder = folder, Key = key, Index = index, InstanceName = name, Started = started, Session = session
                 });
             }
             instances.Sort((a, b) => a.Index.CompareTo(b.Index));
             _scannedFolder = folder;
             _updatingInstances = true;
-            InstanceBox.ItemsSource = instances;
+            InstanceBox.Items.Clear();
+            foreach (var instance in instances)
+            {
+                instance.Refresh();
+                InstanceBox.Items.Add(instance);
+            }
             InstanceBox.SelectedItem = instances.FirstOrDefault(item => item.Index == preferredIndex &&
-                (sameFolder || preferredName is null || item.Name == preferredName)) ??
+                (sameFolder || preferredName is null || item.InstanceName == preferredName)) ??
                 instances.FirstOrDefault(item => item.Started) ?? instances.FirstOrDefault();
             _updatingInstances = false;
             SelectInstance(InstanceBox.SelectedItem as InstanceOption);
@@ -417,12 +484,12 @@ public sealed partial class MainWindow : Window
                 (InstanceBox.SelectedItem is null ? "请选择要控制的实例。" : "");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
-                                      InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception)
+                                      InvalidOperationException or OperationCanceledException or TimeoutException or Win32Exception)
         {
             if (!sameFolder && !AnyWorker)
             {
                 _scannedFolder = null;
-                InstanceBox.ItemsSource = null;
+                InstanceBox.Items.Clear();
             }
             ScanText.Text = "扫描失败：" + error.Message;
             AddLog(ScanText.Text);
@@ -438,9 +505,46 @@ public sealed partial class MainWindow : Window
     private async void DebugStart_Click(object sender, RoutedEventArgs e) => await StartWorkerAsync("hayabusa-debug");
     private async void Probe_Click(object sender, RoutedEventArgs e) => await StartWorkerAsync("probe");
 
+    private async void GameWindow_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selectedInstance is not { } instance || sender is not Button { IsEnabled: true } button) return;
+        bool hide = button == HideGameWindowButton;
+        _changingGameWindow = true;
+        UpdateControls();
+        try
+        {
+            var manager = new MuMuManager(instance.Folder);
+            var info = await manager.GetInfoAsync(instance.Index);
+            bool started = info.GetProperty("is_process_started").GetBoolean();
+            if (started) await manager.SetWindowHiddenAsync(instance.Index, hide);
+
+            var settings = _profiles.GetValueOrDefault(instance.Key, _defaults) with
+            {
+                Folder = instance.Folder, Index = instance.Index, InstanceName = instance.InstanceName,
+                HideGameWindow = hide
+            };
+            if (PersistSettings(settings))
+            {
+                string message = hide ? "游戏窗口已隐藏。" : "游戏窗口已还原。";
+                if (!started) message = hide ? "下次启动时将隐藏游戏窗口。" : "下次启动时将显示游戏窗口。";
+                ShowMessage(message, instance.Session);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
+            KeyNotFoundException or InvalidOperationException or Win32Exception or TimeoutException or OperationCanceledException)
+        {
+            ShowMessage("无法设置游戏窗口：" + error.Message, instance.Session);
+        }
+        finally
+        {
+            _changingGameWindow = false;
+            UpdateControls();
+        }
+    }
+
     private async Task StartWorkerAsync(string mode)
     {
-        if (_exiting || _scanning || VideoDebugBusy) return;
+        if (_exiting || _scanning) return;
         if (!string.Equals(FolderBox.Text.Trim(), _scannedFolder, StringComparison.OrdinalIgnoreCase))
         {
             await ScanInstancesAsync();
@@ -455,7 +559,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (!PersistSettings(settings)) return;
-        string executable = Path.Combine(AppContext.BaseDirectory, "Ninja3Worker.exe");
+        string executable = WorkerExecutable;
         if (!File.Exists(executable))
         {
             ShowMessage("缺少运行组件 Ninja3Worker.exe，请检查程序文件是否完整。");
@@ -483,26 +587,54 @@ public sealed partial class MainWindow : Window
             info.ArgumentList.Add(settings.Index!.Value.ToString());
             info.ArgumentList.Add("--join-interval-ms");
             info.ArgumentList.Add(settings.JoinIntervalMs.ToString());
+            if (mode == "run" && settings.BountySquad > 0)
+            {
+                info.ArgumentList.Add("--bounty-squad");
+                info.ArgumentList.Add(settings.BountySquad.ToString(CultureInfo.InvariantCulture));
+            }
             if (mode == "run" && settings.ActivityEnabled)
             {
                 info.ArgumentList.Add("--activity-enabled");
                 info.ArgumentList.Add("--activity-mode");
                 info.ArgumentList.Add(settings.ActivityMode);
             }
-            info.Environment["PYTHONIOENCODING"] = "utf-8";
-            if (mode == "run" && WeekendSelection(settings) is { } weekend)
+            if (mode == "run" && WeekendOptions(settings) is { } weekend)
             {
-                info.ArgumentList.Add("--weekend-enabled");
-                info.ArgumentList.Add("--weekend-mode");
-                info.ArgumentList.Add(weekend.Mode);
-                info.ArgumentList.Add("--weekend-activity");
-                info.ArgumentList.Add(weekend.Activity);
+                info.ArgumentList.Add("--weekend-rotation");
+                info.ArgumentList.Add(weekend);
             }
 
             if (mode == "run" && settings.XumiEnabled)
                 info.ArgumentList.Add("--xumi-enabled");
             if (mode == "run" && settings.AbyssEnabled)
                 info.ArgumentList.Add("--abyss-enabled");
+            if (mode == "run" && settings.FamilyWarEnabled)
+                info.ArgumentList.Add("--family-war-enabled");
+            if (mode == "run" && settings.FamilyWarAutoFill)
+                info.ArgumentList.Add("--family-war-autofill");
+            if (mode == "run" && settings.FamilyBossHelp)
+                info.ArgumentList.Add("--family-boss-help");
+            if (mode == "run" && settings.FamilyAbyssEnabled)
+            {
+                info.ArgumentList.Add("--family-abyss-enabled");
+                info.ArgumentList.Add("--abyss-squad");
+                info.ArgumentList.Add(settings.AbyssSquad.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--abyss-first-relay");
+                info.ArgumentList.Add(settings.AbyssFirstRelay.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--abyss-second-relay");
+                info.ArgumentList.Add(settings.AbyssSecondRelay.ToString(CultureInfo.InvariantCulture));
+                if (settings.AbyssPaidRelayDate is { } paidDate)
+                {
+                    info.ArgumentList.Add("--abyss-paid-relay-date");
+                    info.ArgumentList.Add(paidDate);
+                }
+                info.ArgumentList.Add("--abyss-card-floor");
+                info.ArgumentList.Add(settings.AbyssCardFloor.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--abyss-percent-mode");
+                info.ArgumentList.Add(settings.AbyssPercentMode);
+                info.ArgumentList.Add("--abyss-percent-value");
+                info.ArgumentList.Add(settings.AbyssPercentValue.ToString(CultureInfo.InvariantCulture));
+            }
             if (mode == "run" && settings.DailyEnabled)
             {
                 info.ArgumentList.Add("--daily-tasks");
@@ -527,6 +659,7 @@ public sealed partial class MainWindow : Window
             var process = Process.Start(info) ?? throw new InvalidOperationException("无法启动运行组件");
             session.Process = process;
             session.Mode = mode;
+            session.WaitingForGameWindow = mode == "run";
             session.Paused = session.Stopping = session.CommandPending = false;
             session.Rate = "--";
             session.Clicks = "0";
@@ -591,25 +724,40 @@ public sealed partial class MainWindow : Window
             var value = root.GetProperty("value");
             switch (kind)
             {
+                case "window-ready":
+                    session.WaitingForGameWindow = false;
+                    break;
                 case "backend":
                     session.Device = "识别设备：" + value.GetString();
                     break;
                 case "status":
                     if (session.State == "正在启动") session.State = "运行中";
-                    ShowMessage(value.GetString() ?? "", session);
+                    if (value.ValueKind == JsonValueKind.String) ShowMessage(value.GetString() ?? "", session);
+                    break;
+                case "hayabusa_hit":
+                    if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("message", out var hit) && hit.GetString() is { } damage)
+                        AddLog(damage, session);
                     break;
                 case "state":
                     bool wasPaused = session.Paused;
                     session.Paused = value.GetString() == "paused";
                     if (!session.Stopping)
-                        session.State = session.Paused ? "已暂停" : "运行中";
+                        session.State = value.GetString() switch { "paused" => "已暂停", "stopped" => "已停止", _ => "运行中" };
                     if (session.Paused && !wasPaused) ShowMessage("已暂停，继续后会重新识别当前画面。", session);
                     else if (!session.Paused && wasPaused) ShowMessage("正在继续，重新识别当前画面…", session);
                     break;
                 case "metrics":
-                    session.Rate = value.GetProperty("fps").GetDouble().ToString("F1");
-                    session.Clicks = value.TryGetProperty("clicks", out var clicks)
-                        ? clicks.GetInt32().ToString() : "—";
+                    if (value.TryGetProperty("recognitionHz", out var rate))
+                    {
+                        session.Rate = rate.GetDouble().ToString("F1");
+                        session.Clicks = value.GetProperty("touch").GetProperty("executed").GetInt64().ToString();
+                    }
+                    else
+                    {
+                        session.Rate = value.GetProperty("fps").GetDouble().ToString("F1");
+                        session.Clicks = value.TryGetProperty("clicks", out var clicks)
+                            ? clicks.GetInt32().ToString() : "—";
+                    }
                     if (value.TryGetProperty("join_interval_ms", out var interval) && interval.ValueKind == JsonValueKind.Number)
                         session.Interval = "最近连点：" + interval.GetDouble().ToString("F0") + " 毫秒";
                     if (ReferenceEquals(SelectedSession, session)) RenderMetrics(session);
@@ -644,7 +792,7 @@ public sealed partial class MainWindow : Window
         if (!ReferenceEquals(session.Process, process)) return;
         session.Process = null;
         process.Dispose();
-        session.Stopping = session.Paused = session.CommandPending = false;
+        session.Stopping = session.Paused = session.CommandPending = session.WaitingForGameWindow = false;
         session.State = exitCode == 0 ? "未运行" : "异常退出";
         if (exitCode != 0)
         {
@@ -680,7 +828,7 @@ public sealed partial class MainWindow : Window
         {
             if (!process.HasExited)
             {
-                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { command }));
+                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new ControlCommand(command), AssistantJson.Default.ControlCommand));
                 await process.StandardInput.FlushAsync();
             }
         }
@@ -705,9 +853,8 @@ public sealed partial class MainWindow : Window
 
     private void RefreshSession(WorkerSession session)
     {
-        if (InstanceBox.ItemsSource is IEnumerable<InstanceOption> instances)
-            foreach (var item in instances.Where(item => ReferenceEquals(item.Session, session)))
-                item.Refresh();
+        foreach (var item in InstanceBox.Items.OfType<InstanceOption>().Where(item => ReferenceEquals(item.Session, session)))
+            item.Refresh();
         if (ReferenceEquals(SelectedSession, session)) RenderSelectedSession();
         UpdateControls();
     }
@@ -739,22 +886,27 @@ public sealed partial class MainWindow : Window
     private void UpdateControls()
     {
         var session = SelectedSession;
-        bool available = !_exiting && !_scanning && !VideoDebugBusy;
+        bool available = !_exiting && !_scanning && !_changingGameWindow;
         bool editable = available && session is { Process: null };
         bool controllable = !_exiting && session is { Process: not null, Stopping: false, CommandPending: false };
         StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = SaveButton.IsEnabled = editable;
+        BountySquadBox.IsEnabled = SquadSaveButton.IsEnabled = editable;
         PauseButton.IsEnabled = StopButton.IsEnabled = controllable && session?.Mode == "run";
         DebugPauseButton.IsEnabled = DebugStopButton.IsEnabled = controllable && session?.Mode == "hayabusa-debug";
         FolderButton.IsEnabled = FolderBox.IsEnabled = available && !AnyWorker;
         InstanceBox.IsEnabled = ScanButton.IsEnabled = RefreshInstancesButton.IsEnabled = available;
-        HideGameWindowSwitch.IsEnabled = JoinIntervalBox.IsEnabled = editable;
-        ActivityEnabledSwitch.IsEnabled = WeekendEnabledSwitch.IsEnabled = SameScreenEnabledSwitch.IsEnabled = editable;
+        HideGameWindowButton.IsEnabled = RestoreGameWindowButton.IsEnabled =
+            available && session is { WaitingForGameWindow: false };
+        JoinIntervalBox.IsEnabled = editable;
+        ActivityEnabledSwitch.IsEnabled = WeekendEnabledSwitch.IsEnabled = SameScreenEnabledSwitch.IsEnabled =
+            OniEnabledSwitch.IsEnabled = editable;
         XumiEnabledSwitch.IsEnabled = AbyssEnabledSwitch.IsEnabled = DailyEnabledSwitch.IsEnabled = editable;
-        WeekendModeBox.IsEnabled = editable && WeekendEnabledSwitch.IsOn;
-        SameScreenModeBox.IsEnabled = editable && SameScreenEnabledSwitch.IsOn;
+        FamilyAbyssOptions.IsEnabled = editable;
+        FamilyWarEnabledSwitch.IsEnabled = FamilyWarFillSwitch.IsEnabled = editable;
+        FamilyBossHelpSwitch.IsEnabled = editable;
+        UpdateWeekendGoalAvailability(editable);
         ActivityModeBox.IsEnabled = editable && ActivityEnabledSwitch.IsOn;
         DailyOptionsControl.IsEnabled = editable && DailyEnabledSwitch.IsOn;
-        UpdateVideoDebugAvailability(AnyWorker || _scanning);
 
         int count = _sessions.Values.Count(item => item.Process is not null);
         int paused = _sessions.Values.Count(item => item.Process is not null && item.Paused);
@@ -765,7 +917,7 @@ public sealed partial class MainWindow : Window
     private void DailyEnabled_Toggled(object sender, RoutedEventArgs e)
     {
         if (DailyOptionsControl is not null)
-            DailyOptionsControl.IsEnabled = DailyEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning && !VideoDebugBusy;
+            DailyOptionsControl.IsEnabled = DailyEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning;
     }
 
     private void BountyTask_Changed(object sender, RoutedEventArgs e) => UpdateBountyOptions();
@@ -794,7 +946,7 @@ public sealed partial class MainWindow : Window
     private void ActivityEnabled_Toggled(object sender, RoutedEventArgs e)
     {
         if (ActivityModeBox is not null)
-            ActivityModeBox.IsEnabled = ActivityEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning && !VideoDebugBusy;
+            ActivityModeBox.IsEnabled = ActivityEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning;
     }
 
     private void ActivityTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -807,57 +959,112 @@ public sealed partial class MainWindow : Window
     {
         MultiplayerOptions.Visibility = sender.SelectedItem == MultiplayerTab ? Visibility.Visible : Visibility.Collapsed;
         SameScreenOptions.Visibility = sender.SelectedItem == SameScreenTab ? Visibility.Visible : Visibility.Collapsed;
+        OniOptions.Visibility = sender.SelectedItem == OniTab ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static void FillWeekendGoals(ComboBox box)
+    private void FamilyTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        foreach (string goal in WeekendGoals)
-            box.Items.Add(new ComboBoxItem { Content = WeekendGoalLabel(goal), Tag = goal });
-        box.SelectedIndex = 0;
+        AbyssPreparationOptions.Visibility = sender.SelectedItem == AbyssTab ? Visibility.Visible : Visibility.Collapsed;
+        FamilyAbyssOptions.Visibility = sender.SelectedItem == FamilyAbyssTab ? Visibility.Visible : Visibility.Collapsed;
+        FamilyWarOptions.Visibility = sender.SelectedItem == FamilyWarTab ? Visibility.Visible : Visibility.Collapsed;
+        if (sender.SelectedItem == FamilyAbyssTab) ApplyAbyssPaidRelayDate(SelectedAbyssPaidRelayDate());
     }
 
-    private static string WeekendGoalLabel(string goal) => goal switch
-    {
-        "daily" => "完成每日任务后停止",
-        "unlimited" => "无限打（手动停止前一直竞速）",
-        _ => $"完成 {goal} 场积分比赛"
-    };
+    private string? SelectedAbyssPaidRelayDate() =>
+        AbyssPaidRelayOption.IsChecked == true ? AbyssPaidRelayOption.Tag as string : null;
 
-    private static void SelectWeekendGoal(ComboBox box, string goal)
+    private void ApplyAbyssPaidRelayDate(string? authorizedDate)
     {
-        box.SelectedItem = box.Items.OfType<ComboBoxItem>().FirstOrDefault(item => (string)item.Tag == goal)
-            ?? box.Items.FirstOrDefault();
+        var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).Date);
+        int days = ((int)DayOfWeek.Friday - (int)today.DayOfWeek + 7) % 7;
+        string friday = today.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        AbyssPaidRelayOption.Tag = friday;
+        AbyssPaidRelayOption.IsChecked = authorizedDate == friday;
+        AbyssPaidRelayText.Text = $"允许 {friday}（周五）使用勾玉接力，每次最多 5 勾玉，每场最多 2 次、共 10 勾玉。";
     }
 
-    private static string ReadWeekendGoal(ComboBox box) =>
-        (box.SelectedItem as ComboBoxItem)?.Tag as string ?? "daily";
-
-    private (string Activity, string Mode)? WeekendSelection(Settings settings)
+    private void AbyssRelay_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        bool same = settings.SameScreenEnabled;
-        bool multi = settings.WeekendEnabled;
-        if (!same && !multi) return null;
-        // Only one rotation is open at a time, so exactly one task is started.
-        // With both switched on the tab in view decides; with only one on, that
-        // one runs whichever tab happens to be showing.
-        string activity = same != multi
-            ? (same ? "samescreen" : "multiplayer")
-            : (WeekendTabs.SelectedItem == SameScreenTab ? "samescreen" : "multiplayer");
-        return activity == "samescreen"
-            ? (activity, settings.SameScreenMode)
-            : (activity, settings.WeekendMode);
+        bool first = AbyssFirstRelayBox.SelectedIndex > 0;
+        if (!first) AbyssSecondRelayBox.SelectedIndex = 0;
+        AbyssSecondRelayBox.IsEnabled = first;
+        for (int i = 1; i <= 3; i++)
+        {
+            ((ComboBoxItem)AbyssFirstRelayBox.Items[i]).IsEnabled = i != AbyssSecondRelayBox.SelectedIndex;
+            ((ComboBoxItem)AbyssSecondRelayBox.Items[i]).IsEnabled = i != AbyssFirstRelayBox.SelectedIndex;
+        }
+    }
+
+    private void AbyssPercentMode_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (AbyssPercentValueBox is not null)
+            AbyssPercentValueBox.Header = AbyssPercentModeBox.SelectedIndex switch
+            {
+                0 => "指定深渊层数",
+                1 => "已完成挑战次数至少为",
+                _ => "剩余挑战次数少于"
+            };
+    }
+
+    private static void ApplyWeekendGoal(RadioButton daily, RadioButton byCount, Slider slider, string goal)
+    {
+        if (goal == "unlimited")
+            slider.Value = slider.Maximum;
+        else if (int.TryParse(goal, NumberStyles.None, CultureInfo.InvariantCulture, out int count) &&
+                 count >= slider.Minimum && count < slider.Maximum)
+            slider.Value = count;
+        else
+        {
+            slider.Value = slider.Minimum;
+            daily.IsChecked = true;
+            return;
+        }
+        byCount.IsChecked = true;
+    }
+
+    private static string ReadWeekendGoal(RadioButton byCount, Slider slider)
+    {
+        if (byCount.IsChecked != true) return "daily";
+        int count = (int)Math.Round(slider.Value);
+        return count == slider.Maximum ? "unlimited" : count.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static string? WeekendOptions(Settings settings)
+    {
+        List<string> options = [];
+        if (settings.WeekendEnabled) options.Add($"multiplayer={settings.WeekendMode}");
+        if (settings.SameScreenEnabled) options.Add($"samescreen={settings.SameScreenMode}");
+        if (settings.OniEnabled) options.Add("oni=daily");
+        return options.Count == 0 ? null : string.Join(",", options);
     }
 
     private void WeekendEnabled_Toggled(object sender, RoutedEventArgs e)
     {
-        if (WeekendModeBox is not null)
-            WeekendModeBox.IsEnabled = WeekendEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning && !VideoDebugBusy;
+        UpdateWeekendGoalAvailability(SelectedSession is { Process: null } &&
+            !_exiting && !_scanning && !_changingGameWindow);
     }
 
-    private void SameScreenEnabled_Toggled(object sender, RoutedEventArgs e)
+    private void UpdateWeekendGoalAvailability(bool editable)
     {
-        if (SameScreenModeBox is not null)
-            SameScreenModeBox.IsEnabled = SameScreenEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning && !VideoDebugBusy;
+        if (WeekendGoalOptions is not null)
+            WeekendGoalOptions.IsEnabled = editable && WeekendEnabledSwitch.IsOn;
+        if (SameScreenGoalOptions is not null)
+            SameScreenGoalOptions.IsEnabled = editable && SameScreenEnabledSwitch.IsOn;
+    }
+
+    private void WeekendCountGoal_Changed(object sender, RoutedEventArgs e)
+    {
+        if (WeekendCountSlider is not null)
+            WeekendCountSlider.IsEnabled = WeekendCountGoal.IsChecked == true;
+        if (SameScreenCountSlider is not null)
+            SameScreenCountSlider.IsEnabled = SameScreenCountGoal.IsChecked == true;
+    }
+
+    private void WeekendCount_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (sender is not Slider { Header: TextBlock label } slider) return;
+        int count = (int)Math.Round(e.NewValue);
+        label.Text = count == slider.Maximum ? "不限次数" : $"目标场次  {count} 场";
     }
 
     private async void Browse_Click(object sender, RoutedEventArgs e)
@@ -881,20 +1088,23 @@ public sealed partial class MainWindow : Window
             if (!string.Equals(FolderBox.Text.Trim(), _scannedFolder, StringComparison.OrdinalIgnoreCase)) return;
         }
         if (TrySettings(out var settings, requireRunning: false) && PersistSettings(settings))
-            ShowMessage("设备设置已保存。");
+            ShowMessage(ReferenceEquals(sender, AbyssSaveButton) ? "家族深渊设置已保存。" :
+                ReferenceEquals(sender, SquadSaveButton) ? "小队设置已保存。" : "设备设置已保存。");
     }
 
     private void TaskNav_Click(object sender, RoutedEventArgs e) => ShowPage(true);
     private void SettingsNav_Click(object sender, RoutedEventArgs e) => ShowPage(false);
+    private void SquadNav_Click(object sender, RoutedEventArgs e) => ShowPage(false, squads: true);
 
-    private void ShowPage(bool task)
+    private void ShowPage(bool task, bool squads = false)
     {
         TaskPage.Visibility = task ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPage.Visibility = task ? Visibility.Collapsed : Visibility.Visible;
-        VideoPage.Visibility = Visibility.Collapsed;
-        VideoNav.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        SettingsPage.Visibility = !task && !squads ? Visibility.Visible : Visibility.Collapsed;
+        SquadPage.Visibility = squads ? Visibility.Visible : Visibility.Collapsed;
+        if (task) RenderLog(SelectedSession);
         TaskNav.Background = new SolidColorBrush(task ? Windows.UI.Color.FromArgb(255, 38, 52, 81) : Windows.UI.Color.FromArgb(0, 0, 0, 0));
-        SettingsNav.Background = new SolidColorBrush(task ? Windows.UI.Color.FromArgb(0, 0, 0, 0) : Windows.UI.Color.FromArgb(255, 38, 52, 81));
+        SettingsNav.Background = new SolidColorBrush(!task && !squads ? Windows.UI.Color.FromArgb(255, 38, 52, 81) : Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        SquadNav.Background = new SolidColorBrush(squads ? Windows.UI.Color.FromArgb(255, 38, 52, 81) : Windows.UI.Color.FromArgb(0, 0, 0, 0));
     }
 
     private void ShowMessage(string message, WorkerSession? session = null)
@@ -913,21 +1123,30 @@ public sealed partial class MainWindow : Window
     {
         session ??= SelectedSession;
         var log = session?.Log ?? _log;
+        if (message.Length > 1024) message = message[..1024] + "…";
         log.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  " + message);
         while (log.Count > 100) log.Dequeue();
-        if (ReferenceEquals(SelectedSession, session)) RenderLog(session);
+        if (ReferenceEquals(log, _shownLog)) _logChanged = true;
+        if (!ReferenceEquals(SelectedSession, session)) return;
+        _logChanged = true;
+        RenderLog(session);
     }
 
     private void RenderLog(WorkerSession? session)
     {
-        LogBox.Text = string.Join(Environment.NewLine, session?.Log ?? _log);
-        LogBox.SelectionStart = LogBox.Text.Length;
+        if (_hiddenInTray || TaskPage.Visibility != Visibility.Visible) return;
+        var log = session?.Log ?? _log;
+        if (!_logChanged && ReferenceEquals(log, _shownLog)) return;
+        string text = string.Join(Environment.NewLine, log);
+        LogBox.Text = text;
+        LogBox.SelectionStart = text.Length;
+        _shownLog = log;
+        _logChanged = false;
     }
 
     private void Window_Closed(object sender, WindowEventArgs args)
     {
         DisposeTrayIntegration();
-        CloseVideoDebug(updateControls: false);
         foreach (var session in _sessions.Values)
         {
             try { session.Process?.StandardInput.Close(); } // EOF requests a clean Worker stop.

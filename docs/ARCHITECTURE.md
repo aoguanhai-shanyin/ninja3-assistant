@@ -1,6 +1,18 @@
 # 架构
 
-WinUI 启动 Python Worker，Worker 执行任务计划。Plan 管理任务、进度、重试和优先级；Scheduler 只排序并串行调度；每个任务拥有自己的 `run`。
+当前发布由自包含的 .NET 11 WinUI 和 Worker 组成。WinUI 启动同一发布目录下的 `worker/Ninja3Worker.exe` 并通过 JSON 行控制任务。Worker 将 MuMu SDK 最新帧交给游戏页面识别，策略按帧生成有截止时间的输入计划，C# 触控线程直接调用 MuMu SDK，复用采集连接和 SDK 锁。暂停、切换场景和停止都撤回上一代动作。独立 C++ NinjaTouch 保留给诊断工具和协议回归。页面 API、时序验证和实机回放入口见 [Worker 说明](../worker/README.md)。
+
+`DailySequence` 选择下一项可执行任务，各任务根据新画面判断进度和结果。策略通过 `screen.Find(GameControl.OpenDuelArena)` 查询决斗场入口，通过 `screen.Tap(GameControl.OpenHouse, touch)` 进入小屋。编队、选牌等业务状态由各活动的页面模型读取。日常共用入口的场景条件和位置见 [GameScreen.Navigation.cs](../worker/GameScreen.Navigation.cs)。
+
+地区首领使用同一帧循环，排在所有其他已启用任务之后；其他任务等待重试时也不会提前开始。地区聊天进入独立的 `RegionalWatch` 蹲守分支，只在消息区域检测首领关卡和金色“加入队伍”按钮，命中后在同一帧提交点击，不等待 OCR，不按 Boss 头像筛选。聊天消失后立即恢复房间、配队和战斗识别。配队复用悬赏方案，战斗复用忍币带移动、忍术和武器控制；有新任务可执行时，在安全页面退出并让出，战斗先结算。成功结算立即按模拟器实例保存并去重，每个任务日最多10次，失败或中断不计，沿用北京时间05:00日界。
+
+`python -m ninja3_assistant` 和 `ninja3-worker` 都将参数、标准输入输出和退出码转交给发布包的 C# Worker。控制工具的任务和截图也使用该 Worker。Python 代码继续用于离线回放、模型准备、训练所试验和显式页面诊断。
+
+文字识别由 C# `OnnxOcr` 执行 PP-OCRv6 small 的检测、透视裁剪、批量识别和 CTC 解码。模型经 `WinMlSession` 显式使用 CPU，避免此前小图在 TensorRT RTX 上的数值异常。`OcrQueue` 在帧循环开始前加载和预热模型，保留容量为 1 的最新请求队列；结果仍须通过代次、新帧和任务页面条件确认。字符位置由 CTC 时间步映射回原图，供日期、费用和按钮定位使用。模型及字典随发布包放在 `worker/assets/ocr/ppocrv6-small/`，不需要 Python OCR 进程或系统 OCR 语言包。
+
+## 历史 Python 实现与回放工具
+
+旧版曾由 WinUI 启动 Python Worker。历史实现中的 Plan 管理任务、进度、重试和优先级，Scheduler 按优先级串行调度，各任务各自实现 `run`。以下模块及行为记录供维护素材、对照算法和诊断工具时查阅。
 
 | 模块 | 职责 |
 | --- | --- |
@@ -11,20 +23,20 @@ WinUI 启动 Python Worker，Worker 执行任务计划。Plan 管理任务、进
 | `src/ninja3_assistant/runtime/realtime_battle.py` | 共用实时内核：新鲜帧、识别节奏、动作计划和撤回 |
 | `src/ninja3_assistant/device/native_touch.py` | Python 到 C++ 的有界命令协议 |
 | `native_touch/main.cpp` | 多手指触控执行、截止时间及释放 |
-| `src/ninja3_assistant/vision/template_match.py` | 项目级唯一 WinML 模板匹配图：统一模板目录、单次推理返回页面/障碍/武器得分 |
+| `src/ninja3_assistant/vision/template_match.py` | Python 共用的 WinML 模板匹配图，一次推理返回页面、障碍和武器得分 |
 | `src/ninja3_assistant/activities/weekend/runner.py` | 周末竞速（多人 / 同屏）页面状态机、正向避障、武器释放、死亡处理与日常领取；识别与输入均走共用内核 |
 
 连续移动可提交最多 3 秒，点击计划使用更短的时间窗口；后续帧可替换或撤销。地面移动、应急跳跃、武器/卡牌按手指分配；暂停、停止和场景退出取消剩余动作。玩法策略不得另开相互竞争的输入循环。
 
-整个项目只保留一张 WinML 图 `assets/template-match.onnx`，所有活动、所有轮换共用。新增障碍、页面、武器图标或旧周末模板都是 `vision/template_match.py` 中 `CATALOG` 的一条条目，不新增模型文件，也不引入「旧版/新版」开关。模板像素以外部初始化器在启动时注入，检入仓库的图只含算子结构。每个模板分支复现 `cv2.matchTemplate(..., TM_CCOEFF_NORMED)`，因此既有实测阈值继续有效；同一搜索区域的模板共用一个 ROI 输入，一帧只推理一次。
+历史 Python 模板匹配器通过 `vision/template_match.py` 的 `CATALOG` 统一登记障碍、页面、武器图标及各周末轮换模板，共用一张 WinML 图 `assets/template-match.onnx`。模板像素以外部初始化器在启动时注入，图只含算子结构。每个模板分支复现 `cv2.matchTemplate(..., TM_CCOEFF_NORMED)`，沿用实测阈值。同一搜索区域的模板共用一个 ROI 输入，一帧只推理一次。
 
 周末多人竞速不再区分轮换版本：竞速由距离板、竞速标记或烟雾遮挡时仍可见的特效标记确认，绳索、木板、冰面与水面统一按地形和障碍处理；武器就绪由技能簇亮度判定，图标亮起才把武器点并入计划。页面识别、障碍定位和武器状态来自同一次推理，动作仍由 `RealtimeBattleKernel` 管理。赛后轨迹「返回」作为独立阻塞状态；打满模式由同一 Worker 内的跨局进度记录已确认结算的场次，按北京时间每日 05:00 的任务日界重置，达到所选场次（4–25）或无限打时手动停止为止，本周轮换没有 25 场上限。死亡按玩法规则处理：多人竞速的「选择忍者接力」弹框只跳过、不接接力；同屏竞速等待自行复活后先跳出危险区。
 
-运行代码位于 `src/ninja3_assistant/`，使用绝对包导入。`paths.py` 集中处理项目根目录与冻结程序资源位置；`packaging/` 集中维护入口和资源清单。测试按领域对应分组，工具与运行包分离。具体目录见 `DIRECTORY_LAYOUT.md`。
+这些 Python 模块位于 `src/ninja3_assistant/`，使用绝对包导入。`paths.py` 提供源码树、资源和正式 Worker 路径。正式程序的发布脚本位于 `tools/build/`。各领域的工具与测试位置见 [目录规范](DIRECTORY_LAYOUT.md)。
 
 目录迁移不改变任务优先级、触控时序或玩法策略。数据与发布输出隔离，公开仓库不包含游戏派生素材。
 
-## 游戏页面操作与导航
+### Python 页面诊断与导航
 
 `GameUI.observe()` 返回当前页面 ID、已确认的控件和采集代次。活动根据识别结果选择具名操作，由 `GameUI.perform(observation, name)` 核对新帧、动作时限和运行状态后提交 NinjaTouch。购买、领取、编队和开战的条件与结果确认由各活动管理。高频战斗与抢队继续使用已有的实时输入机制。
 
@@ -47,7 +59,7 @@ if confirm and confirm.can_continue_training:
 
 `house.training_remaining` 是该帧确认的剩余秒数。控件匹配优先使用局部画面和前景掩码，动作提交前复核新帧中的目标及相关条件。未确认状态保留为未知。续练确认核对饭团费用和按钮，导航图仅负责进出小屋。
 
-模拟器已经打开游戏时，可以通过 `assistant_control` 查看当前页面并单独验证菜单路径。服务只监听本机。导航与本版 Worker 按模拟器实例独占输入，旧版 Worker 需先退出。
+模拟器已经打开游戏时，可以通过 `assistant_control` 的 `page`、`navigate` 显式调用上述 Python 页面诊断。服务只监听本机。在同一实例开始独立导航前先停止正在控制游戏的任务。
 
 ```powershell
 python -m tools.diagnostics.assistant_control --folder '<MuMu安装目录>' --index 1 --serve
@@ -59,7 +71,7 @@ python -m tools.diagnostics.assistant_control --command exit
 
 同样的命令可通过 JSON 行或 HTTP `POST /command` 发送。导航命令形如 `{"command":"navigate","page":"intelligence.tasks"}`。`status` 的 `navigation` 字段报告目标、状态、最后观察到的页面和已执行步骤。需要取消时发送 `stop`。
 
-## 每日清理
+### 历史每日清理策略
 
 `DailyTask` 的每个清理项目独立运行，共用 `activities/daily/vision.py` 的页面识别、`flow.py` 的无输入决策和 `runner.py` 的 SDK 取图及 C++ 执行。Plan 将清理放在活动日常之前，小屋到时后在安全检查点优先执行。当前限时签到支持十日签到和三千日答谢礼，活动轮换后需更新识别与入口，未确认状态保留未完成。
 
@@ -75,7 +87,7 @@ python -m tools.diagnostics.assistant_control --command exit
 
 悬赏战斗通过 `combat.py` 复用 `RealtimeBattleKernel` 和C++多指计划：地面以两个控制按钮的白色轮廓识别并续接滑步，排除动态背景明暗；绳索撤回移动。Boss头像外框与Lv前缀出现、忍术控件可见时立即提交忍术，血条作为补充信号，不等待血条填充或移动按钮同时可见。忍术与左右武器使用独立手指，不等待能量达到100%。菜单才运行OCR；战斗中的未知过渡最多0.5秒保留已提交的有界计划，不续发或阻塞于OCR，超时再取消。确认邀请、结算、场景退出以及暂停、停止时及时取消输入。无可加入队伍时以等待状态交回Plan稍后重试，继续其他日常；结算后读取真实剩余次数。
 
-## 情报模拟战选牌
+### 历史情报模拟战选牌策略
 
 `activities/intelligence/policy.py` 使用卡库费用、基础攻击、属性、职业及已支持的效果，在当前金币和空位限制内搜索多张商店卡的购买顺序与站位。每个可支付的商店子集保留 3 个站位候选，避免低攻击的特殊胜利组件被普通伤害方案全部挤掉。比较到第 5 回合的估算伤害、上场伤害、两回合增益及剩余金币伤害；相邻加成按上下左右计算。支持五虎、武器、火系、水系同行、雷系门槛及行列联动。每个商店位置最多购买一次；每次执行一步，新截图中的棋盘、商店和金币与预期一致时续接原组合的位置，状态变化时废弃余下方案并重新规划。暂停、换回合、刷新和对局结束清空组合。续接日志单独标记原组合估值，不将其当成剩余方案的新估值。
 

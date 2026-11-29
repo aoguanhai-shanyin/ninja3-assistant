@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>忍3助手 · 系统架构与改进评估</title>
+<style>
+:root{color-scheme:light;--paper:#f6f5ef;--card:#fffefa;--ink:#182b28;--muted:#52645d;--line:#cbd3c8;--green:#13614d;--rust:#a24724;--night:#102d27;--mint:#d7eacf;--mono:"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:20px}body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.72 "Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}a{color:var(--green);text-underline-offset:3px}a:focus-visible,summary:focus-visible{outline:3px solid #bf682e;outline-offset:4px}p{margin:0 0 .65rem}code,time{font-family:var(--mono);font-size:.89em;overflow-wrap:anywhere}h1,h2,h3,h4{line-height:1.28;margin:0}h1,h2{letter-spacing:-.045em}section{margin:58px 0;scroll-margin-top:16px}.wrap{max-width:1180px;margin:auto;padding:0 clamp(18px,4vw,56px)}.skip{position:absolute;left:-5000px}.skip:focus{top:4px;left:8px;background:#fff;z-index:2;padding:4px}
+header{border-bottom:1px solid var(--line)}.mast{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:65px}.brand{font-weight:750;display:flex;gap:10px;align-items:center}.mark{width:15px;height:15px;display:inline-block;background:var(--green);transform:rotate(45deg);border:3px double var(--paper);outline:1px solid var(--green)}nav{display:flex;gap:22px;flex-wrap:wrap}nav a{font-size:14px;font-weight:600;color:var(--muted);text-decoration:none}nav a:hover{text-decoration:underline}
+.hero{padding:44px 0 26px}.hero-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end}h1{font-size:clamp(38px,5vw,68px)}.snapshot{text-align:right;color:var(--muted);font-size:12px}.lead{font-size:clamp(17px,1.7vw,21px);max-width:850px;margin:18px 0 0}.summary{margin:0 0 23px;padding:13px 18px;background:#e6eee1;border-left:3px solid var(--green);font-size:15px}.summary a{white-space:nowrap}
+.arch{margin:0;background:var(--night);color:#f0f7ee;padding:clamp(18px,3vw,34px);border-radius:12px}.arch figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 19px}.arch h2{font-size:26px}.arch figcaption small{color:#bfd1c4}.control{display:flex;gap:15px;align-items:center;border-block:1px solid #4a6459;padding:12px 0;color:#d8e8d9;flex-wrap:wrap}.control b{color:#fff}.control em{color:#b3d3bd;font-style:normal;font-size:14px}.chain{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:17px;margin:25px 0 14px}.node{position:relative;display:block;min-height:115px;padding:13px;background:#1b3d34;border:1px solid #527165;border-radius:5px;color:#eef6ed;text-decoration:none}.node:hover,.node:focus-visible{background:#294e40}.node:not(:last-child):after{content:"→";position:absolute;right:-17px;width:16px;text-align:center;top:40%;color:#b5d5ba}.node span,.node small{display:block}.node span{font-size:17px;font-weight:700}.node small{font-size:13px;color:#c1d7c9;line-height:1.48;margin-top:6px}.node code{display:block;margin-bottom:6px;color:#a9d8b4;font-size:11px}.loopback{color:#c4dfca;font-size:14px;text-align:center;border:1px dashed #668572;border-top:0;padding:0 12px 7px;margin:0 8% 17px}.footnote{color:#cadbce;font-size:13px;margin:0}
+.heading{display:flex;gap:16px;align-items:baseline;margin:0 0 21px}.heading h2{font-size:clamp(26px,3.4vw,39px)}.heading:after{content:"";height:1px;background:var(--line);flex:1}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.card,details{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:18px 20px}.card h3{font-size:19px;margin-bottom:8px}.card p:last-child{margin-bottom:0}.refs{font-size:13px;line-height:1.6;margin:11px 0 0;color:var(--muted)}.refs a{margin-right:10px;display:inline-block}.stack{display:grid;gap:8px}details{padding:0}summary{cursor:pointer;padding:14px 18px;font-weight:690}summary small{display:inline-block;color:var(--muted);font-weight:450;margin-left:10px;font-size:13px}details>div{padding:0 18px 15px}details:target{border-color:var(--green)}.sub{font-size:21px;margin:26px 0 13px}
+.tablebox{border:1px solid var(--line);border-radius:7px;background:var(--card);overflow:hidden}table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;vertical-align:top;padding:12px 15px}thead{background:#e5ece2;color:#294a39}th{font-weight:670}tbody tr+tr{border-top:1px solid var(--line)}tbody th{width:23%}td:last-child{color:var(--muted)}
+.evidence{margin-top:22px;border-left:3px solid var(--green);padding:7px 0 7px 18px}.numbers{display:flex;gap:clamp(18px,5vw,65px);flex-wrap:wrap}.numbers b{display:block;color:var(--green);font-family:var(--mono);font-size:27px;line-height:1.25}.numbers span{font-size:13px;color:var(--muted)}.evidence p{margin:9px 0 0}.eval{border-top:1px solid var(--line)}.item{display:grid;grid-template-columns:128px minmax(0,1fr);gap:18px;padding:21px 0;border-bottom:1px solid var(--line)}.priority{font-family:var(--mono);font-size:12px;color:var(--green);font-weight:700;letter-spacing:.02em}.urgent{color:var(--rust)}.item h3{font-size:21px;margin-bottom:6px}.item p{margin:.35rem 0}.check{color:var(--muted)}footer{border-top:1px solid var(--line);font-size:13px;color:var(--muted);padding:18px 0 34px}
+@media(max-width:760px){.mast{align-items:flex-start;flex-direction:column;padding:13px 0;gap:8px}nav{gap:12px 18px}.hero{padding-top:28px}.hero-top{grid-template-columns:1fr;gap:9px}.snapshot{text-align:left}.chain{grid-template-columns:1fr;gap:13px;margin:14px 0}.node{min-height:0;padding:8px 12px}.node code,.node span,.node small{display:inline;margin-right:8px}.node:not(:last-child):after{content:"↓";top:auto;bottom:-17px;right:12px}.loopback{margin-inline:0}.grid{grid-template-columns:1fr}section{margin:38px 0}.item{grid-template-columns:1fr;gap:4px}th,td{padding:9px 8px;font-size:13px}summary small{display:block;margin:2px 0 0}.tablebox{overflow-x:auto}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+@media print{body{background:white;font-size:11pt}.wrap{padding:0}.mast nav,.skip{display:none}.hero{padding:12px 0}section{margin:18px 0}.arch,.card,.item,.evidence,tr,details{break-inside:avoid}.arch{print-color-adjust:exact;-webkit-print-color-adjust:exact}.chain{grid-template-columns:repeat(5,1fr)}.node small,.node span,.node code{display:block}.node{min-height:0}.item{grid-template-columns:100px 1fr}a{color:inherit}.snapshot{text-align:left}footer{padding-bottom:0}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳到正文</a>
+<header><div class="wrap"><div class="mast"><div class="brand"><span class="mark" aria-hidden="true"></span>忍3助手</div><nav aria-label="报告章节"><a href="#overview">架构总览</a><a href="#runtime">帧与触控</a><a href="#tasks">任务与数据</a><a href="#assessment">改进评估</a></nav></div></div></header>
+<main class="wrap" id="main">
+<div class="hero"><div class="hero-top"><h1>系统架构与改进评估</h1><div class="snapshot">工作区与本地发布包核对<br><time datetime="2026-11-23T17:53:00+08:00">2026-11-23 17:53 · UTC+8</time></div></div>
+<p class="lead">WinUI 按模拟器实例启动 Worker。每个 Worker 串行安排任务，通过 MuMu SDK 获取画面，识别当前场景，再由 C# 直接调用 SDK 操作游戏。下一帧提供动作是否生效的证据。</p></div>
+<p class="summary"><strong>优先判断</strong>　已有训练所记录显示即时按下延迟 p95 为 10 毫秒。152 实例的冷启动却在第一项日常前遇到显示屏未就绪。当前收益最大的工作是打通启动恢复，并让每个实例能报告自己停在哪一步。<a href="#assessment">查看依据与验收方法 ↓</a></p>
+<figure class="arch" id="overview" aria-labelledby="diagram-title"><figcaption><h2 id="diagram-title">从一张游戏帧到一次操作</h2><small>选择节点可查看实现</small></figcaption>
+<div class="control"><b>WinUI 实例会话</b><em>启动参数 · JSON 行命令与事件 ↔</em><b>.NET 11 Worker</b><em>每个运行实例有独立进程、配置和输入所有权</em></div>
+<div class="chain">
+<a class="node" href="#capture"><code>MuMuCapture</code><span>采集画面</span><small>按实例连接 SDK，读取 1280 × 720 像素。</small></a>
+<a class="node" href="#frames"><code>FrameLoop</code><span>选取最新帧</span><small>记录采集时间和代次，替换积压的旧帧。</small></a>
+<a class="node" href="#vision"><code>GameScreen</code><span>识别场景</span><small>模板、OCR 或指定模型生成控件和状态。</small></a>
+<a class="node" href="#policy"><code>IFramePolicy</code><span>决定动作</span><small>当前任务读取画面证据，提交带期限的计划。</small></a>
+<a class="node" href="#touch"><code>TouchLoop</code><span>执行触控</span><small>按手指调度，由 C# 向同一 SDK 会话下发。</small></a>
+</div>
+<div class="loopback">↶　游戏画面变化，下一帧复核按钮、房间成员、结算或领奖状态</div>
+<p class="footnote">控制命令和指标经进程管道传递。采集、识别决策和触控均在 Worker 进程内，原始实时画面无需经过 WinUI。</p></figure>
+
+<section id="runtime"><div class="heading"><h2>实时链路的边界</h2></div>
+<div class="stack">
+<details id="capture" open><summary>采集与实例隔离 <small>MuMuStartup · MuMuCapture · NativeTouchDevice</small></summary><div>MuMuManager 检查模拟器、Android 和游戏进程。采集器连接选定实例并检查游戏显示屏和尺寸；C# 触控设备复用采集连接和 SDK 锁。命名互斥量按安装目录和实例索引限制输入所有者。游戏启动成功与首帧可读之间仍有时间差。<p class="refs"><a href="../worker/MuMuStartup.cs">模拟器启动</a><a href="../worker/MuMuCapture.cs">显示屏与采集</a><a href="../worker/NativeTouchDevice.cs">输入所有权</a></p></div></details>
+<details id="frames"><summary>最新帧与线程 <small>3 个复用缓冲区 · 1 个待处理槽</small></summary><div>采集线程以 60 Hz 为目标，在调用 SDK 前记录 QPC 时间、帧序与代次。识别线程取走最新帧，依次调用 Recognize 和 Decide。消费者落后时覆盖待处理帧；跨代次结果在决策前被丢弃。采集失败会清空待处理帧并撤回旧场景动作。<p class="refs"><a href="../worker/FrameLoop.cs">采集、换帧与计时</a></p></div></details>
+<details id="vision"><summary>页面识别与异步 OCR <small>OpenCV · Windows OCR · WinML</small></summary><div>固定控件优先局部模板和颜色。文字交给独立 OCR 消费者：最多保留一个等待请求，新请求覆盖旧请求。取结果要求同一代次且来自更早的帧，调用者还需核对请求及当前画面的文字区域。高频目标或多个槽位使用专门的 ONNX 模型。<p class="refs"><a href="../worker/GameScreen.cs">页面与控件</a><a href="../worker/OcrQueue.cs">有界 OCR 队列</a><a href="../worker/OcrLabels.cs">字形复核</a><a href="../worker/WinMlSession.cs">模型会话</a></p></div></details>
+<details id="policy"><summary>任务决策与页面 API <small>DailySequence · GameScreen · 活动策略</small></summary><div>DailySequence 选择当前任务；任务对象决定当前帧要做什么。例如战斗页用 <code>screen.Is(GameScene.Battle)</code> 判断场景，再用 <code>screen.Tap(GameControl.Jump, touch)</code> 提交动作。悬赏等复杂页面另有名单、房间和战斗读屏器。<p class="refs"><a href="../worker/DailySequence.cs">调度</a><a href="../worker/GameScreen.Navigation.cs">日常入口</a><a href="../worker/DailyBounty.cs">悬赏策略</a><a href="../worker/BountyRecruitment.cs">名单与房间身份</a></p></div></details>
+<details id="touch"><summary>触控时效与撤回 <small>200 毫秒帧准入 · 连续移动最多 3 秒</small></summary><div>独立触控线程按手指保留最新计划，核对代次、帧序和期限。普通离散动作的计划上限为 200 毫秒，手指 5 可达 1 秒。暂停、停止和换场会撤销待办并释放触点。策略可区分计划受理与 SDK 实际按下；任务完成仍需读取游戏结果。<p class="refs"><a href="../worker/TouchLoop.cs">计划准入与撤销</a><a href="../worker/NativeTouchDevice.cs">C# SDK 触控调用</a><a href="../worker/BountyBattle.cs">忍术按下回执</a></p></div></details>
+</div>
+<div class="evidence"><div class="numbers"><div><b>60.00 Hz</b><span>训练所实测采集</span></div><div><b>54.81 Hz</b><span>同轮战斗识别</span></div><div><b>10 / 15 ms</b><span>即时按下延迟 p95 / p99</span></div></div>
+<p>以上来自一次约 90 秒的训练所记录，共 596 次即时按下，计时从触发帧开始采集到 SDK 调用。菜单 OCR、角色动画和多人组队各有独立的等待时间。<a href="../data/evidence/2026-11-23/net11-release/acceptance.md">本地验收记录</a></p></div></section>
+
+<section id="tasks"><div class="heading"><h2>任务、模型与数据</h2></div><div class="grid">
+<article class="card"><h3>谁决定下一项任务</h3><p>WinUI 把勾选项传给 Worker。Program 注册对应任务、开放条件和完成回调。DailySequence 优先处理已到复查时间的任务，再处理普通日常与额外对局。活动只在自己的安全检查点让出执行权。</p><p class="refs"><a href="../winui/MainWindow.xaml.cs">实例会话与启动参数</a><a href="../worker/Program.cs">任务注册</a><a href="../worker/DailySequence.cs">选择与交接</a></p></article>
+<article class="card"><h3>如何认定一次完成</h3><p>任务读取奖励、计数或结算后提交完成，调度器调用保存回调。错误进入定时重试，明确“今日暂缓”的任务保留到下个游戏日。已发邀请、好友入房和组队奖励已领取，是悬赏流程中三个不同的事实。</p><p class="refs"><a href="../worker/DailySequence.cs">完成与重试</a><a href="../worker/DailyBounty.cs">悬赏进度复核</a><a href="../data/evidence/2026-11-23/bounty-all-online/device-summary.json">实机邀请记录</a></p></article>
+<article class="card"><h3>重启后能恢复什么</h3><p>WinUI 的 <code>settings-v2.json</code> 保存实例配置。Worker 的 <code>progress-v1</code> 按安装目录和实例索引分组，保存签到、免费次数、小屋到期、饭团赠送额度等。已排任务、挂起对象与重试时间留在内存；重启后各任务重新核对画面。游戏日按北京时间 05:00 切换。</p><p class="refs"><a href="../worker/DailyProgress.cs">进度键、原子写入与游戏日</a><a href="../worker/DailySequence.cs">内存任务状态</a></p></article>
+<article class="card"><h3>生产包与开发工具</h3><p>正式包包含自包含 .NET 11 WinUI、Worker、识别资源和独立 C++ NinjaTouch 诊断程序。Worker 由 C# 直接调用 MuMu SDK。Python 留在构建、数据准备、回放及旧活动诊断中。发布脚本生成整包和哈希清单，再切换唯一发布目录。</p><p class="refs"><a href="../tools/build/build_assistant.ps1">整包切换</a><a href="../tools/build/frame_release_manifest.py">清单校验</a><a href="../src/ninja3_assistant/entrypoints/published.py">Python 命令转发</a></p></article>
+<article class="card"><h3>玩法与共用导航在哪里交接</h3><p>日常链路在活动策略外先处理方案切换、更新和断线提示。调度器通过共用导航返回主页或指定入口，再交给 16 项日常、情报模拟战、须弥幻境、周末竞速或深渊备战。悬赏与隼白训练还各有战斗策略和独立诊断入口。</p><p class="refs"><a href="../worker/PresetConfirmation.cs">弹窗拦截</a><a href="../worker/TaskMenuNavigation.cs">跨任务导航</a><a href="../worker/README.md">任务与诊断入口</a></p></article>
+<article class="card"><h3>如何定位一次“已经点了却没推进”</h3><p>先定位实例和任务，再查同一帧的识别结果、计划准入与 SDK 按下，最后回看后续画面。录制回放用模拟触控验证决策；训练所验证输入时序；正式实例的游戏结果验证任务进度。诊断控制器能通过 Worker 协议查询状态、指标和截图。</p><p class="refs"><a href="../tools/diagnostics/assistant_control.py">诊断控制器</a><a href="../worker/ActivitySettlementReplay.cs">真实画面回放</a><a href="../worker/TrainingProbe.cs">训练所验证</a></p></article>
+</div>
+<h3 class="sub">什么场景值得用模型</h3><div class="tablebox"><table><thead><tr><th scope="col">场景</th><th scope="col">当前实现</th><th scope="col">决定动作的证据</th></tr></thead><tbody>
+<tr><th scope="row">登录、签到、领奖与邀请</th><td>局部模板、颜色、Windows OCR</td><td>控件位置、可用状态、任务行和来源关系。</td></tr>
+<tr><th scope="row">S 级悬赏、情报模拟战</th><td>WinML 批量识别悬赏徽记与卡牌头像</td><td>一次处理多个槽位，再按活动规则选择目标。</td></tr>
+<tr><th scope="row">隼白战斗</th><td>两个 YOLO11n 模型负责玩家与攻击检测</td><td>移动目标的位置、攻击类型与轨迹。</td></tr>
+<tr><th scope="row">周末竞速</th><td>WinML 模板匹配，结合动作策略</td><td>页面、障碍与结算特征，配合移动和技能状态。</td></tr>
+</tbody></table></div>
+<p class="refs">WinML 负责选择推理后端，GPU 路径使用 TensorRT RTX。是否允许 CPU 由调用方决定。<a href="../worker/WinMlSession.cs">后端选择</a><a href="../worker/RankModel.cs">悬赏</a><a href="../worker/IntelligencePortraits.cs">卡牌</a><a href="../worker/HayabusaPlayer.cs">隼白</a><a href="../worker/WeekendModel.cs">竞速</a></p></section>
+
+<section id="assessment"><div class="heading"><h2>改进评估</h2></div><p>按能否阻断整轮日常、是否已有现场证据，以及改动是否能单独验收排序。</p>
+<div class="eval">
+<article class="item"><div class="priority urgent">P0 · 启动可靠性</div><div><h3>把“游戏进程已启动”追踪到“首项日常已开始”</h3><p>152 的冷启动日志记录了游戏已打开，随即因显示屏不可用退出。另一次隔离取帧已看到游戏登录页。两处需要不同的恢复动作。工作区已增加带取消的显示屏就绪等待，17:32 的正式包清单尚未包含该改动。</p><p><strong>建议</strong>　把显示屏就绪、登录按钮可用、按下回执、进入主页、启动首项任务串在同一条实例记录里。让共用导航处理启动与任务间回到登录页的情况。</p><p class="check"><strong>验收</strong>　覆盖冷启动、已在主页、断线后重新登录与等待中停止。按下前核对登录控件和服务器区域，按下后以新帧确认主页，再检查首项任务开始。</p><p class="refs"><a href="../data/evidence/2026-11-23/instance-login/instance0-ui-log.txt">152 冷启动日志</a><a href="../data/evidence/2026-11-23/instance-login/instance0-isolated-175002.png">独立取帧</a><a href="../worker/MuMuCapture.cs">显示屏等待</a><a href="../worker/TaskMenuNavigation.cs">共用导航</a></p></div></article>
+<article class="item"><div class="priority">P1 · 多实例诊断</div><div><h3>给每项日常留下一条可复核的进度记录</h3><p>WinUI 为每个会话保留最近 100 行日志，Worker 已有采集、识别和触控指标。按实例查看一次完整日常时，还需要人工拼合界面日志、部分持久化进度与截图。</p><p><strong>建议</strong>　先记录少数状态变化：实例与运行编号、任务、当前页面、上一动作结果、等待条件、最后进展时间。保留现有高频指标的汇总方式。</p><p class="check"><strong>验收</strong>　两实例同时执行时，按一个运行编号能还原 16 项日常中已完成、等待和未开始的项目；切换 WinUI 选择项后归属保持一致。</p><p class="refs"><a href="../winui/MainWindow.xaml.cs">会话日志队列</a><a href="../worker/ProtocolOutput.cs">输出合并</a><a href="../worker/DailyProgress.cs">已持久化字段</a></p></div></article>
+<article class="item"><div class="priority">P1 · 页面行为</div><div><h3>优先把易漏点的操作收进具名页面 API</h3><p>项目已有 GameScreen 和具名控件。DailyBounty 仍同时处理 OCR、坐标、房间期限和奖励规则。曾出现的“有空位却只邀请部分好友”涉及名单按钮、昵称和任务关系，提升检测模型精度只能覆盖其中一环。</p><p><strong>建议</strong>　从登录页和悬赏名单两处做起，将「发送给下一位可邀玩家」「确认受邀者入房」等操作连同证据校验留在页面对象。策略只决定本轮需要哪种关系、何时结束。</p><p class="check"><strong>验收</strong>　沿用真实名单回放，覆盖短昵称、跨页重复、离线及仅缺家族任务；额外检查过期帧提交零次有效触控。</p><p class="refs"><a href="../worker/GameScreen.Navigation.cs">现有具名 API</a><a href="../worker/BountyRecruitment.cs">名单识别</a><a href="../data/evidence/2026-11-23/bounty-all-online/bounty-online-roster.jsonl">跨页回放</a></p></div></article>
+<article class="item"><div class="priority">P2 · 性能验证</div><div><h3>补测双实例下的 OCR 和启动开销，再决定是否换模型</h3><p>现有训练所时序覆盖单实例战斗。RunDaily 按任务配置在启动时打开需要的模型，OCR 入队前会复制所选图像区域。双实例同时冷启动和菜单密集识别的成本仍需单独测量。</p><p><strong>建议</strong>　对同一组菜单帧记录双实例的首帧耗时、首项任务耗时、OCR 丢弃数、识别频率和触控 p95/p99。若耗时集中在 OCR，先比较裁剪区域；若考虑增加 YOLO，再用同一批画面对照漏识率和延迟。</p><p class="check"><strong>验收</strong>　固定设备、任务组合和输入画面，对比单实例与双实例、冷启动与预热四种组合，同时报告游戏状态是否推进。</p><p class="refs"><a href="../worker/Program.cs">模型初始化</a><a href="../worker/OcrQueue.cs">区域复制与计数</a><a href="../worker/FrameLoop.cs">分段计时</a></p></div></article>
+</div></section>
+</main><footer><div class="wrap">触控调用说明已按当前源码更新；性能与游戏结果引用 2026-11-23 17:53 核对的工作区及 17:32 生成的正式包验收记录，历史清单 SHA-256 前缀 <code>b9ba16968148</code>。源码和证据链接相对于本 HTML 所在的 docs 目录。</div></footer>
+<script>
+(() => {
+  function openLinkedDetail() {
+    const target = document.getElementById(location.hash.slice(1));
+    if (target instanceof HTMLDetailsElement) target.open = true;
+  }
+  document.querySelector('.chain').addEventListener('click', event => {
+    const node = event.target.closest('a[href^="#"]');
+    if (node) document.getElementById(node.hash.slice(1)).open = true;
+  });
+  window.addEventListener('hashchange', openLinkedDetail);
+  openLinkedDetail();
+  let expandedBeforePrint = [];
+  window.addEventListener('beforeprint', () => {
+    expandedBeforePrint = [...document.querySelectorAll('details:not([open])')];
+    expandedBeforePrint.forEach(detail => detail.open = true);
+  });
+  window.addEventListener('afterprint', () => {
+    expandedBeforePrint.forEach(detail => detail.open = false);
+  });
+})();
+</script>
+</body></html>

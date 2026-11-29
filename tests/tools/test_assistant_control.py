@@ -1,4 +1,5 @@
 import json
+import base64
 from contextlib import redirect_stdout
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -64,10 +65,11 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.controller.worker = self.root/'Ninja3Worker.EXE'
         process = SimpleNamespace(pid=123, poll=lambda: 0, wait=lambda **kwargs: 0,
                                   stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
-        with patch.object(self.controller, '_prepare'), \
+        with patch.object(self.controller, '_prepare') as prepare, \
                 patch('tools.diagnostics.assistant_control.subprocess.Popen', return_value=process) as launch:
             self.controller.start('observe')
             self.wait_state('stopped')
+        prepare.assert_not_called()
         command = launch.call_args.args[0]
         self.assertEqual(command, [str(self.controller.worker), '--mode', 'hayabusa',
                                    '--folder', str(self.root.resolve()), '--index', '1', '--observe-only'])
@@ -158,6 +160,143 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertFalse(self.controller.status()['bounty_active_invite'])
         self.assertFalse(self.controller.status()['bounty_passive_invite'])
 
+    def test_bounty_squad_reaches_mock_worker_and_resets_without_enabling_tasks(self):
+        self.worker.write_text("import json, sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
+                               encoding='utf-8')
+        for tasks, squad in ((['bounty'], 1), (['bounty_s'], 20), ([], 7), ([], None), ([], 0)):
+            options = {'bounty_squad': squad} if squad is not None else {}
+            with self.subTest(tasks=tasks, squad=squad), patch.object(self.controller, '_prepare'):
+                self.controller.command({'command':'start','mode':'run','daily_tasks':tasks, **options})
+                self.wait_state('stopped')
+                self.controller.thread.join(timeout=3)
+            state = self.controller.status()
+            command = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+            expected = ['--mode','run','--folder',str(self.root.resolve()),'--index','1']
+            if tasks:
+                expected += ['--daily-tasks',*tasks]
+            if 'bounty' in tasks:
+                expected += ['--bounty-grade','D']
+            if squad:
+                expected += ['--bounty-squad',str(squad)]
+            self.assertEqual(command, expected)
+            self.assertEqual(state['bounty_squad'], squad or 0)
+            self.assertEqual(state['daily_tasks'], tasks)
+            self.assertFalse(state['activity_enabled'])
+            self.assertFalse(state['weekend_enabled'])
+            self.assertFalse(state['xumi_enabled'])
+
+    def test_oni_reaches_mock_worker_with_shared_bounty_squad(self):
+        self.worker.write_text("import json, sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
+                               encoding='utf-8')
+        with patch.object(self.controller, '_prepare'):
+            self.controller.command({'command': 'start', 'mode': 'run', 'weekend_enabled': True,
+                                     'weekend_activity': 'oni', 'bounty_squad': 2})
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        state = self.controller.status()
+        command = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+        self.assertEqual(command[-7:], ['--weekend-enabled', '--weekend-mode', 'daily',
+                                        '--weekend-activity', 'oni', '--bounty-squad', '2'])
+        self.assertEqual(state['weekend_activity'], 'oni')
+        self.assertEqual(state['daily_tasks'], [])
+
+    def test_weekend_rotation_reaches_worker_with_independent_goals(self):
+        rotation = 'multiplayer=7,samescreen=5,oni=daily'
+        self.worker.write_text("import json, sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
+                               encoding='utf-8')
+        with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run',
+                                       '--weekend-rotation', rotation]), \
+                patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(main(), 0)
+        with patch.object(self.controller, '_prepare'):
+            self.controller.command(json.loads(request.call_args.args[0].data))
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        state = self.controller.status()
+        command = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+        self.assertEqual(command[-2:], ['--weekend-rotation', rotation])
+        self.assertEqual(state['weekend_rotation'], rotation)
+        self.assertNotIn('--weekend-activity', command)
+
+    def test_family_war_autofill_can_run_without_group_or_boxes(self):
+        self.worker.write_text("import json, sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
+                               encoding='utf-8')
+        with patch.object(self.controller, '_prepare'):
+            self.controller.command({'command': 'start', 'mode': 'run', 'family_war_autofill': True})
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        state = self.controller.status()
+        self.assertTrue(state['family_war_autofill'])
+        self.assertFalse(state['family_war_enabled'])
+        args = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+        self.assertIn('--family-war-autofill', args)
+        self.assertNotIn('--family-war-enabled', args)
+
+    def test_family_boss_help_can_run_without_self_hosting(self):
+        self.worker.write_text("import json,sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
+                               encoding='utf-8')
+        with patch.object(self.controller, '_prepare'):
+            self.controller.command({'command':'start', 'mode':'run', 'family_boss_help':True})
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        state = self.controller.status()
+        args = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+        self.assertTrue(state['family_boss_help'])
+        self.assertIn('--family-boss-help', args)
+        self.assertNotIn('--daily-tasks', args)
+
+    def test_invalid_bounty_squad_never_prepares_or_starts_a_worker(self):
+        with patch.object(self.controller, '_prepare') as prepare, \
+                patch('tools.diagnostics.assistant_control.subprocess.Popen') as launch:
+            for squad in (-1, 21, 1.0, '1', None, True, False, [], {}):
+                with self.subTest(squad=squad), self.assertRaisesRegex(ValueError, 'bounty_squad'):
+                    self.controller.command({'command':'start','mode':'run','bounty_squad':squad})
+            prepare.assert_not_called()
+            launch.assert_not_called()
+        self.assertEqual(self.controller.status()['bounty_squad'], 0)
+        self.assertEqual(self.controller.status()['state'], 'idle')
+        self.assertIsNone(self.controller.thread)
+
+    def test_family_abyss_cli_values_reach_worker_without_enabling_other_tasks(self):
+        options = ['--family-abyss-enabled', '--abyss-squad', '17', '--abyss-first-relay', '3',
+                   '--abyss-second-relay', '1', '--abyss-card-floor', '25',
+                   '--abyss-percent-mode', 'completed', '--abyss-percent-value', '4',
+                   '--abyss-paid-relay-date', '2026-11-27']
+        with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run', *options]), \
+                patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(main(), 0)
+        self.worker.write_text("import json,sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}))\n",
+                               encoding='utf-8')
+        with patch.object(self.controller, '_prepare'):
+            self.controller.command(json.loads(request.call_args.args[0].data))
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        state = self.controller.status()
+        self.assertTrue(state['family_abyss_enabled'])
+        args = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+        self.assertEqual(args, ['--mode', 'run', '--folder', str(self.root.resolve()), '--index', '1', *options])
+
+    def test_invalid_family_abyss_json_never_launches(self):
+        bad = [
+            {'mode': 'observe', 'family_abyss_enabled': True},
+            {'mode': 'run', 'abyss_enabled': True, 'abyss_card_floor': 1},
+            {'mode': 'run', 'family_abyss_enabled': True, 'abyss_first_relay': 2, 'abyss_second_relay': 2},
+            {'mode': 'run', 'family_abyss_enabled': True, 'abyss_second_relay': 1},
+            {'mode': 'run', 'family_abyss_enabled': True, 'abyss_percent_value': True},
+            {'mode': 'run', 'family_abyss_enabled': True, 'abyss_percent_mode': 'unknown'},
+            {'mode': 'run', 'family_abyss_enabled': True, 'abyss_paid_relay_date': '2026-11-28'},
+            {'mode': 'run', 'family_abyss_enabled': True, 'abyss_paid_relay_date': '20261127'},
+        ]
+        with patch.object(self.controller, '_prepare') as prepare, \
+                patch('tools.diagnostics.assistant_control.subprocess.Popen') as launch:
+            for values in bad:
+                with self.subTest(values=values), self.assertRaises(ValueError):
+                    self.controller.command({'command': 'start', **values})
+            prepare.assert_not_called()
+            launch.assert_not_called()
+
     def test_pet_feed_reward_reaches_worker_and_status(self):
         self.controller.worker = self.root/'Ninja3Worker.EXE'
         process = SimpleNamespace(pid=123, poll=lambda:0, wait=lambda **kwargs:0,
@@ -222,6 +361,7 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
                  dict(mode='run',daily_tasks=[[]]),dict(mode='run',daily_tasks=None),
                  dict(mode='observe',daily_tasks=['rank']),dict(mode='hayabusa',weekend_enabled=True),
                  dict(mode='run',weekend_enabled='false'),dict(mode='run',weekend_mode='continuous'),
+                 dict(mode='run',weekend_enabled=True,weekend_activity='oni',weekend_mode='4'),
                  dict(mode='run',bounty_grade='A'),dict(mode='run',daily_tasks=['rank'],bounty_grade='A'),
                  dict(mode='run',daily_tasks=['bounty'],bounty_grade='S'),
                  dict(mode='run',daily_tasks=['bounty_s'],bounty_active_invite='false'),
@@ -250,20 +390,37 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
             self.assertNotEqual(self.controller.process.pid, first.pid)
             self.controller.stop()
 
-    def test_screenshot_uses_sdk_rgb_and_closes_its_handle_without_clicks(self):
+    def test_idle_screenshot_runs_capture_only_worker_and_preserves_png(self):
         path = self.root/'capture.png'
-        rgb = np.zeros((720, 1280, 3), np.uint8)
-        rgb[:, :] = (255, 128, 0)
-        with patch('ninja3_assistant.device.mumu.MuMu') as sdk:
-            sdk.return_value.capture.return_value = rgb
-            result = self.controller.screenshot(path)
-            sdk.assert_called_once_with(str(self.root.resolve()), 1)
-            sdk.return_value.close.assert_called_once()
-            sdk.return_value.tap.assert_not_called()
+        bgr = np.full((720, 1280, 3), (0, 128, 255), dtype=np.uint8)
+        png = cv2.imencode('.png', bgr)[1].tobytes()
+        event = {'event': 'screenshot', 'value': base64.b64encode(png).decode()}
+        controller = AssistantController(self.root, 1)
+        with patch('tools.diagnostics.assistant_control.subprocess.run',
+                   return_value=SimpleNamespace(returncode=0, stdout=json.dumps(event))) as run:
+            result = controller.screenshot(path)
+        self.assertEqual(run.call_args.args[0], [str(controller.worker), '--mode', 'screenshot',
+                                                '--folder', str(self.root), '--index', '1'])
+        self.assertEqual(path.read_bytes(), png)
         self.assertEqual((result['width'], result['height']), (1280, 720))
         np.testing.assert_array_equal(cv2.imread(str(path))[0, 0], (0, 128, 255))
         with self.assertRaises(FileExistsError):
             self.controller.screenshot(path)
+
+    def test_running_worker_returns_screenshot_over_its_existing_command_stream(self):
+        self.controller.worker = self.root/'Ninja3Worker.exe'
+        self.controller.process = SimpleNamespace(pid=123, poll=lambda: None)
+        self.controller.state = 'running'
+        png = cv2.imencode('.png', np.zeros((720, 1280, 3), np.uint8))[1].tobytes()
+        with patch.object(self.controller, '_send', side_effect=lambda command: self.controller._event(
+                {'event': command, 'value': base64.b64encode(png).decode()})) as send, \
+                patch('tools.diagnostics.assistant_control.subprocess.run') as run:
+            path = self.root/'active.png'
+            self.controller.screenshot(path)
+            send.assert_called_once_with('screenshot')
+            run.assert_not_called()
+        self.assertEqual(path.read_bytes(), png)
+        self.assertEqual(self.controller.status()['recent_events'], [])
 
     def test_page_captures_and_reports_named_controls_without_acquiring_input(self):
         frame = np.zeros((720, 1280, 3), np.uint8)
@@ -450,11 +607,52 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
             'weekend_enabled':True,'weekend_mode':'25','weekend_activity':'multiplayer',
             'xumi_enabled':True})
 
+    def test_bounty_squad_cli_serializes_only_the_requested_selection(self):
+        for squad in (0, 1, 20):
+            with self.subTest(squad=squad), \
+                    patch.object(sys,'argv',['assistant_control.py','--command','start','--mode','run',
+                                            '--bounty-squad',str(squad)]), \
+                    patch('tools.diagnostics.assistant_control.urlopen',return_value=BytesIO(b'{"ok":true}')) as request, \
+                    redirect_stdout(StringIO()):
+                self.assertEqual(main(), 0)
+            expected = {'command':'start','mode':'run','activity_enabled':False,'activity_mode':'daily'}
+            if squad:
+                expected['bounty_squad'] = squad
+            self.assertEqual(json.loads(request.call_args.args[0].data), expected)
+
+    def test_start_cli_serializes_oni_and_shared_bounty_squad(self):
+        with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run',
+                                       '--weekend-enabled', '--weekend-activity', 'oni', '--bounty-squad', '2']), \
+                patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(request.call_args.args[0].data), {
+            'command': 'start', 'mode': 'run', 'activity_enabled': False, 'activity_mode': 'daily',
+            'weekend_enabled': True, 'weekend_mode': 'daily', 'weekend_activity': 'oni', 'bounty_squad': 2})
+
+    def test_invalid_bounty_squad_cli_does_not_issue_a_request(self):
+        for arguments in (['--command','start','--mode','run','--bounty-squad','-1'],
+                          ['--command','start','--mode','run','--bounty-squad','21'],
+                          ['--command','start','--mode','run','--bounty-squad','1.0'],
+                          ['--command','start','--mode','run','--bounty-squad','true'],
+                          ['--command','status','--bounty-squad','1']):
+            with self.subTest(arguments=arguments), patch.object(sys,'argv',['assistant_control.py',*arguments]), \
+                    patch('tools.diagnostics.assistant_control.urlopen') as request, \
+                    patch('sys.stderr',StringIO()), self.assertRaises(SystemExit) as error:
+                main()
+            self.assertEqual(error.exception.code, 2)
+            request.assert_not_called()
+
     def test_daily_cli_validation_does_not_issue_a_request(self):
         for arguments in (['--command','start','--mode','observe','--daily-tasks','rank'],
                           ['--command','status','--daily-tasks','rank'],
+                          ['--command','start','--mode','run','--weekend-enabled','--weekend-activity','oni',
+                           '--weekend-mode','unlimited'],
                           ['--command','start','--mode','observe','--xumi-enabled'],
                           ['--command','status','--xumi-enabled'],
+                          ['--command','start','--mode','observe','--family-abyss-enabled'],
+                          ['--command','start','--mode','run','--abyss-enabled','--abyss-card-floor','1'],
+                          ['--command','status','--family-abyss-enabled'],
                           ['--command','start','--mode','run','--bounty-grade','A'],
                           ['--command','start','--mode','run','--no-bounty-active-invite'],
                           ['--command','start','--mode','run','--daily-tasks','unknown']):

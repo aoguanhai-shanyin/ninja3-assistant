@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from ninja3_assistant.device.native_touch import executable_path
-from ninja3_assistant.paths import project_root, resource_root
+from ninja3_assistant.paths import project_root, published_worker, resource_root
 
 
 class PackagePathsTest(unittest.TestCase):
@@ -22,3 +22,7 @@ class PackagePathsTest(unittest.TestCase):
     def test_native_source_executable_stays_in_project_build_directory(self):
         with patch.object(sys,'frozen',False,create=True):
             self.assertEqual(executable_path(),project_root()/'build/ninja-touch/NinjaTouch.exe')
+
+    def test_published_worker_is_in_the_winui_release(self):
+        worker = project_root()/'dist/Ninja3Assistant/worker/Ninja3Worker.exe'
+        self.assertEqual(published_worker(), worker)

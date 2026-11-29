@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.26100.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+    <SelfContained>true</SelfContained>
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>Ninja3Assistant</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Ninja3Icon.ico</ApplicationIcon>
-    <Platforms>x86;x64;ARM64</Platforms>
+    <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishProfile Condition="Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">win-$(Platform).pubxml</PublishProfile>
     <UseWinUI>true</UseWinUI>
@@ -17,6 +18,16 @@
     <EnableWinAppRunSupport>false</EnableWinAppRunSupport>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(AttackDebuggerBuild)' == 'true'">
+    <AssemblyName>Ninja3AttackDebugger</AssemblyName>
+    <AssemblyTitle>忍3攻击调试工具</AssemblyTitle>
+    <Product>忍3攻击调试工具</Product>
+    <ApplicationManifest>AttackDebugger.app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\AttackDebugger\AttackDebugger.ico</ApplicationIcon>
+    <DefineConstants>$(DefineConstants);ATTACK_DEBUGGER</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,11 +41,13 @@
     <Content Include="Assets\AppIcon.ico" />
     <Content Include="Assets\Ninja3Icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Ninja3Icon.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Assets\AttackDebugger\AttackDebugger.ico" Condition="'$(AttackDebuggerBuild)' == 'true'" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Wide310x150Logo.scale-200.png" />
   </ItemGroup>
 
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
+    <Compile Include="..\worker\MuMuManager.cs" Link="MuMuManager.cs" />
   </ItemGroup>
 
   <!--
@@ -56,6 +69,10 @@
   -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinApp" Version="0.8.0" />
   </ItemGroup>
@@ -70,36 +87,16 @@
   </PropertyGroup>
 
   <!-- Publish Properties -->
-  <PropertyGroup>
-    <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
-    <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
-    <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
-    <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">False</PublishTrimmed>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishAot>true</PublishAot>
+    <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
   </PropertyGroup>
   <Target Name="CopyUnpackagedUiResources" AfterTargets="Publish">
-    <PropertyGroup Condition="'$(Ninja3WorkerPath)' != ''">
-      <_WorkerRuntime>$([System.IO.Path]::GetDirectoryName('$(Ninja3WorkerPath)'))\_internal</_WorkerRuntime>
-    </PropertyGroup>
     <ItemGroup>
-      <_UiResources Include="$(TargetDir)$(AssemblyName).pri;$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf" />
+      <_UiResources Include="$(TargetDir)$(AssemblyName).pri;$(TargetDir)*.xbf" />
       <_UiAssets Include="$(TargetDir)Assets\**\*" />
-      <_WorkerRuntimeFiles Include="$(_WorkerRuntime)\**\*" Condition="'$(_WorkerRuntime)' != ''" />
-      <_WorkerRuntimeTargets Include="@(_WorkerRuntimeFiles->'$(PublishDir)_internal\%(RecursiveDir)%(Filename)%(Extension)')" />
-      <_RemovedWorkerRuntimeFiles Include="$(PublishDir)_internal\**\*" Exclude="@(_WorkerRuntimeTargets)"
-                                  Condition="'@(_WorkerRuntimeFiles)' != ''" />
     </ItemGroup>
     <Copy SourceFiles="@(_UiResources)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
-    <Copy SourceFiles="@(_UiAssets)"
-          DestinationFiles="@(_UiAssets->'$(PublishDir)Assets\%(RecursiveDir)%(Filename)%(Extension)')"
-          SkipUnchangedFiles="true" />
-    <Error Condition="'$(Ninja3WorkerPath)' != '' and !Exists('$(Ninja3WorkerPath)')" Text="Ninja3WorkerPath not found." />
-    <Error Condition="'$(Ninja3WorkerPath)' != '' and '@(_WorkerRuntimeFiles)' == ''" Text="Ninja3Worker _internal payload not found." />
-    <Copy SourceFiles="@(_WorkerRuntimeFiles)" DestinationFiles="@(_WorkerRuntimeTargets)" SkipUnchangedFiles="true" />
-    <Copy Condition="'$(Ninja3WorkerPath)' != ''" SourceFiles="$(Ninja3WorkerPath)"
-          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
-    <Delete Files="@(_RemovedWorkerRuntimeFiles)" />
-    <Error Condition="'$(NinjaTouchPath)' != '' and !Exists('$(NinjaTouchPath)')" Text="NinjaTouchPath not found." />
-    <Copy Condition="'$(NinjaTouchPath)' != ''" SourceFiles="$(NinjaTouchPath)"
-          DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_UiAssets)" DestinationFiles="@(_UiAssets->'$(PublishDir)Assets\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
 </Project>

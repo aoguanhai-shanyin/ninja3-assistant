@@ -103,6 +103,18 @@
       "sha256": "e596bfbe55b769bcae4647daeb96bbe1c8d969b1fb3ee02c28ecb4e853e18a5d"
     },
     {
+      "path": "bounty-daily/defeat-confirm.png",
+      "bytes": 4407,
+      "sha256": "c0e4647858901a75fd49c03c422caccbed47ad902f3aac5a6fb4a2aef49ecbbc",
+      "source": "data/evidence/2026-11-23/instance-login/bounty-friend-defeat.png crop (588, 526, 688, 564)"
+    },
+    {
+      "path": "bounty-daily/defeat-damage.png",
+      "bytes": 8115,
+      "sha256": "3cfeef98733f3c2183ca78b22e9391c0051e74b7fac1e5b50ed59c240ff80a29",
+      "source": "data/evidence/2026-11-23/instance-login/bounty-friend-defeat.png crop (421, 302, 611, 331)"
+    },
+    {
       "path": "bounty-daily/free-claim.png",
       "bytes": 8165,
       "sha256": "b4b3876a6238530e007dd3b5bc06d8628e1de56fc6cc85d9522cd78c7af8b754"
@@ -198,6 +210,30 @@
       "sha256": "a563ac7e14d504f0d38a65158a35d1c1622edf6cc34e76222d7eec77a7c6aff2"
     },
     {
+      "path": "bounty-daily/recruit-invite.png",
+      "bytes": 3007,
+      "sha256": "39ba89ab514a3ceff646ea2f14b9f80e4f8102e59020d82b81727bb2a3ed7626",
+      "source": "data/evidence/2026-11-23/mumu-sdk-session/current.png",
+      "crop": [
+        1185,
+        119,
+        56,
+        29
+      ]
+    },
+    {
+      "path": "bounty-daily/recruit-offline.png",
+      "bytes": 2754,
+      "sha256": "d7729187122ce7faf6d356de802ce7f1b153f57744d1733652f6a9de8ac315e9",
+      "source": "data/evidence/2026-11-24/daily-152/formal/101330.984.png",
+      "crop": [
+        1187,
+        518,
+        53,
+        33
+      ]
+    },
+    {
       "path": "bounty-daily/result-grade-D.png",
       "bytes": 12983,
       "sha256": "a41e98410cfdc262655375ba96b4343dd3e9bcca1b26c8a3825ef87bce73bcee"
@@ -226,6 +262,18 @@
       "path": "bounty-daily/room-grade-D.png",
       "bytes": 3293,
       "sha256": "f15d398aee71414d9ce7820ff6821d90a1d822ff1f5a497d61644dd45ef8775c"
+    },
+    {
+      "path": "bounty-daily/room-grade-S.png",
+      "bytes": 1411,
+      "sha256": "b4f7324c0a2dedeecc684ce41673f0c0c70788b66c9c4c495a0c52f4d829b11c",
+      "source": "data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0030-bounty_room-tap.png",
+      "crop": [
+        310,
+        30,
+        23,
+        23
+      ]
     },
     {
       "path": "bounty-daily/tasks-close.png",
@@ -265,9 +313,21 @@
       "sha256": "5aee47371ad6a0c1bdda34ad72598fdc01dce3be59c3366a55c8bb8c96fcbdb6"
     },
     {
+      "path": "daily-cleanup/bounty-c-title.png",
+      "bytes": 7790,
+      "sha256": "6324c720fd6f4102699a61ca47953dc93b26da6be72b1c63869bde742152bfc0",
+      "source": "data/runtime/daily-cleanup/runs/20261123-101313-561800-bounty_shop/0004-bounty_shop-tap.png crop (319, 144, 495, 177)"
+    },
+    {
       "path": "daily-cleanup/bounty-c.png",
       "bytes": 15523,
       "sha256": "12cc4bddd11941ed661f5bbfb8f135bcf88d3e9cc63ee648d4f8fc069c9c5fa1"
+    },
+    {
+      "path": "daily-cleanup/bounty-d-title.png",
+      "bytes": 7958,
+      "sha256": "57b8b650375c115ba30c105048f87350799cf80e3233e7d5188d9359b3342e81",
+      "source": "data/runtime/daily-cleanup/runs/20261123-101313-561800-bounty_shop/0004-bounty_shop-tap.png crop (64, 144, 240, 177)"
     },
     {
       "path": "daily-cleanup/bounty-d.png",
@@ -318,6 +378,12 @@
       "path": "daily-cleanup/curse-free.png",
       "bytes": 3067,
       "sha256": "328afbd794676c57a16bf5ae627cf2d1ee56bb97828685ff3f1aaf2c8df1b0f5"
+    },
+    {
+      "path": "daily-cleanup/curse-result-repeat.png",
+      "bytes": 4653,
+      "sha256": "eed845804f1d8175f75b67140f86b7d272dbc2cf42bd7e8b785f52fa711eaf6c",
+      "source": "data/evidence/2026-11-16/daily-exploration/090225-curse-result.png crop (824, 650, 937, 682)"
     },
     {
       "path": "daily-cleanup/curse.png",
@@ -405,6 +471,18 @@
       "sha256": "cbcba8122791c69fe3328c09ded9e4271f64dd26b29f4db0951850e9a20c9fff"
     },
     {
+      "path": "daily-cleanup/gold-vault-entry.png",
+      "bytes": 6631,
+      "sha256": "bb2972cf9550b0fb9878c79f65132bec7848565ccaaf2590c2ed0ef8d805740f",
+      "source": "data/evidence/2026-11-16/daily-exploration/090137-summon-again.png",
+      "crop": [
+        47,
+        438,
+        100,
+        27
+      ]
+    },
+    {
       "path": "daily-cleanup/guide-next.png",
       "bytes": 2319,
       "sha256": "e4d878cd18b7514d4b434ab548b5a470047f15681b84a3ee86957f29c6eb4883"
@@ -486,6 +564,11 @@
       "sha256": "cc3975d754a718791b59bb35b98b1bed2feac56d4ea78ccf3d62701917cf487c"
     },
     {
+      "path": "daily-cleanup/purchase-label.png",
+      "bytes": 3912,
+      "sha256": "01d7623d7ca3eed432cdf722b4a52213487fdac3ee355b5d30ba0e9ccbd24eb0"
+    },
+    {
       "path": "daily-cleanup/rank-preview.png",
       "bytes": 24070,
       "sha256": "cdf29bb2de1ed4280a33f73bea7bcf7c7a38336aee75c60cd2ab1039f770dd7c"
@@ -546,6 +629,18 @@
       "sha256": "c82fcb7912a44acabc98d4403ec5a337e62ccde2daa859b3c07c917003e41579"
     },
     {
+      "path": "daily-cleanup/trial-hall-title.png",
+      "bytes": 32823,
+      "sha256": "5e0f952ad445fc232efce559facef15a84afc21c329c7f121e0418eaf7ed09e7",
+      "source": "data/evidence/2026-11-23/village-trial/152419.661-hall-title-source.png",
+      "crop": [
+        620,
+        130,
+        217,
+        75
+      ]
+    },
+    {
       "path": "daily-cleanup/trial.png",
       "bytes": 15573,
       "sha256": "fcbf4c87f3b9ed4d0e91e35c1a6024fcef1e5302be295d868641238eba376304"
@@ -567,9 +662,63 @@
       "sha256": "cfd0e6f3bc49dd9673013e1656c4ea4a146897db2adf18742541888e5043269a"
     },
     {
+      "path": "daily-cleanup/weapon-result-confirm.png",
+      "bytes": 3203,
+      "sha256": "6e7e50a38719ee5469d6461efb3341da0ee569e94fa32ed5e2af42df5a4cb171",
+      "source": "data/evidence/2026-11-23/instance-login/weapon-frames/180315.png crop (434, 650, 489, 678)"
+    },
+    {
+      "path": "daily-cleanup/weapon-result-repeat.png",
+      "bytes": 5277,
+      "sha256": "e075fefe24852884222d5ca3163a3859ffa82fb0cf4bb5e6deb5091209b9d194",
+      "source": "data/evidence/2026-11-23/instance-login/weapon-frames/180315.png crop (830, 651, 934, 678)"
+    },
+    {
       "path": "daily-cleanup/weapon.png",
       "bytes": 63151,
       "sha256": "0cc97bf69ab4817f14d563d1cb4d9975d476fa564b45f0298afed0726640cbad"
+    },
+    {
+      "path": "family-war/all-join.png",
+      "bytes": 4014,
+      "sha256": "15e668ab84a6aa3175bde708521dfa28fa22fb35701a890165d6776670f3c2d8",
+      "source": "data/evidence/2026-11-28/daily-exploration/200142-family-war-152-field.png crop (560, 329, 732, 368)"
+    },
+    {
+      "path": "family-war/battle-chest.png",
+      "bytes": 5088,
+      "sha256": "526de53340aea27138f9d6f5e0d8bc6b11d5e216caf370cd4d463ddb1af802b0",
+      "source": "data/evidence/2026-11-28/daily-exploration/202303-family-war-152-scroll-live.png crop (293, 364, 395, 441)"
+    },
+    {
+      "path": "family-war/empty-slot.png",
+      "bytes": 508,
+      "sha256": "334b52489207b09aa67fefd77da2be38a878ceeeedcffbcd337706403d8bac34",
+      "source": "data/evidence/2026-11-28/daily-exploration/202303-family-war-152-scroll-live.png crop (373, 290, 396, 324)"
+    },
+    {
+      "path": "family-war/enter.png",
+      "bytes": 2405,
+      "sha256": "dbc9dfadd2b36e319959535ac69f3e6bd5a6346025386c8e83fff5401b2865da",
+      "source": "data/evidence/2026-11-28/daily-exploration/200142-family-war-152-field.png crop (581, 477, 699, 509)"
+    },
+    {
+      "path": "family-war/list-back.png",
+      "bytes": 1547,
+      "sha256": "a211b40b5482a1e48798cc33f8898e1a42421f3c97894c220e161ba191df5c84",
+      "source": "data/evidence/2026-11-28/daily-exploration/200142-family-war-152-field.png crop (38, 33, 97, 83)"
+    },
+    {
+      "path": "family-war/list-flag.png",
+      "bytes": 1517,
+      "sha256": "362f8cfc1d70fd89ea73d53e517e71fb0679b5a4d4028492f3a29330aa4befd2",
+      "source": "data/evidence/2026-11-28/daily-exploration/200142-family-war-152-field.png crop (1163, 636, 1231, 664)"
+    },
+    {
+      "path": "family-war/remaining.png",
+      "bytes": 2287,
+      "sha256": "7e945bb6f334a1809e6215eaca3306cb6a104d99827a1048437257544e8151ac",
+      "source": "data/evidence/2026-11-28/daily-exploration/201033-family-war-152-field-after-team.png crop (288, 449, 401, 475)"
     },
     {
       "path": "hayabusa-boards.json",
@@ -600,6 +749,16 @@
       "path": "hayabusa-detector.onnx",
       "bytes": 10628021,
       "sha256": "d4f9d26c1dcd4250b075c7d02b6309ec284fd143a5a35f964e61ea565643d844"
+    },
+    {
+      "path": "hayabusa-charge-feet.png",
+      "bytes": 427,
+      "sha256": "aa823050557fceca517f32fbd0212057050f5ea56f258efdff8a1d29e4613dd5"
+    },
+    {
+      "path": "hayabusa-charge-stance.png",
+      "bytes": 1082,
+      "sha256": "42b4564bf09ff31e89722ca8342d47bba90a7d2283e7bbd2b228d5db5a1f1f46"
     },
     {
       "path": "hayabusa-down.png",
@@ -697,6 +856,11 @@
       "sha256": "691b446b497bf591eb66a1bf45a6c2189e4566cf28f2b192ad6ed2159cbb5561"
     },
     {
+      "path": "hayabusa-relay-dragon.png",
+      "bytes": 3548,
+      "sha256": "0e950cf55249c7e05af305c039e12ac957d3610545b6290595e95a93c713249a"
+    },
+    {
       "path": "hayabusa-result-name.png",
       "bytes": 22912,
       "sha256": "3c2b5b0b604a7611c6bae35359100533ef04cb20fe4a157e788717e021f68f36"
@@ -730,6 +894,11 @@
       "path": "hayabusa-shadow-result-name.png",
       "bytes": 5328,
       "sha256": "73cd20351a7eb65b9ee8f860a2ed18d8cbb569b646cc4becb3a949303f9587c1"
+    },
+    {
+      "path": "hayabusa-training-relay-free.png",
+      "bytes": 8171,
+      "sha256": "c05dce3547c4d80ae17e627ed85d9a40337b383925749b9c01765f32ea6c6aa1"
     },
     {
       "path": "hayabusa-victory.png",
@@ -1322,6 +1491,12 @@
       "sha256": "0e9f30a40684bfd1463726289f3dfba6ed7e8644f1b97ec6edcd8288909c4f59"
     },
     {
+      "path": "invite-family-boss-title.png",
+      "bytes": 18807,
+      "sha256": "78c8b819a857c06f0eec09772f4ea251708329e0419e9a19bde282ce04ab915b",
+      "source": "data/evidence/2026-11-23/instance-login/family-frames/180213.png crop (525, 193, 772, 225)"
+    },
+    {
       "path": "invite-label.png",
       "bytes": 3607,
       "sha256": "ed4cdd9dc117af5964e55ac567b8bee0ebbf2ae78ffed3ac41a3f7b4cdaf1b9e"
@@ -1892,6 +2067,124 @@
       "bytes": 6364,
       "sha256": "6684ec7f36689191a51b86fa16cd529c5f4ac678eaeb836521e04f4868e3735b",
       "source": "data/evidence/2026-11-19/xumi-152/012-system-team.png crop (104, 5, 308, 66)"
+    },
+    {
+      "path": "ocr/ppocrv6-small/det.onnx",
+      "bytes": 9880512,
+      "sha256": "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e",
+      "source": "onnxocr-ppocrv6==0.0.1; see ocr/ppocrv6-small/source-manifest.json"
+    },
+    {
+      "path": "ocr/ppocrv6-small/rec.onnx",
+      "bytes": 21159378,
+      "sha256": "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634",
+      "source": "onnxocr-ppocrv6==0.0.1; see ocr/ppocrv6-small/source-manifest.json"
+    },
+    {
+      "path": "ocr/ppocrv6-small/characters.txt",
+      "bytes": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d",
+      "source": "onnxocr-ppocrv6==0.0.1; see ocr/ppocrv6-small/source-manifest.json"
+    },
+    {
+      "path": "ocr/ppocrv6-small/LICENSE",
+      "bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "ocr/ppocrv6-small/source-manifest.json",
+      "bytes": 2221,
+      "sha256": "7dd51c7e2cdcaa7fe3f8683c8b003b8c9455928cd89004895b057f01d2c1a37f"
+    },
+    {
+      "path": "regional-boss/join-team.png",
+      "bytes": 4730,
+      "sha256": "a30fecd591dc5a9a1aeb431556a2baa75e1fa3f058d71b1f42d0a422576be453",
+      "source": "data/experiments/2026-11-27/regional-boss/user-card-full.png; OCR bbox crop x=434 y=561 width=94 height=29; source_sha256=a57d4ab86138c7dbe554a9724d6a5df2aa0843d2e756cddaf3b387f348a74cbb"
+    },
+    {
+      "path": "regional-boss/leader-stage.png",
+      "bytes": 4589,
+      "sha256": "4d30191142ba177b90e63951fdda2de006d6d59201efd3ca6920676f261eb097",
+      "source": "data/experiments/2026-11-27/regional-boss/user-card-full.png; OCR bbox crop x=266 y=415 width=94 height=32; source_sha256=a57d4ab86138c7dbe554a9724d6a5df2aa0843d2e756cddaf3b387f348a74cbb"
+    },
+    {
+      "path": "daily-cleanup/mail-title.png",
+      "bytes": 4013,
+      "sha256": "091caaeabe629b9d4d2f72493bb97890ae78c86a02961c9cfb32cae7cb3d9ef2",
+      "source": "data/evidence/2026-11-29/daily-exploration/081405-nov29-152-inbox.png crop (601, 76, 679, 111)"
+    },
+    {
+      "path": "daily-cleanup/mail-empty.png",
+      "bytes": 11792,
+      "sha256": "7d1d84fb6d592b2a8c6ae4d0e8630e5fb12f93f12b8968c3c6a373706c505fe6",
+      "source": "data/evidence/2026-11-29/daily-exploration/081405-nov29-152-inbox.png crop (137, 404, 296, 446)"
+    },
+    {
+      "path": "daily-cleanup/mail-claim.png",
+      "bytes": 5884,
+      "sha256": "acdf4045363f09a42a7541efba23b951065d8979ea64327b0230f1a457307a5d",
+      "source": "data/evidence/2026-11-29/daily-exploration/083718-nov29-185-inbox-details.png crop (1010, 576, 1124, 612)"
+    },
+    {
+      "path": "daily-cleanup/mail-bulk.png",
+      "bytes": 4665,
+      "sha256": "7b818b04b98af5cc6c6dd5153669e7757c29c49b862a7fa7aa819b5849cfbc74",
+      "source": "data/evidence/2026-11-29/daily-exploration/083718-nov29-185-inbox-details.png crop (270, 612, 377, 646)"
+    },
+    {
+      "path": "daily-cleanup/mail-no-attachment.png",
+      "bytes": 13738,
+      "sha256": "73df92c41609cf39ad0d9be821c82871fe0ca9caf8f1e5e5ad1c4cec5ab8c26d",
+      "source": "data/evidence/2026-11-29/daily-exploration/083809-nov29-185-inbox-bulk-checked.png crop (500, 240, 779, 275)"
+    },
+    {
+      "path": "daily-cleanup/mail-payout.png",
+      "bytes": 12873,
+      "sha256": "d7022cc5295a1a7f5be783f2502ad22c2118e8b5c40443b15621e2c1cec2dc9f",
+      "source": "data/evidence/2026-11-29/daily-exploration/083745-nov29-185-inbox-reward.png crop (553, 87, 726, 135)"
+    },
+    {
+      "path": "daily-cleanup/mail-confirm.png",
+      "bytes": 3754,
+      "sha256": "deecfda1e14824723918b6778d886dae819b19d40d01f8f8961cf39c41e43e80",
+      "source": "data/evidence/2026-11-29/daily-exploration/083745-nov29-185-inbox-reward.png crop (602, 624, 679, 665)"
+    },
+    {
+      "path": "regional-boss/home-chat.png",
+      "bytes": 2050,
+      "sha256": "b3aaaf1fcf5bd1f56d9012004ebb070a937f678380646c4abfa82e3c17b5c496",
+      "source": "data/evidence/2026-11-29/daily-exploration/115945-perf-baseline-152.png crop (31, 427, 70, 461)"
+    },
+    {
+      "path": "daily-cleanup/mail-claimed.png",
+      "bytes": 3869,
+      "sha256": "3709d648738e5188ae50f41105c608f8de2c03c0bc2939374d74d1b6ce2e368d",
+      "source": "data/evidence/2026-11-29/daily-exploration/083808-nov29-185-inbox-claimed.png crop (1023, 578, 1104, 611)"
+    },
+    {
+      "path": "family-boss/room-title.png",
+      "bytes": 14106,
+      "sha256": "9c7f21484dc064bfc5d91e8d0de2a62f55e6522b9abb00e9873bbe0f5503e1f9",
+      "source": "data/evidence/2026-11-29/daily-exploration/081653-nov29-152-family-boss-room.png crop (110, 19, 292, 69)"
+    },
+    {
+      "path": "family-boss/room-wait.png",
+      "bytes": 6264,
+      "sha256": "9b340b69258a4a20a742e57181a154e01ad2497a7e554e4fc3c9d2530da8cd63",
+      "source": "data/evidence/2026-11-29/daily-exploration/081653-nov29-152-family-boss-room.png crop (1064, 628, 1164, 665)"
+    },
+    {
+      "path": "family-boss/invite-slot.png",
+      "bytes": 1805,
+      "sha256": "0d8926f5fb5624d92efc63a4cb4ff86f38fac9b7cfe46ae32faac7b5cc1916d7",
+      "source": "data/evidence/2026-11-29/daily-exploration/081653-nov29-152-family-boss-room.png crop (356, 306, 420, 368)"
+    },
+    {
+      "path": "abyss/result-continue.png",
+      "bytes": 10689,
+      "sha256": "ff03b6263f629d4747bb5bfa1c7bafd510e39400ff31be90f75a5781bf569046",
+      "source": "data/experiments/abyss/2026-11-20/worker-first.png crop (533, 619, 748, 649)"
     }
   ]
 }

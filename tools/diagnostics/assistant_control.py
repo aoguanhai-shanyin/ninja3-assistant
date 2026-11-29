@@ -2,27 +2,46 @@
 
 Run with --folder and --index, then send {"id":1,"command":"status"} on stdin.
 Use --serve for a 127.0.0.1 endpoint and --command for separate CLI requests.
-start modes are hayabusa (inputs), observe (no inputs), and run (normal assistant).
+start modes are hayabusa (inputs), observe (Hayabusa observation), capture
+(continuous generic observation, no inputs), and run (normal assistant).
 """
-from ninja3_assistant.paths import project_root
 import argparse
+import base64
 from collections import deque
+from concurrent.futures import Future
 from dataclasses import asdict
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import subprocess
+import struct
 import sys
 import threading
 import time
 from urllib.request import Request, urlopen
 
 from ninja3_assistant.activities.daily import CHORES, DEFAULT_PET_FEED_REWARD, PET_FEED_REWARDS
+from ninja3_assistant.paths import project_root, published_worker
 
 
 ROOT = project_root()
 WEEKEND_MODES = ('daily', 'unlimited', *(str(n) for n in range(4, 26)))
-WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen')
+WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni')
+ABYSS_DEFAULTS = dict(abyss_squad=0, abyss_first_relay=0, abyss_second_relay=0,
+                      abyss_card_floor=1, abyss_percent_mode='remaining', abyss_percent_value=2,
+                      abyss_paid_relay_date=None)
+
+
+def weekend_rotation_option(value):
+    seen = set()
+    for option in value.split(',') if isinstance(value, str) else ('',):
+        activity, _, goal = option.partition('=')
+        if (activity not in WEEKEND_ACTIVITIES or activity in seen or goal not in WEEKEND_MODES or
+                activity == 'oni' and goal != 'daily'):
+            raise ValueError('weekend_rotation needs distinct activity=goal pairs')
+        seen.add(activity)
+    return value
 
 
 class AssistantController:
@@ -31,34 +50,47 @@ class AssistantController:
             raise ValueError('instance index must not be negative')
         self.folder, self.index = Path(folder).resolve(), index
         self.python = python or sys.executable
-        self.worker = Path(worker) if worker is not None else ROOT/'src/ninja3_assistant/entrypoints/worker.py'
+        self.worker = Path(worker).resolve() if worker is not None else published_worker()
         self.emit = emit or (lambda value: None)
         self.lock = threading.Condition(threading.RLock())
         self.process = self.thread = self.preparing = None
         self.stop_requested = threading.Event()
         self.paused = False
         self.state, self.mode = 'idle', None
+        self.boss_profile, self.observe_only = None, False
         self.activity_enabled, self.activity_mode = False, 'daily'
         self.weekend_enabled, self.weekend_mode, self.weekend_activity = False, 'daily', 'multiplayer'
+        self.weekend_rotation = None
         self.xumi_enabled = False
         self.abyss_enabled = False
+        self.family_abyss_enabled = False
+        self.family_war_enabled = self.family_war_autofill = self.family_boss_help = False
+        self.family_abyss_settings = ABYSS_DEFAULTS.copy()
         self.daily_tasks, self.bounty_grade = [], None
+        self.bounty_squad = 0
         self.bounty_active_invite = self.bounty_passive_invite = True
         self.pet_feed_reward = None
         self.hide_game_window = False
         self.last_status = self.backend = self.error = None
         self.metrics, self.events = {}, deque(maxlen=30)
         self.navigation = None
+        self.snapshot = None
 
     def status(self):
         with self.lock:
             return {'state': self.state, 'mode': self.mode, 'folder': str(self.folder), 'index': self.index,
+                    'worker': str(self.worker), 'boss_profile': self.boss_profile, 'observe_only': self.observe_only,
                     'activity_enabled': self.activity_enabled, 'activity_mode': self.activity_mode,
                     'weekend_enabled': self.weekend_enabled, 'weekend_mode': self.weekend_mode,
                     'weekend_activity': self.weekend_activity,
+                    'weekend_rotation': self.weekend_rotation,
                     'xumi_enabled': self.xumi_enabled,
                     'abyss_enabled': self.abyss_enabled,
+                    'family_abyss_enabled': self.family_abyss_enabled, **self.family_abyss_settings,
+                    'family_war_enabled': self.family_war_enabled, 'family_war_autofill': self.family_war_autofill,
+                    'family_boss_help': self.family_boss_help,
                     'daily_tasks':list(self.daily_tasks), 'bounty_grade':self.bounty_grade,
+                    'bounty_squad':self.bounty_squad,
                     'bounty_active_invite':self.bounty_active_invite,
                     'bounty_passive_invite':self.bounty_passive_invite,
                     'pet_feed_reward':self.pet_feed_reward,
@@ -71,6 +103,13 @@ class AssistantController:
     def _event(self, event):
         with self.lock:
             kind, value = event.get('event'), event.get('value')
+            if self.snapshot is not None and kind in ('screenshot', 'command_error'):
+                if kind == 'screenshot':
+                    self.snapshot.set_result(value)
+                else:
+                    self.snapshot.set_exception(RuntimeError(str(value)))
+                self.snapshot = None
+                return
             self.events.append(event)
             if kind == 'state' and self.state != 'stopping':
                 self.state = value
@@ -127,12 +166,22 @@ class AssistantController:
         return info
 
     def start(self, mode='hayabusa', *, activity_enabled=False, activity_mode='daily',hide_game_window=False,
-              weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer',
+              weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer', weekend_rotation=None,
               xumi_enabled=False, daily_tasks=(),
-              bounty_grade=None, pet_feed_reward=None,
-              bounty_active_invite=True, bounty_passive_invite=True, abyss_enabled=False):
-        if mode not in ('hayabusa', 'observe', 'run'):
-            raise ValueError('mode must be hayabusa, observe, or run')
+              bounty_grade=None, bounty_squad=0, pet_feed_reward=None,
+              bounty_active_invite=True, bounty_passive_invite=True, abyss_enabled=False,
+              family_abyss_enabled=False, family_abyss_settings=None, family_war_enabled=False,
+              family_war_autofill=False, family_boss_help=False, boss_profile=None, observe_only=False):
+        if mode not in ('hayabusa', 'observe', 'capture', 'run', 'boss-profile'):
+            raise ValueError('mode must be hayabusa, observe, capture, run, or boss-profile')
+        if type(observe_only) is not bool or (observe_only and mode != 'boss-profile'):
+            raise ValueError('observe_only is available only in boss-profile mode')
+        if mode == 'boss-profile':
+            if not isinstance(boss_profile, str) or not Path(boss_profile).is_file():
+                raise ValueError('boss-profile requires an existing boss_profile JSON file')
+            boss_profile = str(Path(boss_profile).resolve())
+        elif boss_profile is not None:
+            raise ValueError('boss_profile is available only in boss-profile mode')
         if not isinstance(activity_enabled, bool):
             raise ValueError('activity_enabled must be a boolean')
         if not isinstance(hide_game_window,bool):
@@ -143,10 +192,17 @@ class AssistantController:
             raise ValueError('activity is available only in run mode')
         if not isinstance(weekend_enabled,bool):
             raise ValueError('weekend_enabled must be a boolean')
+        if weekend_rotation is not None:
+            weekend_rotation_option(weekend_rotation)
+            if (weekend_mode, weekend_activity) != ('daily', 'multiplayer'):
+                raise ValueError('weekend_rotation cannot be combined with a fixed activity or goal')
+            weekend_enabled = True
         if weekend_mode not in WEEKEND_MODES:
             raise ValueError('weekend_mode must be a match count 4..25, unlimited, or daily')
         if weekend_activity not in WEEKEND_ACTIVITIES:
-            raise ValueError('weekend_activity must be multiplayer or samescreen')
+            raise ValueError('weekend_activity must be multiplayer, samescreen, or oni')
+        if weekend_enabled and weekend_activity == 'oni' and weekend_mode != 'daily':
+            raise ValueError('oni requires weekend_mode daily')
         if weekend_enabled and mode != 'run':
             raise ValueError('weekend is available only in run mode')
         if not isinstance(xumi_enabled, bool):
@@ -157,6 +213,29 @@ class AssistantController:
             raise ValueError('abyss_enabled must be a boolean')
         if abyss_enabled and mode != 'run':
             raise ValueError('abyss is available only in run mode')
+        if type(family_abyss_enabled) is not bool or (family_abyss_enabled and mode != 'run'):
+            raise ValueError('family_abyss_enabled requires run mode')
+        if any(type(value) is not bool or (value and mode != 'run')
+               for value in (family_war_enabled, family_war_autofill, family_boss_help)):
+            raise ValueError('family war switches must be booleans and require run mode')
+        abyss = {**ABYSS_DEFAULTS, **(family_abyss_settings or {})}
+        if abyss.keys() != ABYSS_DEFAULTS.keys() or (not family_abyss_enabled and family_abyss_settings):
+            raise ValueError('invalid or inactive family abyss settings')
+        for key, minimum, maximum in (('abyss_squad', 0, 20), ('abyss_first_relay', 0, 3),
+                                      ('abyss_second_relay', 0, 3), ('abyss_card_floor', 1, 2**31-1),
+                                      ('abyss_percent_value', 1, 2**31-1)):
+            if type(abyss[key]) is not int or not minimum <= abyss[key] <= maximum:
+                raise ValueError(f'{key} requires an integer from {minimum} to {maximum}')
+        if abyss['abyss_first_relay'] and abyss['abyss_first_relay'] == abyss['abyss_second_relay']:
+            raise ValueError('family abyss relay slots must be distinct')
+        if not abyss['abyss_first_relay'] and abyss['abyss_second_relay']:
+            raise ValueError('the second relay requires a first relay')
+        if abyss['abyss_percent_mode'] not in ('floor', 'completed', 'remaining'):
+            raise ValueError('unknown family abyss percent card condition')
+        if (paid := abyss['abyss_paid_relay_date']) is not None:
+            day = date.fromisoformat(paid) if isinstance(paid, str) else None
+            if day is None or day.isoformat() != paid or day.weekday() != 4:
+                raise ValueError('paid relays require a Friday in YYYY-MM-DD format')
         if not isinstance(daily_tasks,(list,tuple)) or any(
                 not isinstance(kind,str) or kind not in CHORES for kind in daily_tasks):
             raise ValueError('daily_tasks must be a list of known daily chores')
@@ -165,6 +244,10 @@ class AssistantController:
         if bounty_grade is not None and (bounty_grade not in ('D','C','B','A') or
                                         mode != 'run' or 'bounty' not in daily_tasks):
             raise ValueError('bounty_grade must be D, C, B, or A and requires the bounty daily task')
+        if type(bounty_squad) is not int or not 0 <= bounty_squad <= 20:
+            raise ValueError('bounty_squad must be an integer from 0 to 20')
+        if mode in ('capture', 'boss-profile') and bounty_squad:
+            raise ValueError('bounty_squad is unavailable in capture or boss-profile mode')
         if not isinstance(bounty_active_invite,bool) or not isinstance(bounty_passive_invite,bool):
             raise ValueError('bounty invitation options must be booleans')
         if not (bounty_active_invite and bounty_passive_invite) and not (
@@ -181,14 +264,20 @@ class AssistantController:
             self.process = self.preparing = None
             self.paused = False
             self.state, self.mode = 'starting', mode
+            self.boss_profile, self.observe_only = boss_profile, observe_only
             self.navigation = None
             self.activity_enabled, self.activity_mode = activity_enabled, activity_mode
             self.weekend_enabled, self.weekend_mode = weekend_enabled, weekend_mode
             self.weekend_activity = weekend_activity
+            self.weekend_rotation = weekend_rotation
             self.xumi_enabled = xumi_enabled
             self.abyss_enabled = abyss_enabled
+            self.family_abyss_enabled, self.family_abyss_settings = family_abyss_enabled, abyss
+            self.family_war_enabled, self.family_war_autofill = family_war_enabled, family_war_autofill
+            self.family_boss_help = family_boss_help
             self.daily_tasks = list(dict.fromkeys(daily_tasks))
             self.bounty_grade = bounty_grade or ('D' if 'bounty' in self.daily_tasks else None)
+            self.bounty_squad = bounty_squad
             self.bounty_active_invite = bounty_active_invite
             self.bounty_passive_invite = bounty_passive_invite
             self.pet_feed_reward = ((pet_feed_reward or DEFAULT_PET_FEED_REWARD)
@@ -216,30 +305,53 @@ class AssistantController:
     def _run(self):
         process = None
         try:
-            self._prepare()
+            if self.mode not in ('capture', 'boss-profile') and self.worker.suffix.lower() != '.exe':
+                self._prepare()
             with self.lock:
                 if self.stop_requested.is_set():
                     return
                 command = ([str(self.worker)] if self.worker.suffix.lower() == '.exe'
                            else [self.python, '-u', str(self.worker)])
                 command += ['--mode',
-                           'run' if self.mode == 'run' else 'hayabusa',
+                           ('boss-profile' if self.mode == 'boss-profile' else
+                            'run' if self.mode == 'run' else 'observe' if self.mode == 'capture' else 'hayabusa'),
                            '--folder', str(self.folder), '--index', str(self.index)]
                 if self.mode == 'observe':
                     command.append('--observe-only')
+                if self.mode == 'capture':
+                    command += ['--assets', str(ROOT / 'assets')]
+                if self.mode == 'boss-profile':
+                    command += ['--boss-profile', self.boss_profile, '--assets', str(ROOT / 'assets')]
+                    if self.observe_only:
+                        command.append('--observe-only')
                 if self.activity_enabled:
                     command += ['--activity-enabled', '--activity-mode', self.activity_mode]
-                if self.weekend_enabled:
+                if self.weekend_rotation is not None:
+                    command += ['--weekend-rotation', self.weekend_rotation]
+                elif self.weekend_enabled:
                     command += ['--weekend-enabled', '--weekend-mode', self.weekend_mode,
                                 '--weekend-activity', self.weekend_activity]
                 if self.xumi_enabled:
                     command.append('--xumi-enabled')
                 if self.abyss_enabled:
                     command.append('--abyss-enabled')
+                if self.family_war_enabled:
+                    command.append('--family-war-enabled')
+                if self.family_war_autofill:
+                    command.append('--family-war-autofill')
+                if self.family_boss_help:
+                    command.append('--family-boss-help')
+                if self.family_abyss_enabled:
+                    command.append('--family-abyss-enabled')
+                    for key, value in self.family_abyss_settings.items():
+                        if value is not None:
+                            command.extend(('--' + key.replace('_', '-'), str(value)))
                 if self.daily_tasks:
                     command += ['--daily-tasks',*self.daily_tasks]
                 if self.bounty_grade is not None:
                     command += ['--bounty-grade',self.bounty_grade]
+                if self.bounty_squad:
+                    command += ['--bounty-squad',str(self.bounty_squad)]
                 if not self.bounty_active_invite:
                     command.append('--no-bounty-active-invite')
                 if not self.bounty_passive_invite:
@@ -280,6 +392,9 @@ class AssistantController:
                     stream.close()
             with self.lock:
                 self.preparing = None
+                if self.snapshot is not None:
+                    self.snapshot.set_exception(RuntimeError('Worker exited during screenshot'))
+                    self.snapshot = None
                 self.state = 'error' if self.error else 'stopped'
                 self.lock.notify_all()
             self.emit({'event': 'controller_state', 'value': self.state})
@@ -359,20 +474,42 @@ class AssistantController:
         return self.status()
 
     def screenshot(self, output=None):
-        import cv2
-        from ninja3_assistant.device.mumu import MuMu
-        path = Path(output).resolve() if output else ROOT/'data/assistant-control'/f'frame-{time.time_ns()}.png'
+        path = Path(output).resolve() if output else ROOT/'data/runtime/assistant-control'/f'frame-{time.time_ns()}.png'
         if path.exists():
             raise FileExistsError('screenshot output already exists')
-        device = MuMu(str(self.folder), self.index)
-        try:
-            frame = device.capture()
-        finally:
-            device.close()
+        pending = None
+        with self.lock:
+            if self.worker.suffix.lower() == '.exe' and self.process is not None and self.process.poll() is None and self.state == 'running':
+                if self.snapshot is not None:
+                    raise RuntimeError('Worker screenshot is already pending')
+                pending = self.snapshot = Future()
+                try:
+                    self._send('screenshot')
+                except Exception:
+                    self.snapshot = None
+                    raise
+        if pending is None:
+            executable = self.worker if self.worker.suffix.lower() == '.exe' else published_worker()
+            result = subprocess.run([str(executable), '--mode', 'screenshot', '--folder', str(self.folder),
+                                     '--index', str(self.index)], capture_output=True, text=True, encoding='utf-8',
+                                    timeout=10, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+            if result.returncode:
+                error = next((item['value'] for item in events if item.get('event') == 'error'), result.stderr.strip())
+                raise RuntimeError(str(error) or f'Worker exited with code {result.returncode}')
+            image = next((item['value'] for item in events if item.get('event') == 'screenshot'), None)
+        else:
+            image = pending.result(timeout=5)
+        if not isinstance(image, str):
+            raise ValueError('Worker did not return a screenshot')
+        png = base64.b64decode(image, validate=True)
+        if len(png) < 24 or png[:8] != b'\x89PNG\r\n\x1a\n' or png[12:16] != b'IHDR':
+            raise ValueError('Worker returned an invalid PNG')
+        width, height = struct.unpack('>II', png[16:24])
         path.parent.mkdir(parents=True, exist_ok=True)
-        if not cv2.imwrite(str(path), cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)):
-            raise RuntimeError('could not save screenshot')
-        return {'path': str(path), 'width': frame.shape[1], 'height': frame.shape[0]}
+        with path.open('xb') as stream:
+            stream.write(png)
+        return {'path': str(path), 'width': width, 'height': height}
 
     def page(self):
         from ninja3_assistant.game_ui.live import observe_game
@@ -428,13 +565,21 @@ class AssistantController:
                               weekend_enabled=message.get('weekend_enabled',False),
                               weekend_mode=message.get('weekend_mode','daily'),
                               weekend_activity=message.get('weekend_activity','multiplayer'),
+                              weekend_rotation=message.get('weekend_rotation'),
                               xumi_enabled=message.get('xumi_enabled', False),
                               abyss_enabled=message.get('abyss_enabled', False),
+                              family_abyss_enabled=message.get('family_abyss_enabled', False),
+                              family_abyss_settings={k: message[k] for k in ABYSS_DEFAULTS if k in message},
+                              family_war_enabled=message.get('family_war_enabled', False),
+                              family_war_autofill=message.get('family_war_autofill', False),
+                              family_boss_help=message.get('family_boss_help', False),
                               daily_tasks=message.get('daily_tasks',()),
                               bounty_grade=message.get('bounty_grade'),
+                              bounty_squad=message.get('bounty_squad',0),
                               bounty_active_invite=message.get('bounty_active_invite',True),
                               bounty_passive_invite=message.get('bounty_passive_invite',True),
-                              pet_feed_reward=message.get('pet_feed_reward'))
+                              pet_feed_reward=message.get('pet_feed_reward'),
+                              boss_profile=message.get('boss_profile'), observe_only=message.get('observe_only', False))
         if command == 'launch':
             return self.launch(hide_game_window=message.get('hide_game_window',False))
         if command == 'screenshot':
@@ -510,21 +655,32 @@ def main():
     parser.add_argument('--folder')
     parser.add_argument('--index', type=int)
     parser.add_argument('--python', default=sys.executable)
-    parser.add_argument('--worker', help='Python worker script or packaged Ninja3Worker.exe; defaults to the package entrypoint')
+    parser.add_argument('--worker', help='Worker path, defaults to dist/Ninja3Assistant/worker/Ninja3Worker.exe')
     parser.add_argument('--serve', action='store_true', help='serve control requests on 127.0.0.1')
     parser.add_argument('--port', type=int, default=17863)
     parser.add_argument('--command', choices=('start', 'pause', 'resume', 'stop', 'status',
                                              'screenshot', 'page', 'navigate', 'hide', 'launch', 'exit'))
-    parser.add_argument('--mode', choices=('hayabusa', 'observe', 'run'), default='hayabusa')
+    parser.add_argument('--mode', choices=('hayabusa', 'observe', 'capture', 'run', 'boss-profile'), default='hayabusa')
+    parser.add_argument('--boss-profile')
+    parser.add_argument('--observe-only', action='store_true')
     parser.add_argument('--activity-enabled', action='store_true')
     parser.add_argument('--activity-mode', choices=('daily', 'continuous'), default='daily')
     parser.add_argument('--weekend-enabled',action='store_true')
-    parser.add_argument('--weekend-mode',choices=WEEKEND_MODES,default='daily')
-    parser.add_argument('--weekend-activity',choices=WEEKEND_ACTIVITIES,default='multiplayer')
+    parser.add_argument('--weekend-mode',choices=WEEKEND_MODES)
+    parser.add_argument('--weekend-activity',choices=WEEKEND_ACTIVITIES)
+    parser.add_argument('--weekend-rotation', type=weekend_rotation_option)
     parser.add_argument('--xumi-enabled', action='store_true')
     parser.add_argument('--abyss-enabled', action='store_true')
+    parser.add_argument('--family-abyss-enabled', action='store_true')
+    parser.add_argument('--family-war-enabled', action='store_true')
+    parser.add_argument('--family-war-autofill', action='store_true')
+    parser.add_argument('--family-boss-help', action='store_true')
+    for key, default in ABYSS_DEFAULTS.items():
+        parser.add_argument('--' + key.replace('_', '-'), type=str if default is None else type(default))
     parser.add_argument('--daily-tasks',nargs='+',choices=tuple(CHORES),default=[])
     parser.add_argument('--bounty-grade',choices=('D','C','B','A'))
+    parser.add_argument('--bounty-squad',type=int,choices=range(21),default=0,
+                        help='bounty squad 1..20; 0 keeps the current squad')
     parser.add_argument('--no-bounty-active-invite',dest='bounty_active_invite',action='store_false')
     parser.add_argument('--no-bounty-passive-invite',dest='bounty_passive_invite',action='store_false')
     parser.add_argument('--pet-feed-reward',choices=tuple(PET_FEED_REWARDS))
@@ -532,6 +688,21 @@ def main():
     parser.add_argument('--output')
     parser.add_argument('--page', help='destination page ID for --command navigate')
     args = parser.parse_args()
+    abyss_settings = {k: getattr(args, k) for k in ABYSS_DEFAULTS if getattr(args, k) is not None}
+    if args.family_abyss_enabled and (args.command != 'start' or args.mode != 'run'):
+        parser.error('--family-abyss-enabled requires --command start --mode run')
+    if (args.family_war_enabled or args.family_war_autofill) and (args.command != 'start' or args.mode != 'run'):
+        parser.error('family war switches require --command start --mode run')
+    if args.family_boss_help and (args.command != 'start' or args.mode != 'run'):
+        parser.error('--family-boss-help requires --command start --mode run')
+    if abyss_settings and not args.family_abyss_enabled:
+        parser.error('family abyss settings require --family-abyss-enabled')
+    if (args.mode == 'boss-profile' and args.command == 'start') != (args.boss_profile is not None):
+        parser.error('--boss-profile is required and only accepted for --command start --mode boss-profile')
+    if args.boss_profile is not None and not Path(args.boss_profile).is_file():
+        parser.error('--boss-profile must name an existing local JSON file')
+    if args.observe_only and (args.command != 'start' or args.mode != 'boss-profile'):
+        parser.error('--observe-only requires --command start --mode boss-profile')
     if args.index is not None and args.index < 0:
         parser.error('index must not be negative')
     if args.command and args.serve:
@@ -542,8 +713,12 @@ def main():
         parser.error('--folder and --index are required for the controller')
     if args.activity_enabled and (args.command != 'start' or args.mode != 'run'):
         parser.error('activity requires --command start --mode run')
-    if args.weekend_enabled and (args.command != 'start' or args.mode != 'run'):
+    if (args.weekend_enabled or args.weekend_rotation is not None) and (args.command != 'start' or args.mode != 'run'):
         parser.error('weekend requires --command start --mode run')
+    if args.weekend_rotation is not None and (args.weekend_mode is not None or args.weekend_activity is not None):
+        parser.error('weekend rotation cannot be combined with a fixed activity or goal')
+    if args.weekend_enabled and args.weekend_activity == 'oni' and args.weekend_mode not in (None, 'daily'):
+        parser.error('oni requires --weekend-mode daily')
     if args.xumi_enabled and (args.command != 'start' or args.mode != 'run'):
         parser.error('xumi requires --command start --mode run')
     if args.abyss_enabled and (args.command != 'start' or args.mode != 'run'):
@@ -553,6 +728,10 @@ def main():
     if args.bounty_grade is not None and (args.command != 'start' or args.mode != 'run' or
                                          'bounty' not in args.daily_tasks):
         parser.error('bounty-grade requires the bounty daily task in run mode')
+    if args.bounty_squad and args.command != 'start':
+        parser.error('bounty-squad requires --command start')
+    if args.bounty_squad and args.mode in ('capture', 'boss-profile'):
+        parser.error('bounty-squad is unavailable in capture or boss-profile mode')
     if not (args.bounty_active_invite and args.bounty_passive_invite) and not (
             args.command == 'start' and args.mode == 'run' and
             {'bounty','bounty_s'}.intersection(args.daily_tasks)):
@@ -574,17 +753,31 @@ def main():
         message = {'command': args.command, 'mode': args.mode}
         if args.command == 'start':
             message.update(activity_enabled=args.activity_enabled, activity_mode=args.activity_mode)
-            if args.weekend_enabled:
-                message.update(weekend_enabled=True,weekend_mode=args.weekend_mode,
-                               weekend_activity=args.weekend_activity)
+            if args.mode == 'boss-profile':
+                message.update(boss_profile=args.boss_profile, observe_only=args.observe_only)
+            if args.weekend_rotation is not None:
+                message['weekend_rotation'] = args.weekend_rotation
+            elif args.weekend_enabled:
+                message.update(weekend_enabled=True,weekend_mode=args.weekend_mode or 'daily',
+                               weekend_activity=args.weekend_activity or 'multiplayer')
             if args.xumi_enabled:
                 message['xumi_enabled'] = True
             if args.abyss_enabled:
                 message['abyss_enabled'] = True
+            if args.family_abyss_enabled:
+                message.update(family_abyss_enabled=True, **abyss_settings)
+            if args.family_war_enabled:
+                message['family_war_enabled'] = True
+            if args.family_war_autofill:
+                message['family_war_autofill'] = True
+            if args.family_boss_help:
+                message['family_boss_help'] = True
             if args.daily_tasks:
                 message['daily_tasks'] = args.daily_tasks
             if args.bounty_grade is not None:
                 message['bounty_grade'] = args.bounty_grade
+            if args.bounty_squad:
+                message['bounty_squad'] = args.bounty_squad
             if not args.bounty_active_invite:
                 message['bounty_active_invite'] = False
             if not args.bounty_passive_invite:

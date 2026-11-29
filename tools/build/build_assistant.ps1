@@ -1,48 +1,106 @@
-param([string]$Python = 'python')
+param([string]$Python = 'python', [string]$DotNet = 'dotnet', [switch]$StageOnly, [string]$Promote)
 $ErrorActionPreference = 'Stop'
-$projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$releaseRoot = Join-Path $projectRoot 'dist/Ninja3Assistant'
-$legacyRoot = Join-Path $projectRoot 'data/realtime-v2/publish/Ninja3Assistant'
-$running = Get-CimInstance Win32_Process | Where-Object {
-    $_.ExecutablePath -and ($_.ExecutablePath.StartsWith($releaseRoot, [StringComparison]::OrdinalIgnoreCase) -or
-                           $_.ExecutablePath.StartsWith($legacyRoot, [StringComparison]::OrdinalIgnoreCase))
-}
-if ($running) { throw 'Exit Ninja3Assistant and its worker before building.' }
-Push-Location $projectRoot
+$root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$build = Join-Path $root 'build/ninja3-net11'
+$release = Join-Path $root 'dist/Ninja3Assistant'
+$run = [guid]::NewGuid().ToString('N')
+$stage = Join-Path $build "release-$run"
+$previous = Join-Path $build "previous-$run"
+$null = [IO.Directory]::CreateDirectory($build)
+Push-Location $root
 try {
-    # The template graph is derived from the local templates, so it is
-    # generated before check_assets verifies the manifest it belongs to.
-    & $Python -m tools.build.build_template_match
-    if ($LASTEXITCODE -ne 0) { throw 'Prepare local assets first, then regenerate the template graph; see assets/README.md.' }
-    & $Python -m tools.build.check_assets
-    if ($LASTEXITCODE -ne 0) { throw 'Prepare local assets first; see assets/README.md.' }
-    & $Python -m tools.build.build_intelligence_portrait_batch
-    if ($LASTEXITCODE -ne 0) { throw 'Intelligence portrait graph generation failed.' }
-    & $Python -m PyInstaller --noconfirm --distpath build/worker-dist --workpath build/pyinstaller packaging/Ninja3Worker.spec
-    if ($LASTEXITCODE -ne 0) { throw 'Worker build failed.' }
-    & cmd /c native_touch\build.cmd
-    if ($LASTEXITCODE -ne 0) { throw 'Native input build failed.' }
-    & dotnet publish winui/Ninja3Assistant.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true `
-        -p:PublishReadyToRun=false "-p:Ninja3WorkerPath=$projectRoot/build/worker-dist/Ninja3Worker/Ninja3Worker.exe" `
-        "-p:NinjaTouchPath=$projectRoot/build/ninja-touch/NinjaTouch.exe" -o $releaseRoot
-    if ($LASTEXITCODE -ne 0) { throw 'UI publish failed.' }
-    foreach ($name in @('intelligence-simulation','weekend-race','hayabusa-trials','boss-trial-recordings','daily-cleanup','xumi')) {
-        $runtimePath = Join-Path $projectRoot "data/runtime/$name"
-        $linkPath = Join-Path $releaseRoot $name
-        if (!(Test-Path -LiteralPath $runtimePath)) { New-Item -ItemType Directory -Path $runtimePath -Force | Out-Null }
-        if (!(Test-Path -LiteralPath $linkPath)) { New-Item -ItemType Junction -Path $linkPath -Target $runtimePath | Out-Null }
+    if ($Promote) {
+        $stage = (Get-Item -LiteralPath $Promote).FullName
+        if ([IO.Path]::GetDirectoryName($stage) -ne $build -or
+            [IO.Path]::GetFileName($stage) -notmatch '^release-[0-9a-f]{32}$' -or
+            ((Get-Item -LiteralPath $stage).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Expected a staged release in build/ninja3-net11.'
+        }
+        & $Python -m tools.build.frame_release_manifest $stage --check
+    } else {
+        $sourceId = & $Python -m tools.build.frame_release_manifest --source-id
+        if ($LASTEXITCODE -or $sourceId -notmatch '^[a-f0-9]{64}$') { throw 'Could not identify the build inputs.' }
+        & "$PSScriptRoot/build_frame_candidate.ps1" -Python $Python -DotNet $DotNet -Destination $stage
+        & cmd /c native_touch\build.cmd
+        if ($LASTEXITCODE) { throw 'Native diagnostic build failed.' }
+        [IO.File]::Copy((Join-Path $root 'build/ninja-touch/NinjaTouch.exe'), (Join-Path $stage 'NinjaTouch.exe'))
+        foreach ($mode in 'verify','verify-output') {
+            & (Join-Path $stage 'worker/Ninja3Worker.exe') --mode $mode
+            if ($LASTEXITCODE) { throw "Published Worker $mode failed." }
+        }
+        & $Python -m tools.build.frame_release_manifest $stage --built-from $sourceId
     }
-    @'
-from pathlib import Path
-import hashlib,json,sys
-root=Path(sys.argv[1]); release=root/'dist/Ninja3Assistant'
-names=('Ninja3Assistant.exe','Ninja3Assistant.dll','Ninja3Worker.exe','NinjaTouch.exe','MainWindow.xbf','Ninja3Assistant.pri','Microsoft.Windows.AI.MachineLearning.dll')
-components=[*(release/n for n in names), *sorted(p for p in (release/'_internal').rglob('*') if p.is_file())]
-sources=[*root.joinpath('src').rglob('*.py'),*root.joinpath('packaging').glob('*.spec'),root/'pyproject.toml',root/'requirements.txt',root/'native_touch/main.cpp',root/'winui/MainWindow.xaml',*root.joinpath('winui').glob('*.cs'),root/'winui/Ninja3Assistant.csproj',*root.joinpath('winui/Assets').glob('Ninja3Icon.*')]
-manifest={'release':'dist/Ninja3Assistant','components':{p.relative_to(release).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in components},
-          'sources':{p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}}
-(release/'build-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
-'@ | & $Python - $projectRoot
-    if ($LASTEXITCODE -ne 0) { throw 'Manifest creation failed.' }
-    Write-Host "Ready: $projectRoot/启动助手.cmd"
+    if ($LASTEXITCODE) { throw 'Release manifest verification failed.' }
+    if ($StageOnly) { Write-Output $stage; return }
+
+    $releaseParent = [IO.Path]::GetDirectoryName($release)
+    $null = [IO.Directory]::CreateDirectory($releaseParent)
+    if ([IO.Path]::GetDirectoryName($stage) -ne $build -or [IO.Path]::GetDirectoryName($previous) -ne $build -or
+        $release -ne (Join-Path $root 'dist/Ninja3Assistant')) { throw 'Invalid release paths.' }
+    if ((Test-Path -LiteralPath $release) -and ((Get-Item -LiteralPath $release).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'The current release is a link. Refusing to replace its target.'
+    }
+    if (Get-Process Ninja3Assistant,Ninja3Worker,NinjaTouch -ErrorAction SilentlyContinue | Where-Object {
+        $_.Path -and $_.Path.StartsWith(($release + '\'), [StringComparison]::OrdinalIgnoreCase)
+    }) { throw 'Exit the installed assistant before switching the release.' }
+
+    $old = [IO.Directory]::Exists($release)
+    $fixedRoot = $false
+    if ($old) {
+        try { [IO.Directory]::Move($release, $previous) }
+        catch [IO.IOException] {
+            # MuMu can retain the old directory as its working directory after the assistant exits.
+            if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+            $fixedRoot = $true
+            $null = [IO.Directory]::CreateDirectory($previous)
+        }
+    }
+    $moves = [Collections.Generic.Stack[object]]::new()
+    function Move-ReleaseEntries([string]$from, [string]$to, [bool]$install) {
+        $entries = ([IO.DirectoryInfo]$from).GetFileSystemInfos() | Sort-Object {
+            if ($_.Name -eq 'Ninja3Assistant.exe') { if ($install) { 3 } else { -1 } }
+            elseif ($_.Name -eq 'build-manifest.json') { 2 }
+            else { 1 }
+        }
+        foreach ($item in $entries) {
+            $original = $item.FullName
+            $item.MoveTo((Join-Path $to $item.Name))
+            $moves.Push(@{ Item = $item; Original = $original })
+        }
+    }
+    try {
+        if ($fixedRoot) {
+            Move-ReleaseEntries $release $previous $false
+            Move-ReleaseEntries $stage $release $true
+        } else {
+            [IO.Directory]::Move($stage, $release)
+        }
+        & (Join-Path $release 'worker/Ninja3Worker.exe') --help
+        if ($LASTEXITCODE) { throw 'Installed Worker startup failed.' }
+    } catch {
+        if ($fixedRoot) {
+            while ($moves.Count) { $move = $moves.Pop(); $move.Item.MoveTo($move.Original) }
+            [IO.Directory]::Delete($previous)
+        } else {
+            if ([IO.Directory]::Exists($release)) { [IO.Directory]::Move($release, $stage) }
+            if ($old) { [IO.Directory]::Move($previous, $release) }
+        }
+        throw
+    }
+    if ($fixedRoot) { [IO.Directory]::Delete($stage) }
+    if ($old) {
+        # Never recurse through junctions in old installations.
+        function Remove-ReleaseDirectory([IO.DirectoryInfo]$dir) {
+            if (!$dir.FullName.StartsWith(($previous + '\'), [StringComparison]::OrdinalIgnoreCase) -and
+                $dir.FullName -ne $previous) { throw 'Invalid cleanup path.' }
+            if (!($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                foreach ($item in $dir.EnumerateFileSystemInfos()) {
+                    if ($item -is [IO.DirectoryInfo]) { Remove-ReleaseDirectory $item } else { $item.Delete() }
+                }
+            }
+            $dir.Delete()
+        }
+        Remove-ReleaseDirectory ([IO.DirectoryInfo]$previous)
+    }
+    Write-Output $release
 } finally { Pop-Location }

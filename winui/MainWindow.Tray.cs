@@ -69,15 +69,16 @@ public sealed partial class MainWindow
     {
         try
         {
-            var settings = File.Exists(_settingsPath)
+            var document = File.Exists(_settingsPath)
                 ? JsonNode.Parse(File.ReadAllText(_settingsPath)) as JsonObject
                     ?? throw new JsonException("设置内容不是对象。")
-                : new JsonObject();
+                : new JsonObject { ["Version"] = 2, ["Settings"] = new JsonObject() };
+            var settings = document["Settings"] as JsonObject ?? throw new JsonException("缺少设置内容。");
             settings[nameof(Settings.CloseToTray)] = _closeToTray;
             settings[nameof(Settings.RememberCloseAction)] = _rememberCloseAction;
             Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
             string temp = _settingsPath + ".tmp";
-            File.WriteAllText(temp, settings.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(temp, document.ToJsonString(AssistantJson.Indented.Options));
             File.Move(temp, _settingsPath, true);
             return true;
         }
@@ -132,6 +133,7 @@ public sealed partial class MainWindow
             presenter.Restore();
         AppWindow.Show();
         Activate();
+        RenderLog(SelectedSession);
     }
 
     private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
@@ -195,14 +197,11 @@ public sealed partial class MainWindow
         if (_exiting) return;
         _exiting = true;
         _closeDialog?.Hide();
-        _videoPlayTimer.Stop();
-        _videoSeekTimer.Stop();
-        _videoPlaying = false;
         UpdateControls();
         PauseButton.IsEnabled = StopButton.IsEnabled = false;
         DebugPauseButton.IsEnabled = DebugStopButton.IsEnabled = false;
         ShowMessage("正在停止任务并退出助手…");
-        var workers = _sessions.Values.Select(session => session.Process).Append(_videoWorker).ToArray();
+        var workers = _sessions.Values.Select(session => session.Process).ToArray();
         var results = await Task.WhenAll(workers.Select(StopProcessForExitAsync));
         if (results.Any(success => !success))
         {
@@ -212,7 +211,6 @@ public sealed partial class MainWindow
             ShowMessage("退出未完成，运行组件仍在停止中，请稍后重试。");
             return;
         }
-        CloseVideoDebug(updateControls: false);
         _allowWindowClose = true;
         Close();
     }
@@ -252,7 +250,7 @@ public sealed partial class MainWindow
     }
 }
 
-internal sealed class NativeTrayIcon : IDisposable
+internal sealed partial class NativeTrayIcon : IDisposable
 {
     private const uint CallbackMessage = 0x8000 + 42;
     private const uint IconId = 1;

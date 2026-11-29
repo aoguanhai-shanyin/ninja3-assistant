@@ -20,7 +20,7 @@ MODULES = (
     'tests.device.test_mumu','tests.device.test_mumu_macro','tests.device.test_mumu_multitouch',
     'tests.combat.boss.test_policy','tests.combat.hayabusa.test_policy','tests.combat.hayabusa.test_async_pipeline',
     'tests.combat.hayabusa.test_recognition','tests.combat.hayabusa.test_fixed_opening','tests.combat.hayabusa.test_windup',
-    'tests.activities.intelligence.test_ocr','tests.device.test_native_touch','tests.entrypoints.test_worker_activity',
+    'tests.activities.intelligence.test_ocr','tests.device.test_native_touch','tests.entrypoints.test_published',
 )
 
 
