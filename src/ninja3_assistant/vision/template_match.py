@@ -27,9 +27,7 @@ import logging
 
 import cv2
 import numpy as np
-import onnx
 import onnxruntime as ort
-from onnx import TensorProto, helper
 
 from ninja3_assistant.paths import resource_root
 from ninja3_assistant.vision.winml import model_session
@@ -168,6 +166,8 @@ def build_model():
     centre/square pass; each template then needs only one correlation Conv and
     two AveragePools for the sliding-window mean and variance.
     """
+    from onnx import TensorProto, helper
+
     node = helper.make_node
     f32 = TensorProto.FLOAT
     nodes, weights, inputs = [], [], []
@@ -237,6 +237,8 @@ def build_model():
 
 
 def _external(name, shape):
+    from onnx import TensorProto
+
     tensor = TensorProto(name=name, dims=list(shape), data_type=TensorProto.FLOAT,
                          data_location=TensorProto.EXTERNAL)
     tensor.external_data.add(key='location', value=f'{name}.bin')
