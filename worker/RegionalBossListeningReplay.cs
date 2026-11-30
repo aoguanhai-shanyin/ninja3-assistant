@@ -11,9 +11,9 @@ internal static class RegionalBossListeningReplay
 
     public static async Task<object> Verify(string repository, string assets)
     {
-        const string expiredFile = "data/experiments/2026-11-27/regional-boss/current-screen.png";
-        const string familyFile = "data/experiments/2026-11-27/regional-boss-listening/current.png";
-        const string availableFile = "data/experiments/2026-11-27/regional-boss/user-card-full.png";
+        const string expiredFile = "tests/fixtures/experiments/2026-11-27/regional-boss/current-screen.png";
+        const string familyFile = "tests/fixtures/experiments/2026-11-27/regional-boss-listening/current.png";
+        const string availableFile = "tests/fixtures/experiments/2026-11-27/regional-boss/user-card-full.png";
         using var expired = Read(expiredFile);
         using var family = Read(familyFile);
         using var available = Read(availableFile);
@@ -22,6 +22,7 @@ internal static class RegionalBossListeningReplay
         Cv2.Rectangle(empty, new Rect(12, 70, 721, 575),
             new Scalar(background.Item0, background.Item1, background.Item2), -1);
         string emptyFile = Path.Combine(repository, "data/experiments/2026-11-27/regional-boss-listening/empty-chat-derived.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(emptyFile)!);
         Cv2.ImWrite(emptyFile, empty);
         object fixtures;
         using (var engine = await OnnxOcr.Open(assets))

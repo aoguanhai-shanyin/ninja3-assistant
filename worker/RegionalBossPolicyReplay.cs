@@ -9,13 +9,13 @@ internal static class RegionalBossPolicyReplay
 
     public static async Task<object> Verify(string repository, string assets)
     {
-        const string chatFile = "data/experiments/2026-11-27/regional-boss/user-card-full.png";
-        const string roomFile = "data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
-        const string fights = "data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
+        const string chatFile = "tests/fixtures/experiments/2026-11-27/regional-boss/user-card-full.png";
+        const string roomFile = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
+        const string fights = "tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
         const string resultFile = fights + "0038-result-tap.png";
-        const string defeatFile = "data/evidence/2026-11-23/instance-login/bounty-friend-defeat.png";
-        const string leaveFile = "data/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png";
-        const string homeFile = "data/evidence/2026-11-23/instance-login/instance1-isolated-175003.png";
+        const string defeatFile = "tests/fixtures/evidence/2026-11-23/instance-login/bounty-friend-defeat.png";
+        const string leaveFile = "tests/fixtures/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png";
+        const string homeFile = "tests/fixtures/evidence/2026-11-23/instance-login/instance1-isolated-175003.png";
         string evidence = Path.Combine(repository, "data/experiments/2026-11-27/regional-boss/policy-fixtures");
         Directory.CreateDirectory(evidence);
         using var result = Read(resultFile);

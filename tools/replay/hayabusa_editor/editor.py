@@ -9,8 +9,8 @@ from PIL import Image, ImageTk
 
 HERE=Path(__file__).resolve().parent
 REPO=Path(os.environ.get('MUMU_EDITOR_REPO') or HERE.parents[2])
-NATIVE=REPO/'data/evidence/2026-11-25/hayabusa-185-native-track-join-01'
-RECOGNIZED09=REPO/'data/evidence/2026-11-25/hayabusa-185-sword3-trackoffer-01'
+NATIVE=REPO/'tests/fixtures/evidence/2026-11-25/hayabusa-185-native-track-join-01'
+RECOGNIZED09=REPO/'tests/fixtures/evidence/2026-11-25/hayabusa-185-sword3-trackoffer-01'
 WORKER=REPO/'build/hayabusa-editor/WorkerDryRun/out/Ninja3Worker.exe'
 BOARD_09='p1_shuriken_2'
 COMMANDS=('Jump','FlipUp','FlipDown','Drop','Roll','Wait','Weapon','Ninjutsu')

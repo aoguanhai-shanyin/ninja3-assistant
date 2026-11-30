@@ -6,7 +6,7 @@ internal static partial class ActivitySettlementReplay
 {
     private static async Task<object> VerifyBountyCoinMovement(string repository, string assets)
     {
-        const string source = "data/evidence/2026-11-23/bounty-coin-movement/";
+        const string source = "tests/fixtures/evidence/2026-11-23/bounty-coin-movement/";
         using var reader = new BountyBattleReader(assets, readGroundCoins: true);
         using var otherActivity = new BountyBattleReader(assets);
         var mock = new MockTouch();
@@ -25,10 +25,10 @@ internal static partial class ActivitySettlementReplay
                 throw new InvalidOperationException($"185 frame {id}: expected {terrain}, low coins={coins}. Received {state}.");
             observed[id] = state;
         }
-        const string second = "data/runtime/frame-worker/20261123-182834-152-daily-candidate/";
+        const string second = "tests/fixtures/runtime/frame-worker/20261123-182834-152-daily-candidate/";
         using var low = Read(second + "183018.531.png");
         using var rope = Read(second + "183020.515.png");
-        using var room = Read("data/evidence/2026-11-23/instance-login/final-dual-release/instance0-1858/185719.255.png");
+        using var room = Read("tests/fixtures/evidence/2026-11-23/instance-login/final-dual-release/instance0-1858/185719.255.png");
         reader.Reset();
         var ropeScreen = reader.Read(Stamp(), rope);
         if (!reader.Read(Stamp(), low).LowCoinBand || ropeScreen.Terrain != BountyTerrain.Rope ||

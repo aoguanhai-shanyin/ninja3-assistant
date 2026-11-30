@@ -10,7 +10,7 @@ from ninja3_assistant.activities.daily.resources import remaining_seconds
 from ninja3_assistant.game_ui.house import house_view
 
 
-DATA=project_root()/'data/evidence/2026-11-16/daily-exploration'
+DATA=project_root()/'tests/fixtures/evidence/2026-11-16/daily-exploration'
 
 
 class DailyMenuReplayTest(unittest.TestCase):
@@ -57,7 +57,7 @@ class DailyMenuReplayTest(unittest.TestCase):
         self.assertFalse(self.vision.current_action(first, action, hidden_label))
 
         countdown = cv2.cvtColor(cv2.imread(str(project_root() /
-            'data/evidence/2026-11-18/daily-exploration/113300-arena-lobby.png')), cv2.COLOR_BGR2RGB)
+            'tests/fixtures/evidence/2026-11-18/daily-exploration/113300-arena-lobby.png')), cv2.COLOR_BGR2RGB)
         for other in (countdown, self.runtime_screen(run, '0002-arena-wait.png').frame,
                       self.runtime_screen(run, '0001-arena-menu-tap.png').frame):
             self.assertIsNone(rank_reward_entry(other))
@@ -513,7 +513,7 @@ class DailyMenuReplayTest(unittest.TestCase):
         self.assertGreater(point[1],660)
 
     def runtime_screen(self,run,image):
-        root=project_root()/'data/runtime/daily-cleanup/runs'/run
+        root=project_root()/'tests/fixtures/runtime/daily-cleanup/runs'/run
         record=next(json.loads(line) for line in (root/'events.jsonl').read_text(encoding='utf-8').splitlines()
                     if json.loads(line).get('frame')==image)
         frame=cv2.cvtColor(cv2.imread(str(root/image)),cv2.COLOR_BGR2RGB)
@@ -613,7 +613,7 @@ class DailyMenuReplayTest(unittest.TestCase):
         self.assertEqual(remaining_seconds(s.text((245,590,460,715))),17*3600+53*60)
         self.assertEqual(DailyFlow('house').step(s,self.vision).action,'done')
 
-    @unittest.skipUnless((project_root()/'data/runtime/daily-cleanup/runs/20261119-183429-647700-house'
+    @unittest.skipUnless((project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-183429-647700-house'
                          /'0005-house-wait.png').is_file(), 'requires captured house completion')
     def test_house_completion_recovers_when_ocr_omits_a_glyph_and_the_room_differs(self):
         run = '20261119-183429-647700-house'
@@ -627,7 +627,7 @@ class DailyMenuReplayTest(unittest.TestCase):
         countdown = self.runtime_screen('20261116-150734-344900-house','0003-house-wait.png')
         self.assertFalse(action.guard(countdown.frame))
 
-    @unittest.skipUnless((project_root()/'data/runtime/daily-cleanup/runs/20261119-162605-204400-house'
+    @unittest.skipUnless((project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-162605-204400-house'
                          /'0004-unknown-wait.png').is_file(), 'requires captured alternate house room')
     def test_house_control_checks_each_masked_label_on_the_new_room(self):
         current = self.runtime_screen('20261119-162605-204400-house','0004-unknown-wait.png')

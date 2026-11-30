@@ -6,7 +6,7 @@ internal static partial class ActivitySettlementReplay
 {
     private static async Task<object> VerifyBountyCombatTransition(string repository, string assets, OcrQueue ocr)
     {
-        const string run = "data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
+        const string run = "tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
         byte[][] fights = Enumerable.Range(35, 3).Select(index => Load(run + $"{index:D4}-battle.png")).ToArray();
         const string resultFile = run + "0038-result-tap.png";
         using var end = Cv2.ImRead(Path.Combine(repository, resultFile));
@@ -15,7 +15,7 @@ internal static partial class ActivitySettlementReplay
         // Preserve the result title and confirmation while retaining the previous frame's rope control.
         Copy(fight, end, new(120, 565, 150, 135));
         byte[] fading = Simulation.ToCapture(end);
-        using var invite = Cv2.ImRead(Path.Combine(repository, "data/runtime/daily-cleanup/runs/20261123-100713-874000-house/0004-invite-tap.png"));
+        using var invite = Cv2.ImRead(Path.Combine(repository, "tests/fixtures/runtime/daily-cleanup/runs/20261123-100713-874000-house/0004-invite-tap.png"));
         Copy(invite, fight, new(320, 180, 640, 410));
         byte[] interrupted = Simulation.ToCapture(fight);
         using var policy = new DailyBounty(assets, ocr, 'S', null, false, false, invitedMatch: true);
@@ -61,7 +61,7 @@ internal static partial class ActivitySettlementReplay
         }
         Check(device.Presses.Any(p => p.X is > 340 and < 610 && p.Y is > 475 and < 585), "invitation rejected");
         Feed(fights[2]);
-        FrameStamp preset = Feed(Load("data/evidence/2026-11-23/plan-switch/before.png"));
+        FrameStamp preset = Feed(Load("tests/fixtures/evidence/2026-11-23/plan-switch/before.png"));
         Check(!touch.IsCurrent(preset), "preset revoked battle input");
         await touch.Pause();
         return new { verified = true, battle = 3, result = resultFile, residualHud = true, invitation = true,

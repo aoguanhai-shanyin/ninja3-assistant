@@ -25,13 +25,13 @@ internal static partial class ActivitySettlementReplay
 
     private static async Task<object> VerifyBountyNinjutsu(string repository, string assets)
     {
-        const string run = "data/runtime/frame-worker/20261123-160752-stability-clean-cycle/";
-        const string old = "data/evidence/2026-11-17/bounty-combat-recognition/";
+        const string run = "tests/fixtures/runtime/frame-worker/20261123-160752-stability-clean-cycle/";
+        const string old = "tests/fixtures/evidence/2026-11-17/bounty-combat-recognition/";
         using var reader = new BountyBattleReader(assets);
         using var rope = Read(run + "161110.863.png");
         using var ready = Read(run + "161113.859.png");
         using var spent = Read(run + "161119.863.png");
-        using var partialTop = Read("data/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/0031-battle.png");
+        using var partialTop = Read("tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/0031-battle.png");
         using var beforeEffect = Read(old + "live-2645.png");
         using var afterEffect = Read(old + "live-2648.png");
         var timing = new Timing();
@@ -53,7 +53,7 @@ internal static partial class ActivitySettlementReplay
             !history.SequenceEqual(new ScreenPoint?[] { null, new(74, 376), null, null, new(74, 376), null }))
             throw new InvalidOperationException($"Incorrect ready, cooling, or repeated cast: {string.Join(", ", history)}.");
         reader.Reset();
-        const string practice = "data/evidence/2026-11-23/bounty-ninjutsu/practice-raw-";
+        const string practice = "tests/fixtures/evidence/2026-11-23/bounty-ninjutsu/practice-raw-";
         using var entrance = Read(practice + "1189.jpg");
         using var portrait = Read(practice + "1190.jpg");
         var preceding = reader.Read(new(1, 1, Qpc.Now), entrance);
@@ -68,12 +68,12 @@ internal static partial class ActivitySettlementReplay
 
         async Task<int> CheckFollowUps()
         {
-            const string chain = "data/evidence/2026-11-23/bounty-ninjutsu/chain-185/";
+            const string chain = "tests/fixtures/evidence/2026-11-23/bounty-ninjutsu/chain-185/";
             using var opening = Read(chain + "2405.jpg");
             using var feathers = Read(chain + "2460.jpg");
             using var next = Read(chain + "2500.jpg");
             using var expired = Read(chain + "2730.jpg");
-            using var partlyCharged = Read("data/runtime/frame-worker/20261123-182834-152-daily-candidate/183018.531.png");
+            using var partlyCharged = Read("tests/fixtures/runtime/frame-worker/20261123-182834-152-daily-candidate/183018.531.png");
             var device = new SkillTouch(false);
             using var touch = new TouchLoop(device);
             await touch.Initialized;

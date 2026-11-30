@@ -7,8 +7,8 @@ internal static partial class ActivitySettlementReplay
 {
     private static async Task<object> VerifyQuotaNinjutsu(string repository, string assets)
     {
-        const string run = "data/runtime/frame-worker/20261123-160752-stability-clean-cycle/";
-        const string chain = "data/evidence/2026-11-23/bounty-ninjutsu/chain-185/";
+        const string run = "tests/fixtures/runtime/frame-worker/20261123-160752-stability-clean-cycle/";
+        const string chain = "tests/fixtures/evidence/2026-11-23/bounty-ninjutsu/chain-185/";
         using var reader = new BountyBattleReader(assets);
         var rope = Read(run + "161110.863.png");
         var ready = Read(run + "161113.859.png");

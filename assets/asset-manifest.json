@@ -75,7 +75,9 @@
     {
       "path": "boss-red-segmentation.onnx",
       "bytes": 1381,
-      "sha256": "1742e2560ebf2fd6f4e9bfc2c5a6e1b9dbf2ec0925d2aa100deb30ca7e6d410b"
+      "sha256": "1742e2560ebf2fd6f4e9bfc2c5a6e1b9dbf2ec0925d2aa100deb30ca7e6d410b",
+      "tracked": true,
+      "source": "python -m tools.models.build_attack_model; fixed color rules only"
     },
     {
       "path": "boss-zen-heart.png",
@@ -733,7 +735,9 @@
     {
       "path": "hayabusa-colors.onnx",
       "bytes": 1690,
-      "sha256": "0eb58daa0a4a44c9ee4904421cfe71a0015c24031607cfe2ffbe88c851a5536d"
+      "sha256": "0eb58daa0a4a44c9ee4904421cfe71a0015c24031607cfe2ffbe88c851a5536d",
+      "tracked": true,
+      "source": "python -m tools.models.build_hayabusa_colors; fixed color rules only"
     },
     {
       "path": "hayabusa-defeat.png",
@@ -1635,6 +1639,7 @@
       "path": "template-match.onnx",
       "bytes": 30849,
       "sha256": "4fa5d4d33244af055bf5477f5616fca1fd07cdfe8be9086db9f8a5c0eac1f702",
+      "tracked": true,
       "source": "python -m tools.build.build_template_match; operators only, template pixels arrive as external initializers"
     },
     {

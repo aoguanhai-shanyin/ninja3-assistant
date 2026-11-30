@@ -10,10 +10,10 @@ internal static class RegionalWatchReplay
 
     public static async Task<object> Verify(string root, string assets)
     {
-        const string positiveFile = "data/experiments/2026-11-27/regional-boss/user-card-full.png";
-        const string expiredFile = "data/experiments/2026-11-27/regional-boss/current-screen.png";
-        const string textFile = "data/experiments/2026-11-27/regional-boss-listening/live-region-listening.png";
-        const string familyFile = "data/experiments/2026-11-27/regional-boss-listening/current.png";
+        const string positiveFile = "tests/fixtures/experiments/2026-11-27/regional-boss/user-card-full.png";
+        const string expiredFile = "tests/fixtures/experiments/2026-11-27/regional-boss/current-screen.png";
+        const string textFile = "tests/fixtures/experiments/2026-11-27/regional-boss-listening/live-region-listening.png";
+        const string familyFile = "tests/fixtures/experiments/2026-11-27/regional-boss-listening/current.png";
         using var positive = Read(positiveFile);
         using var expired = Read(expiredFile);
         using var text = Read(textFile);
@@ -43,12 +43,51 @@ internal static class RegionalWatchReplay
             Math.Abs(first.Y - 100 - moved.Y) <= 3,
             $"The shifted card did not retain its actual vertical position: {hit} -> {shiftedHit}.");
         using var withoutTitle = positive.Clone();
-        Cv2.Rectangle(withoutTitle, new Rect(260, 414, 140, 39), cream, -1);
+        var goldLow = new Scalar(201, 141, 0, 0);
+        var goldHigh = new Scalar(255, 255, 144, 255);
+        using (var title = new Mat(withoutTitle, new Rect(260, 414, 140, 39)))
+        using (var nonGold = new Mat())
+        {
+            Cv2.InRange(title, goldLow, goldHigh, nonGold);
+            Cv2.BitwiseNot(nonGold, nonGold);
+            title.SetTo(cream, nonGold);
+        }
+        using (var originalMask = new Mat())
+        using (var titleRemovedMask = new Mat())
+        {
+            Cv2.InRange(positive, goldLow, goldHigh, originalMask);
+            Cv2.InRange(withoutTitle, goldLow, goldHigh, titleRemovedMask);
+            Check(Cv2.Norm(originalMask, titleRemovedMask, NormTypes.L1) == 0,
+                "The non-boss negative must preserve the gold geometry as well as the join button.");
+        }
         using (var originalJoin = new Mat(positive, JoinButton))
         using (var retainedJoin = new Mat(withoutTitle, JoinButton))
             Check(Cv2.Norm(originalJoin, retainedJoin, NormTypes.L1) == 0,
                 "The non-boss negative must retain the real join button.");
         Check(watch.Find(withoutTitle) is null, "A join button without the boss-stage title produced a join.");
+
+        CheckBottomUp(positive, hit, "original card");
+        using (var unchangedMessages = positive.Clone())
+        {
+            var pixel = unchangedMessages.At<Vec4b>(400, 900);
+            unchangedMessages.Set(400, 900, new Vec4b((byte)(255 - pixel.Item0), pixel.Item1, pixel.Item2, pixel.Item3));
+            CheckBottomUp(unchangedMessages, hit, "unrelated change outside messages");
+            var border = unchangedMessages.At<Vec4b>(640, 732);
+            byte sameGoldRed = border.Item0 is 201 or 0 ? (byte)(border.Item0 + 1) : (byte)(border.Item0 - 1);
+            unchangedMessages.Set(640, 732, new Vec4b(sameGoldRed, border.Item1, border.Item2, border.Item3));
+            CheckBottomUp(unchangedMessages, hit, "unrelated change inside messages with unchanged gold geometry");
+            foreach (int x in (ReadOnlySpan<int>)[600, 640, 700])
+                unchangedMessages.Set(55, x, new Vec4b(62, 89, 139, 255));
+            Check(!RegionalWatch.RegionSelected(unchangedMessages), "The wrong-tab fixture still selects the region.");
+            CheckBottomUp(unchangedMessages, null, "wrong tab with the same cached card");
+        }
+        CheckBottomUp(positive, hit, "return to the regional tab");
+        CheckBottomUp(withoutTitle, null, "same join button with its boss title removed");
+        CheckBottomUp(shifted, shiftedHit, "moved card");
+        CheckBottomUp(expired, null, "expired card");
+        CheckBottomUp(text, null, "text-only chat");
+        CheckBottomUp(family, null, "family tab");
+
         using var transition = positive.Clone();
         transition.Set(523, 401, new Vec4b(10, 100, 220, 255));
         transition.Set(523, 747, new Vec4b(230, 150, 10, 255));
@@ -75,20 +114,32 @@ internal static class RegionalWatchReplay
             object originalTiming = await SingleFrame(positivePixels, JoinButton, 1);
             object shiftedTiming = await SingleFrame(shiftedPixels,
                 new Rect(JoinButton.X, JoinButton.Y - 100, JoinButton.Width, JoinButton.Height), 2);
+            object sameMaskTiming = await SingleFrame(positivePixels, JoinButton, 4, Capture(withoutTitle));
             var metrics = ProtocolJson.ToElement(ocr.Metrics());
             Check(metrics.GetProperty("recognition").GetProperty("count").GetInt64() == 0 &&
                 metrics.GetProperty("wait").GetProperty("count").GetInt64() == 0,
                 "The regional watch submitted OCR work.");
             return new { verified = true, gameInput = "timestamped mock only", singleCardFrames = 1,
-                maximumFeedToDownMs = 200, transitionProof, originalTiming, shiftedTiming, ocr = metrics,
+                maximumFeedToDownMs = 200, transitionProof, originalTiming, shiftedTiming, sameMaskTiming, ocr = metrics,
                 recognition = new { positive = hit, shifted = shiftedHit, expiredRejected = true,
-                    textOnlyRejected = true, familyVideoRejected = true, missingBossTitleRejected = true },
+                    textOnlyRejected = true, familyVideoRejected = true, missingBossTitleRejected = true, bottomUpParity = true },
                 sources = new { positiveFile, expiredFile, textFile, familyFile },
                 derivedFixtures = new { directory = derived, synthetic = true,
                     scope = "The real card was moved up 100 pixels; its original position was erased. " +
                         "The non-boss negative erases only the title and retains the original join button." } };
         }
         finally { directory.Delete(recursive: true); }
+
+        void CheckBottomUp(Mat frame, ScreenPoint? expected, string label)
+        {
+            using var bottomUp = new Mat();
+            Cv2.Flip(frame, bottomUp, FlipMode.X);
+            Check(RegionalBossChat.Visible(bottomUp, rgba: true, bottomUp: true) == RegionalBossChat.Visible(frame, rgba: true) &&
+                RegionalWatch.RegionSelected(bottomUp, bottomUp: true) == RegionalWatch.RegionSelected(frame),
+                $"Bottom-up visibility or selected-tab parity failed: {label}.");
+            Check(watch.Find(bottomUp, bottomUp: true) == expected && watch.Find(bottomUp, bottomUp: true) == expected &&
+                watch.Find(frame) == expected, $"Bottom-up recruitment parity on repeated frames failed: {label}.");
+        }
 
         async Task<object> RejectTransition()
         {
@@ -118,7 +169,7 @@ internal static class RegionalWatchReplay
                 presses = device.Presses.Count, normalFirstFrameJoinVerifiedBySeparateFreshInstances = true };
         }
 
-        async Task<object> SingleFrame(byte[] pixels, Rect expected, int index)
+        async Task<object> SingleFrame(byte[] pixels, Rect expected, int index, byte[]? warmupPixels = null)
         {
             var progress = new DailyProgress(directory.FullName, index, directory.FullName);
             var device = new TimedTouch();
@@ -130,7 +181,7 @@ internal static class RegionalWatchReplay
             do
             {
                 Check(touch.TryStamp(++sequence, out var frame), "Mock watch refused a warmup frame.");
-                policy.Recognize(frame, emptyPixels);
+                policy.Recognize(frame, warmupPixels ?? emptyPixels);
                 if (touch.IsCurrent(frame)) policy.Decide(frame, touch);
                 Check(touch.Fault is null && device.Presses.IsEmpty && !policy.Completion.IsCompleted,
                     "The empty-channel warmup clicked, faulted or completed.");

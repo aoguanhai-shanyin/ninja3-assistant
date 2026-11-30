@@ -30,21 +30,24 @@
 | `worker/` | .NET 11 运行包、任务、页面模型、帧循环和 JSON 行接口 |
 | `winui/` | Windows 界面源码，`bin/`、`obj/` 为生成文件 |
 | `native_touch/` | 独立 C++ NinjaTouch 诊断程序源码、协议文档、原生构建入口 |
-| `assets/` | 运行时模板、模型和 OCR 脚本；模板应能追溯到证据 |
+| `assets/` | 固定运行资源、清单和 OCR 脚本；自研且可分发的资源纳入 Git，游戏派生模板和训练权重在本地准备 |
 | `configs/` | 项目配置；用户本地设置不混入源码 |
 | `tests/` | 自动化测试；读取固定证据，不得启动正式游戏任务 |
+| `tests/fixtures/` | 本地固定回放、训练及诊断输入，不提交；从 `data/` 归档时保留相对目录 |
 | `tools/` | 构建、离线分析、诊断和显式实测工具；导入工具不得自动操作游戏 |
 | `docs/` | 架构、目录说明、历史记录 |
 | `build/` | 可再生的编译缓存、打包中间产物、构建日志 |
 | `dist/Ninja3Assistant/` | 唯一当前完整发布包，Worker 与运行资源位于 `worker/` |
 | `data/runtime/` | 当前程序运行日志和截图，按活动/运行时间分目录 |
-| `data/evidence/YYYY-MM-DD/` | 已保留的复现图、回归测试证据和验证结论 |
+| `data/evidence/YYYY-MM-DD/` | 本轮采集的复现图和验证结论，作为固定输入前归档 |
 | `data/experiments/` | 临时分析、对照图和实验产物，按主题/日期分目录 |
 | `D:/CodexArtifacts/` | 大体积实测录像、逐帧记录；在本项目中保留索引 |
 
-旧 `data/hayabusa-*`、`data/intelligence-simulation`、`data/weekend-race` 等目录暂按历史证据维护。不能为了美观搬走仍被测试、模型清单引用的数据。旧发布路径的兼容联接不代表另一份当前版本。
+历史 `hayabusa-*`、`intelligence-simulation`、`weekend-race` 捕获按原相对目录在 `tests/fixtures/` 准备。旧发布路径的兼容联接不代表另一份当前版本。
 
 根目录不新增截图、录像、日志、临时 JSON、带日期的发布包。`data/` 不再新增 `publish-*` 或打包缓存。新实验必须先选定输出子目录。
+
+`data/` 不放固定依赖。回放、测试和诊断需要复用的固定证据放在 `tests/fixtures/`，能公开分发的合成输入随测试或工具维护。清理 `data/` 前先归档仍需留存的本轮记录，避免丢失临时产物和未归档证据。
 
 ## 运行架构边界
 

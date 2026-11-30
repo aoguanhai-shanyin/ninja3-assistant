@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 
 ROOT = project_root()
-SOURCE = ROOT/'data/evidence/2026-11-15/weekend-passability'
+SOURCE = ROOT/'tests/fixtures/evidence/2026-11-15/weekend-passability'
 OUTPUT = ROOT/'data/evidence/2026-11-15/weekend-obstacle-labels'
 CLASSES = ('gate','plant','spike','bomb','pit')
 NAMES = ('木栏','带刺植物','地刺','悬空炸弹','坑洞')
@@ -39,7 +39,7 @@ def main():
     colours = ('#ff4545','#f7a529','#ff65ce','#ffe849','#4ee5ff')
     coco = {'info':{'description':'Manually reviewed visible obstacle boxes. No automatic pseudo-labels. '
                     'Pit denotes a terrain gap region, not a sprite. Skill portals, players and item boxes are negatives.',
-                   'source_video':'data/weekend-race/trial/20261114-143752/race.mp4',
+                   'source_video':'tests/fixtures/weekend-race/trial/20261114-143752/race.mp4',
                    'annotation_scope':'Visible world obstacles; UI depictions excluded. Occlusion flags retained.'},
             'images':[],'annotations':[],
             'categories':[{'id':i,'name':name,'display_name':NAMES[i]} for i,name in enumerate(CLASSES)]}

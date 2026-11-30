@@ -23,5 +23,7 @@ jobs:
           dotnet-version: '11.0.x'
       - name: Lint Python
         run: python -m ruff check src tests tools
+      - name: Verify tracked assets
+        run: python -m tools.build.check_assets --tracked-only
       - name: Verify core and native input
         run: python -m tools.testing.verify

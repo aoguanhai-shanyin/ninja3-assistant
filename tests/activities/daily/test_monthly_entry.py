@@ -8,7 +8,7 @@ from ninja3_assistant.activities.daily.vision import DailyVision
 from ninja3_assistant.paths import project_root
 
 
-RUN = project_root()/'data/runtime/daily-cleanup/runs/20261119-133036-472700-monthly'
+RUN = project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-133036-472700-monthly'
 FRAME = '0001-home-tap.png'
 
 

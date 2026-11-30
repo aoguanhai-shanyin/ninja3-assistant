@@ -13,9 +13,9 @@ from ninja3_assistant.runtime.runner import RunControl
 
 
 ROOT = project_root()
-FRAMES = ROOT/'data/hayabusa-windup-v1/live-calibration-first'
+FRAMES = ROOT/'tests/fixtures/hayabusa-windup-v1/live-calibration-first'
 SKILLS = ROOT.parent/'android-icon-clicker/build/evidence/battle-inspect'
-LIVE = ROOT/'data/hayabusa-windup-v1/live-calibration-third'
+LIVE = ROOT/'tests/fixtures/hayabusa-windup-v1/live-calibration-third'
 
 
 def frame(path):
@@ -80,13 +80,13 @@ class OpeningImageTests(unittest.TestCase):
         self.assertIsNone(actions.decide(frame(LIVE/'frame-00346.jpg'), 1.2, boss_active=True))
         self.assertEqual(actions.decide(frame(LIVE/'frame-00344.jpg'), 1.3, boss_active=True).kind, 'ninjutsu')
 
-    @unittest.skipUnless((ROOT/'data/skate-video-study/live-easy-02/progress2.png').is_file(), 'live boss screenshot unavailable')
+    @unittest.skipUnless((ROOT/'tests/fixtures/skate-video-study/live-easy-02/progress2.png').is_file(), 'live boss screenshot unavailable')
     def test_live_boss_hud_button_can_be_at_top(self):
         actions = OpeningActions()
-        image = frame(ROOT/'data/skate-video-study/live-easy-02/progress2.png')
+        image = frame(ROOT/'tests/fixtures/skate-video-study/live-easy-02/progress2.png')
         action = actions.decide(image, 1, boss_active=True)
         self.assertEqual((action.kind, action.point), ('ninjutsu', (55, 60)))
-        hidden = frame(ROOT/'data/skate-video-study/live-easy-02/progress.png')
+        hidden = frame(ROOT/'tests/fixtures/skate-video-study/live-easy-02/progress.png')
         self.assertIsNone(OpeningActions().decide(hidden, 1, boss_active=True))
 
 

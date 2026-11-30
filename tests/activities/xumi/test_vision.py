@@ -12,9 +12,9 @@ from ninja3_assistant.activities.xumi.vision import XumiVision
 from ninja3_assistant.paths import project_root
 
 
-EVIDENCE = project_root()/'data/evidence/2026-11-19/xumi-152'
+EVIDENCE = project_root()/'tests/fixtures/evidence/2026-11-19/xumi-152'
 MANUAL = EVIDENCE.parent/'xumi-manual-preflight-170955'
-RELAY = project_root()/'data/runtime/xumi/runs/20261119-135458-511800'
+RELAY = project_root()/'tests/fixtures/runtime/xumi/runs/20261119-135458-511800'
 
 
 def frame(name):

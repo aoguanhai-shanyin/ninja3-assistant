@@ -9,7 +9,7 @@ internal static class RegionalBossPerformanceReplay
 
     public static async Task<object> Verify(string repository, string assets, int targetFramesPerSecond = 30)
     {
-        const string fixture = "data/experiments/2026-11-27/regional-boss-listening/live-region-listening.png";
+        const string fixture = "tests/fixtures/experiments/2026-11-27/regional-boss-listening/live-region-listening.png";
         if (targetFramesPerSecond is < 1 or > FrameLoop.FullRate)
             throw new ArgumentOutOfRangeException(nameof(targetFramesPerSecond));
         using var image = Cv2.ImRead(Path.Combine(repository, fixture), ImreadModes.Color);

@@ -7,7 +7,7 @@ internal static class RegionalBossReplay
 {
     public static async Task<object> Verify(string repository, string assets)
     {
-        string directory = Path.Combine(repository, "data", "experiments", "2026-11-27", "regional-boss");
+        string directory = Path.Combine(repository, "tests/fixtures/experiments/2026-11-27/regional-boss");
         string original = Path.Combine(directory, "user-card-original.png");
         string restored = Path.Combine(directory, "user-card-full.png");
         string expired = Path.Combine(directory, "current-screen.png");

@@ -9,9 +9,9 @@ from ninja3_assistant.activities.xumi.vision import XumiVision
 from ninja3_assistant.paths import project_root
 
 
-EVIDENCE = project_root()/'data/evidence/2026-11-19/xumi-152'
-DUPLICATE = project_root()/'data/runtime/xumi/runs/20261119-123127-670400'
-SUPPORT = project_root()/'data/runtime/xumi/runs/20261119-124706-859700'
+EVIDENCE = project_root()/'tests/fixtures/evidence/2026-11-19/xumi-152'
+DUPLICATE = project_root()/'tests/fixtures/runtime/xumi/runs/20261119-123127-670400'
+SUPPORT = project_root()/'tests/fixtures/runtime/xumi/runs/20261119-124706-859700'
 
 
 @unittest.skipUnless((EVIDENCE/'033-own-weapon-assigned.png').is_file(), 'local Xumi equipment replay unavailable')

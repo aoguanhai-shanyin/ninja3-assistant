@@ -13,7 +13,7 @@ import torch
 from ultralytics import YOLO
 
 
-ROOT = project_root() / "data" / "boss-zen-heart"
+ROOT = project_root() / "tests/fixtures/boss-zen-heart"
 
 
 def iou(a, b):

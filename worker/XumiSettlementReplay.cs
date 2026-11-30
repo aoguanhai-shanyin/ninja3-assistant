@@ -4,7 +4,7 @@ internal static partial class ActivitySettlementReplay
 {
     private static Step[] XumiSettlementSteps()
     {
-        const string run = "data/runtime/xumi/runs/20261119-125304-988100/";
+        const string run = "tests/fixtures/runtime/xumi/runs/20261119-125304-988100/";
         return [
             new(run + "0041-result_next-continue.png", 976, 635),
             new(run + "0051-result_done-settle.png", 890, 635),

@@ -8,14 +8,14 @@ from ninja3_assistant.activities.xumi.ghost import GhostAvoidance
 from ninja3_assistant.paths import project_root, resource_root
 
 
-RUN = project_root() / 'data/runtime/xumi/runs/20261119-172722-780500'
-UPPER_RUN = project_root() / 'data/runtime/xumi/runs/20261119-175126-264800'
-PREVIOUS_UPPER_RUN = project_root() / 'data/runtime/xumi/runs/20261119-173128-841800'
-DAQIAN_RUN = project_root() / 'data/runtime/xumi/runs/20261119-175412-705700'
-DAQIAN_UPPER_RUN = project_root() / 'data/runtime/xumi/runs/20261119-181037-971800'
-TUCKED_RUN = project_root() / 'data/runtime/xumi/runs/20261119-180655-104900'
-LATEST_FANGCUN = project_root() / 'data/runtime/xumi/runs/20261119-182024-476800'
-LATEST_DAQIAN = project_root() / 'data/runtime/xumi/runs/20261119-182619-858400'
+RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-172722-780500'
+UPPER_RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-175126-264800'
+PREVIOUS_UPPER_RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-173128-841800'
+DAQIAN_RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-175412-705700'
+DAQIAN_UPPER_RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-181037-971800'
+TUCKED_RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-180655-104900'
+LATEST_FANGCUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-182024-476800'
+LATEST_DAQIAN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-182619-858400'
 DOWN = resource_root() / 'assets/battle-down.png'
 JUMP = resource_root() / 'assets/battle-jump.png'
 

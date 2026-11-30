@@ -4,10 +4,10 @@ internal static partial class ActivitySettlementReplay
 {
     private static Step[] ReadyTeammateSteps(string room)
     {
-        const string formal = "data/evidence/2026-11-24/daily-152/formal/";
+        const string formal = "tests/fixtures/evidence/2026-11-24/daily-152/formal/";
         const string roster = formal + "101330.984.png";
         const string lastPage = formal + "101335.044.png";
-        const string stranger = "data/evidence/2026-11-23/instance-login/mutual-invite/guest-family.png";
+        const string stranger = "tests/fixtures/evidence/2026-11-23/instance-login/mutual-invite/guest-family.png";
         // Only the family objective remains. The selected family member is the second row.
         Step[] recruit = [.. BountySocialSteps(familyOnly: true)[..7],
             new(FullFriendRoster, 1040, 60), .. ConfirmRosterTop(roster), new(roster, 1211, 232)];

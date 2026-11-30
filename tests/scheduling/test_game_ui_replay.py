@@ -8,18 +8,18 @@ from ninja3_assistant.paths import project_root
 from tests.runtime.test_game_ui import ScriptedMenu
 
 
-DATA = project_root() / 'data'
+FIXTURES = project_root() / 'tests/fixtures'
 FRAME_PATHS = {
-    'intelligence_tasks': DATA / 'intelligence-simulation/live/20261113-140331-tasks-first.png',
-    'intelligence_lobby': DATA / 'intelligence-simulation/live/20261113-140347-tasks-close.png',
-    'hall_left': DATA / 'intelligence-simulation/live/20261113-141926-navigation-start-hall.png',
-    'hall_middle': DATA / 'weekend-race/live/hall-right.png',
-    'hall_right': DATA / 'weekend-race/live/hall-far-right.png',
-    'weekend_lobby': DATA / 'weekend-race/live/20261114-143223-entry.png',
-    'weekend_tasks': DATA / 'weekend-race/live/20261114-143242-tasks.png',
+    'intelligence_tasks': FIXTURES / 'intelligence-simulation/live/20261113-140331-tasks-first.png',
+    'intelligence_lobby': FIXTURES / 'intelligence-simulation/live/20261113-140347-tasks-close.png',
+    'hall_left': FIXTURES / 'intelligence-simulation/live/20261113-141926-navigation-start-hall.png',
+    'hall_middle': FIXTURES / 'weekend-race/live/hall-right.png',
+    'hall_right': FIXTURES / 'weekend-race/live/hall-far-right.png',
+    'weekend_lobby': FIXTURES / 'weekend-race/live/20261114-143223-entry.png',
+    'weekend_tasks': FIXTURES / 'weekend-race/live/20261114-143242-tasks.png',
 }
-XUMI = DATA / 'evidence/2026-11-19/xumi-152'
-RANK_FRAME = DATA / 'evidence/2026-11-16/daily-exploration/104338-hidden-state.png'
+XUMI = FIXTURES / 'evidence/2026-11-19/xumi-152'
+RANK_FRAME = FIXTURES / 'evidence/2026-11-16/daily-exploration/104338-hidden-state.png'
 XUMI_STEPS = (
     ('back', ('tap', (75, 50)), XUMI / '000-home.png'),
     ('open_hall', ('tap', (864, 612)), XUMI / '001-entry.png'),

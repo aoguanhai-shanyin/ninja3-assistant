@@ -10,12 +10,12 @@ from ninja3_assistant.activities.xumi.crow import _feather_tracks, _rope_y
 from ninja3_assistant.paths import project_root
 
 
-RUNS = project_root() / 'data/runtime/xumi/runs'
+RUNS = project_root() / 'tests/fixtures/runtime/xumi/runs'
 DAQIAN = RUNS / '20261119-135458-511800'
 FANGCUN = RUNS / '20261119-172722-780500'
 BELOW = RUNS / '20261119-173128-841800'
 OPENING_DODGE = RUNS / '20261119-175126-264800'
-THIRD_FAN = project_root() / 'data/evidence/2026-11-19/xumi-152/crow-third-fan'
+THIRD_FAN = project_root() / 'tests/fixtures/evidence/2026-11-19/xumi-152/crow-third-fan'
 
 
 def frame(run, number):

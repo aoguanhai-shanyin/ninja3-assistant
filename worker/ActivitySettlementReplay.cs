@@ -82,22 +82,22 @@ internal static partial class ActivitySettlementReplay
 
     public static async Task<object> Verify(string activity, string repository, string assets)
     {
-        const string runs = "data/runtime/intelligence-simulation/runs/";
+        const string runs = "tests/fixtures/runtime/intelligence-simulation/runs/";
         const string old = runs + "20261116-181439-683900/";
         const string recent = runs + "20261123-103048-947400/";
-        const string weekend = "data/evidence/2026-11-21/weekend-activity/";
-        const string abyss = "data/experiments/abyss/2026-11-20/";
+        const string weekend = "tests/fixtures/evidence/2026-11-21/weekend-activity/";
+        const string abyss = "tests/fixtures/experiments/abyss/2026-11-20/";
         await using var ocr = new OcrQueue(assets);
         switch (activity)
         {
             case "multi-open-menu-recovery":
             {
-                const string root = "data/evidence/2026-11-28/multi-open/";
+                const string root = "tests/fixtures/evidence/2026-11-28/multi-open/";
                 using var selection = Read(root + "squad-selection-185.png");
                 using var squad = Read(SquadEvidence + "101759-082887-home-squad.png");
                 using var squadPrompt = Read(SquadEvidence + "102026-648060-enable-one.png");
                 using var sprint = Read(root + "battle-pass-sprint-152.png");
-                using var home = Read("data/evidence/2026-11-28/daily-exploration/081246-oni185-start-home.png");
+                using var home = Read("tests/fixtures/evidence/2026-11-28/daily-exploration/081246-oni185-start-home.png");
                 using var closedAbyss = Read(root + "abyss-closed-152.png");
                 using var bounty = Read(root + "bounty-menu-185.png");
                 if (BountySquadSelection.RecoveryPoint(selection) != new ScreenPoint(457, 612) ||
@@ -118,10 +118,10 @@ internal static partial class ActivitySettlementReplay
             }
             case "weekend-rotation":
             {
-                const string oni = "data/evidence/2026-11-28/daily-exploration/";
-                const string activeOni = "data/evidence/2026-11-28/oni/rotation-open.png";
+                const string oni = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
+                const string activeOni = "tests/fixtures/evidence/2026-11-28/oni/rotation-open.png";
                 const string home = oni + "081246-oni185-start-home.png";
-                const string alternateHome = "data/evidence/2026-11-28/multi-open/weekend-home-152.png";
+                const string alternateHome = "tests/fixtures/evidence/2026-11-28/multi-open/weekend-home-152.png";
                 var saturday = new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.FromHours(8));
                 var options = WeekendRotation.ParseOptions("multiplayer=7,samescreen=5,oni=daily");
                 if (!WeekendRotation.IsOpen(saturday) || WeekendRotation.IsOpen(saturday.AddDays(2)))
@@ -142,11 +142,11 @@ internal static partial class ActivitySettlementReplay
                     }, _ => { }, () => saturday);
                     traces.Add(await Run(probe, probe.Completion, [
                         .. (expected == "oni"
-                            ? new Step[] { new("data/evidence/2026-11-28/multi-open/oni-roster-152.png", 750, 350) }
+                            ? new Step[] { new("tests/fixtures/evidence/2026-11-28/multi-open/oni-roster-152.png", 750, 350) }
                             : Array.Empty<Step>()),
                         expected == "oni"
-                            ? new("data/evidence/2026-11-28/multi-open/abyss-closed-152.png", 52, 56)
-                            : new("data/evidence/2026-11-28/multi-open/bounty-menu-185.png", 60, 50),
+                            ? new("tests/fixtures/evidence/2026-11-28/multi-open/abyss-closed-152.png", 52, 56)
+                            : new("tests/fixtures/evidence/2026-11-28/multi-open/bounty-menu-185.png", 60, 50),
                         new(expected == "oni" ? alternateHome : home, 865, 600),
                         new(oni + "081305-oni185-hall.png", 1050, 400, SwipeEnd: new(300, 400)),
                         new(file)], true));
@@ -179,7 +179,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "weekend-oni-entry":
             {
-                string root = "data/evidence/2026-11-28/daily-exploration/";
+                string root = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
                 DateTimeOffset saturday = new(2026, 11, 28, 9, 0, 0, TimeSpan.FromHours(8));
                 DateTimeOffset sunday = saturday.AddHours(20);
                 if (WeekendOni.IsOpen(saturday.AddTicks(-1)) || !WeekendOni.IsOpen(saturday) ||
@@ -203,14 +203,14 @@ internal static partial class ActivitySettlementReplay
             }
             case "weekend-oni-combat":
             {
-                const string oni = "data/evidence/2026-11-28/oni/";
-                const string exploration = "data/evidence/2026-11-28/daily-exploration/";
+                const string oni = "tests/fixtures/evidence/2026-11-28/oni/";
+                const string exploration = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
                 using var ground = ReadFrame(oni + "ground-card-link-cooldown.png");
                 using var rope = ReadFrame(oni + "rope-card-link-ready.png");
-                using var disabledWeapons = ReadFrame("data/runtime/oni/20261128-185-acceptance/walk2-121944751.png");
+                using var disabledWeapons = ReadFrame("tests/fixtures/runtime/oni/20261128-185-acceptance/walk2-121944751.png");
                 using var pendingBags = ReadFrame(exploration + "154355-oni-claim-lobby-0.png");
                 using var firstBagClaimed = ReadFrame(exploration + "154742-oni-claim-after-50-0.png");
-                using var allBagsClaimed = ReadFrame("data/evidence/2026-11-28/multi-open/oni-claim-0-all.png");
+                using var allBagsClaimed = ReadFrame("tests/fixtures/evidence/2026-11-28/multi-open/oni-claim-0-all.png");
                 if (WeekendOniLobby.NextContributionReward(pendingBags) != new ScreenPoint(328, 649) ||
                     WeekendOniLobby.NextContributionReward(firstBagClaimed) != new ScreenPoint(530, 649) ||
                     WeekendOniLobby.NextContributionReward(allBagsClaimed) is not null)
@@ -250,7 +250,7 @@ internal static partial class ActivitySettlementReplay
                 using var afterRound = new WeekendOni(assets, ocr, 2, _ => { },
                     clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
                 var unreadyGuest = await Run(afterRound, afterRound.Completion, [
-                    new("data/evidence/2026-11-28/multi-open/oni-guest-unready-152.png", 55, 50),
+                    new("tests/fixtures/evidence/2026-11-28/multi-open/oni-guest-unready-152.png", 55, 50),
                     new(exploration + "093447-oni185-active-selection.png")], false);
                 return new { verified = true, readyCardAndLink = true, friendsRoster = true, settlements, recovery, unreadyGuest };
 
@@ -290,7 +290,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "weekend-oni-reward-priority":
             {
-                const string frames = "data/evidence/2026-11-29/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
                 using var oni = new WeekendOni(assets, ocr, 2, _ => { },
                     clock: () => new(2026, 11, 29, 9, 30, 0, TimeSpan.FromHours(8)), regionRecruit: true);
                 return await Run(oni, oni.Completion, [
@@ -306,7 +306,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "creative-workshop":
             {
-                const string frames = "data/evidence/2026-11-28/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
                 const string list = frames + "161732-workshop-185-challenge.png";
                 const string detail = frames + "162226-workshop-185-first-challenge.png";
                 var messages = new List<string>();
@@ -316,7 +316,7 @@ internal static partial class ActivitySettlementReplay
                     new(frames + "161957-workshop-185-task-before.png", 1146, 78),
                     new(list, 415, 660, 15),
                     new(detail, 1178, 682, 15),
-                    new("data/evidence/2026-11-29/workshop-course/relay-free.png", 445, 351, WaitSeconds: 2),
+                    new("tests/fixtures/evidence/2026-11-29/workshop-course/relay-free.png", 445, 351, WaitSeconds: 2),
                     new(frames + "162956-workshop-185-first-settle.png", 768, 575, 15),
                     new(detail, 660, 600),
                     new(list, 1067, 45),
@@ -330,7 +330,7 @@ internal static partial class ActivitySettlementReplay
                 using var sequence = new DailySequence(_ => { }, navigation: navigation);
                 sequence.Add("后续任务", () => null);
                 var recovery = await Run(sequence, sequence.Completion, [new(detail, 660, 600),
-                    new("data/evidence/2026-11-29/workshop-course/map-list.png", 57, 45),
+                    new("tests/fixtures/evidence/2026-11-29/workshop-course/map-list.png", 57, 45),
                     new(frames + "081246-oni185-start-home.png")], true);
                 var temporary = Directory.CreateTempSubdirectory("ninja-workshop-");
                 try
@@ -355,7 +355,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "workshop-course":
             {
-                const string frames = "data/evidence/2026-11-29/workshop-course/";
+                const string frames = "tests/fixtures/evidence/2026-11-29/workshop-course/";
                 using var course = new WorkshopCourse();
                 using var relay = Rgba("relay-free.png");
                 using var floor = Rgba("floor.png");
@@ -382,7 +382,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "mailbox-empty":
             {
-                const string frames = "data/evidence/2026-11-29/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
                 const string home = frames + "081427-nov29-152-inbox-closed.png";
                 using var mailbox = new MailboxRewards(assets);
                 long before = ocr.Submissions;
@@ -395,7 +395,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "mailbox-attachment":
             {
-                const string frames = "data/evidence/2026-11-29/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
                 using var mailbox = new MailboxRewards(assets);
                 var replay = await Run(mailbox, mailbox.Completion,
                     [new(frames + "083718-nov29-185-inbox-details.png", 1066, 595, 12),
@@ -416,8 +416,8 @@ internal static partial class ActivitySettlementReplay
                     using var regional = new RegionalBoss(assets, ocr, progress);
                     long before = ocr.Submissions;
                     var replay = await Run(regional, regional.Completion, [
-                        new("data/evidence/2026-11-29/daily-exploration/115945-perf-baseline-152.png", 50, 444, 12),
-                        new("data/experiments/2026-11-27/regional-boss-listening/live-region-listening.png")], false);
+                        new("tests/fixtures/evidence/2026-11-29/daily-exploration/115945-perf-baseline-152.png", 50, 444, 12),
+                        new("tests/fixtures/experiments/2026-11-27/regional-boss-listening/live-region-listening.png")], false);
                     if (ocr.Submissions != before) throw new InvalidOperationException("已知的主页聊天入口不应调用 OCR。");
                     return new { verified = true, replay };
                 }
@@ -425,7 +425,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-boss-create":
             {
-                const string frames = "data/evidence/2026-11-29/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
                 var messages = new List<string>();
                 using var familyBoss = new FamilyBoss(assets, ocr, false, messages.Add);
                 var replay = await Run(familyBoss, familyBoss.Completion,
@@ -451,7 +451,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-war":
             {
-                const string frames = "data/evidence/2026-11-28/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
                 var messages = new List<string>();
                 using var family = new FamilyWarActivity(assets, ocr, true, false, messages.Add);
                 var replay = await Run(family, family.Completion,
@@ -485,8 +485,8 @@ internal static partial class ActivitySettlementReplay
             {
                 using var village = new VillageSweep(assets, ocr, () => null);
                 return await Run(village, village.Completion, [
-                    new("data/evidence/2026-11-28/multi-open/village-reward-tooltip-152.png", 1000, 90),
-                    new("data/evidence/2026-11-28/daily-exploration/180659-village-152-tooltip-dismissed.png")
+                    new("tests/fixtures/evidence/2026-11-28/multi-open/village-reward-tooltip-152.png", 1000, 90),
+                    new("tests/fixtures/evidence/2026-11-28/daily-exploration/180659-village-152-tooltip-dismissed.png")
                 ], true);
             }
             case "bounty-squad":
@@ -513,8 +513,8 @@ internal static partial class ActivitySettlementReplay
             }
             case "battle-pass":
             {
-                const string pass = "data/evidence/2026-11-24/battle-pass/";
-                const string dailyClaimed = "data/evidence/2026-11-24/daily-exploration/141844-battle-pass-152-daily-confirm.png";
+                const string pass = "tests/fixtures/evidence/2026-11-24/battle-pass/";
+                const string dailyClaimed = "tests/fixtures/evidence/2026-11-24/daily-exploration/141844-battle-pass-152-daily-confirm.png";
                 using var rewards = new BattlePassRewards(assets, ocr);
                 var replay = await Run(rewards, rewards.Completion, [
                     new(pass + "152-before.png", 53, 198), new(pass + "intro.png", 653, 621),
@@ -538,11 +538,11 @@ internal static partial class ActivitySettlementReplay
             }
             case "battle-pass-stale-daily-badge":
             {
-                const string pass = "data/evidence/2026-11-24/battle-pass/";
-                const string claimed = "data/evidence/2026-11-24/daily-exploration/141844-battle-pass-152-daily-confirm.png";
+                const string pass = "tests/fixtures/evidence/2026-11-24/battle-pass/";
+                const string claimed = "tests/fixtures/evidence/2026-11-24/daily-exploration/141844-battle-pass-152-daily-confirm.png";
                 using var rewards = new BattlePassRewards(assets, ocr);
                 return await Run(rewards, rewards.Completion, [
-                    new("data/evidence/2026-11-27/battle-pass/152-upgrade-offer.png", 1100, 42),
+                    new("tests/fixtures/evidence/2026-11-27/battle-pass/152-upgrade-offer.png", 1100, 42),
                     new(claimed, 697, 92, Compose: frame =>
                     {
                         // Simulate the daily notification badge lingering after the last claim.
@@ -569,7 +569,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "village-one-rice":
             {
-                const string sample = "data/evidence/2026-11-24/daily-152/formal/102425.536.png";
+                const string sample = "tests/fixtures/evidence/2026-11-24/daily-152/formal/102425.536.png";
                 using var image = Cv2.ImRead(Path.Combine(repository, sample));
                 using var wallet = new Mat();
                 Cv2.CvtColor(image, wallet, ColorConversionCodes.BGR2BGRA);
@@ -589,8 +589,8 @@ internal static partial class ActivitySettlementReplay
             }
             case "cold-login":
             {
-                const string recorded = "data/evidence/2026-11-24/daily-152/";
-                const string prior = "data/evidence/2026-11-23/instance-login/";
+                const string recorded = "tests/fixtures/evidence/2026-11-24/daily-152/";
+                const string prior = "tests/fixtures/evidence/2026-11-23/instance-login/";
                 var notices = new List<string>();
                 using var navigation = new TaskMenuNavigation(assets, ocr);
                 using var daily = new DailySequence(notices.Add, navigation: navigation);
@@ -637,7 +637,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "bounty-idle-intelligence":
             {
-                const string mainline = "data/evidence/2026-11-23/instance-login/mainline-152/";
+                const string mainline = "tests/fixtures/evidence/2026-11-23/instance-login/mainline-152/";
                 const string home = recent + "000000-home-home.png";
                 const string hall = mainline + "frame-0613-191932.273.jpg";
                 const string lobby = mainline + "frame-0615-191933.273.jpg";
@@ -659,12 +659,12 @@ internal static partial class ActivitySettlementReplay
                 var exit = BountyQuotaExit('A');
                 exit[1] = exit[1] with { File = mainline + "frame-0360-191725.781.jpg" };
                 var proof = await Run(daily, daily.Completion, [new(home, 865, 600),
-                    new("data/runtime/frame-worker/20261123-160114-stability-acceptance/160151.093.png", 751, 400),
+                    new("tests/fixtures/runtime/frame-worker/20261123-160114-stability-acceptance/160151.093.png", 751, 400),
                     .. exit[..^1], new(home, 864, 612), new(hall, 373, 389),
                     new(lobby, 866, 51), new(recent + "000005-tasks-reset_tasks_scroll.png", 760, 177),
                     new(recent + "000007-tasks-claim.png", 999, 210, 92), new(recent + "000010-reward-confirm_reward.png", 640, 644),
                     new(recent + "000012-tasks-reset_tasks_scroll.png", 760, 177), new(recent + "000013-tasks-scroll_tasks.png", 760, 315),
-                    new("data/runtime/frame-worker/20261123-133938-intelligence/1795412438942420800.png", 1120, 111),
+                    new("tests/fixtures/runtime/frame-worker/20261123-133938-intelligence/1795412438942420800.png", 1120, 111),
                     new(lobby, 642, 564), new(recent + "000004-event_home-tasks.png")], false);
                 if (waiting is not { WaitingForInvitation: true, Parked: true })
                     throw new InvalidDataException("Waiting social bounty preempted intelligence matching.");
@@ -678,7 +678,7 @@ internal static partial class ActivitySettlementReplay
                 return await VerifyNavigationTimeout(repository, assets);
             case "intelligence-score-startup":
             {
-                const string score = "data/evidence/2026-11-24/pet-feeding/1.png";
+                const string score = "tests/fixtures/evidence/2026-11-24/pet-feeding/1.png";
                 using var navigation = new TaskMenuNavigation(assets, ocr);
                 using var daily = new DailySequence(_ => { }, navigation: navigation);
                 daily.Add("小屋修炼", () => null);
@@ -689,15 +689,15 @@ internal static partial class ActivitySettlementReplay
             }
             case "limited-day-eight":
             {
-                const string calendarFrames = "data/evidence/2026-11-24/daily-152/samples/";
+                const string calendarFrames = "tests/fixtures/evidence/2026-11-24/daily-152/samples/";
                 using var limited = new LimitedSignIn(assets, ocr);
                 return await Run(limited, limited.Completion, [new(calendarFrames + "094444.878.png", 1220, 705),
                     new(calendarFrames + "094436.876.png", 640, 602, 5), new(calendarFrames + "094436.876.png")], false);
             }
             case "quiz-six":
             {
-                const string question = "data/evidence/2026-11-23/instance-login/final-dual-release/quiz-152/190402.044.png";
-                const string feedback = "data/evidence/2026-11-23/daily-stability/155307.717-quiz-number-feedback.png";
+                const string question = "tests/fixtures/evidence/2026-11-23/instance-login/final-dual-release/quiz-152/190402.044.png";
+                const string feedback = "tests/fixtures/evidence/2026-11-23/daily-stability/155307.717-quiz-number-feedback.png";
                 var directory = Directory.CreateTempSubdirectory("ninja3-quiz-six-");
                 try
                 {
@@ -724,12 +724,12 @@ internal static partial class ActivitySettlementReplay
             }
             case "mutual-invite":
             {
-                const string home = "data/runtime/daily-cleanup/runs/20261123-100713-874000-house/0003-home-tap.png";
-                const string invite = "data/runtime/daily-cleanup/runs/20261123-100713-874000-house/0004-invite-tap.png";
-                const string capped = "data/evidence/2026-11-17/daily-exploration/112848-bounty-recruit-close.png";
-                const string settled = "data/runtime/frame-worker/20261123-160752-stability-clean-cycle/161125.797.png";
-                const string signed = "data/evidence/2026-11-16/daily-exploration/085540-activities.png";
-                const string guest = "data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
+                const string home = "tests/fixtures/runtime/daily-cleanup/runs/20261123-100713-874000-house/0003-home-tap.png";
+                const string invite = "tests/fixtures/runtime/daily-cleanup/runs/20261123-100713-874000-house/0004-invite-tap.png";
+                const string capped = "tests/fixtures/evidence/2026-11-17/daily-exploration/112848-bounty-recruit-close.png";
+                const string settled = "tests/fixtures/runtime/frame-worker/20261123-160752-stability-clean-cycle/161125.797.png";
+                const string signed = "tests/fixtures/evidence/2026-11-16/daily-exploration/085540-activities.png";
+                const string guest = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
                 Step cappedRoom = new(capped, 1115, 660, 35, Compose: image =>
                 {
                     // The recording shows the capped A room from the captain's side. Use the guest's actual ready button.
@@ -781,7 +781,7 @@ internal static partial class ActivitySettlementReplay
             case "house-interrupt":
             {
                 const string home = recent + "000000-home-home.png";
-                const string village = "data/evidence/2026-11-16/daily-exploration/";
+                const string village = "tests/fixtures/evidence/2026-11-16/daily-exploration/";
                 DateTimeOffset before = new(2026, 11, 23, 14, 0, 0, TimeSpan.FromHours(8));
                 int monthlyStarts = 0, renewed = 0, nextStarts = 0;
                 var signedIn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -809,7 +809,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "shop-buttons":
             {
-                const string run = "data/evidence/2026-11-23/instance-login/daily-shop-frames/";
+                const string run = "tests/fixtures/evidence/2026-11-23/instance-login/daily-shop-frames/";
                 const string shelf = run + "181837.png", checkout = run + "181839.png";
                 var purchase = await Simulation.VerifyShop(Path.Combine(repository, shelf), Path.Combine(repository, checkout),
                     assets, null, dailyBooklet: true);
@@ -817,12 +817,12 @@ internal static partial class ActivitySettlementReplay
                 using var sequence = new DailySequence(_ => { }, navigation: navigation);
                 sequence.Add("小屋训练", () => null);
                 var recovery = await Run(sequence, sequence.Completion, [new(checkout, 1100, 90), new(shelf, 75, 45),
-                    new("data/evidence/2026-11-23/instance-login/instance1-isolated-175003.png")], true);
+                    new("tests/fixtures/evidence/2026-11-23/instance-login/instance1-isolated-175003.png")], true);
                 return new { verified = true, purchase, recovery };
             }
             case "monthly-eleven":
             {
-                const string pages = "data/evidence/2026-11-23/instance-login/monthly-frames/";
+                const string pages = "tests/fixtures/evidence/2026-11-23/instance-login/monthly-frames/";
                 using var monthly = new MonthlySignIn(assets, ocr);
                 var path = await Run(monthly, monthly.Completion, [
                     new(pages + "180151.png", 950, 625, SwipeEnd: new(950, 365)),
@@ -833,7 +833,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "monthly-twelve":
             {
-                const string run = "data/evidence/2026-11-24/daily-152/formal/";
+                const string run = "tests/fixtures/evidence/2026-11-24/daily-152/formal/";
                 const string available = run + "095232.717.png", clipped = run + "095236.815.png",
                     scrolled = run + "095240.910.png";
                 var checks = new List<object>();
@@ -853,9 +853,9 @@ internal static partial class ActivitySettlementReplay
             }
             case "task-login":
             {
-                const string login = "data/evidence/2026-11-23/instance-login/instance0-isolated-175002.png";
-                const string home = "data/evidence/2026-11-23/instance-login/instance1-isolated-175003.png";
-                const string archive = "data/evidence/2026-11-16/daily-exploration/";
+                const string login = "tests/fixtures/evidence/2026-11-23/instance-login/instance0-isolated-175002.png";
+                const string home = "tests/fixtures/evidence/2026-11-23/instance-login/instance1-isolated-175003.png";
+                const string archive = "tests/fixtures/evidence/2026-11-16/daily-exploration/";
                 using var navigation = new TaskMenuNavigation(assets, ocr);
                 using var sequence = new DailySequence(_ => { }, navigation: navigation);
                 var notices = new List<string>();
@@ -868,11 +868,11 @@ internal static partial class ActivitySettlementReplay
                     return new(task, task, task.Completion, () => { });
                 });
                 var path = await Run(global, sequence.Completion, [
-                    new("data/evidence/2026-11-23/plan-switch/before.png", 852, 460, 24),
+                    new("tests/fixtures/evidence/2026-11-23/plan-switch/before.png", 852, 460, 24),
                     new(login, 640, 514), new(home, 53, 274),
-                    new("data/evidence/2026-11-23/instance-login/family-frames/180213.png", 471, 525),
-                    new("data/evidence/2026-11-23/instance-login/weapon-frames/180250.png", 471, 525),
-                    new("data/evidence/2026-11-19/game-ui-navigation/network-retry.png", 637, 539),
+                    new("tests/fixtures/evidence/2026-11-23/instance-login/family-frames/180213.png", 471, 525),
+                    new("tests/fixtures/evidence/2026-11-23/instance-login/weapon-frames/180250.png", 471, 525),
+                    new("tests/fixtures/evidence/2026-11-19/game-ui-navigation/network-retry.png", 637, 539),
                     new(login, 640, 514),
                     new(archive + "085540-activities.png")], true);
                 int logins = notices.Count(message => message.Contains("已点击登录"));
@@ -907,7 +907,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "task-navigation":
             {
-                const string xumiRun = "data/runtime/frame-worker/20261123-135021-daily-xumi/";
+                const string xumiRun = "tests/fixtures/runtime/frame-worker/20261123-135021-daily-xumi/";
                 const string tasks = xumiRun + "1795413258992698400.png";
                 const string lobby = xumiRun + "1795413102963786400.png";
                 const string setup = xumiRun + "1795413153933480400.png";
@@ -928,27 +928,27 @@ internal static partial class ActivitySettlementReplay
                 await Route("须弥幻境", new(abyss + "worker-reward.png", 984, 201),
                     new(abyss + "repeat-stall-after-settlement.png", 42, 43),
                     new(abyss + "dungeons.png", 52, 56), new(abyss + "family.png", 90, 65), new(home));
-                const string family = "data/evidence/2026-11-16/daily-exploration/";
+                const string family = "tests/fixtures/evidence/2026-11-16/daily-exploration/";
                 await Route("须弥幻境", new(family + "172909-family-after-load.png", 640, 650),
                     new(abyss + "family.png", 90, 65), new(home));
                 await Route("须弥幻境", new(family + "090013-family-blessing.png", 50, 55),
                     new(abyss + "family.png", 90, 65), new(home));
                 await Route("深渊备战", new Step(abyss + "worker-reward.png"));
                 await Route("深渊备战", new Step(abyss + "dungeons.png"));
-                const string bountyNavigation = "data/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
+                const string bountyNavigation = "tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
                 await Route("好友饭团",
-                    new("data/evidence/2026-11-23/mumu-sdk-session/current.png", 750, 350),
-                    new("data/evidence/2026-11-17/daily-exploration/112848-bounty-recruit-close.png", 65, 50),
+                    new("tests/fixtures/evidence/2026-11-23/mumu-sdk-session/current.png", 750, 350),
+                    new("tests/fixtures/evidence/2026-11-17/daily-exploration/112848-bounty-recruit-close.png", 65, 50),
                     new(family + "134425-bounty-leave-room.png", 810, 525),
                     new(bountyNavigation + "0016-bounty_daily-tap.png", 65, 50),
                     new(bountyNavigation + "0006-bounty_hub-tap.png", 65, 50), new(hall, 65, 50), new(home));
                 await Route("忍村试炼", new(bountyNavigation + "0015-bounty_grade-tap.png", 895, 165),
                     new(bountyNavigation + "0016-bounty_daily-tap.png", 65, 50), new(home));
-                const string pets = "data/runtime/daily-cleanup/runs/20261119-115110-740100-pet_feed/";
+                const string pets = "tests/fixtures/runtime/daily-cleanup/runs/20261119-115110-740100-pet_feed/";
                 await Route("竞技场结算", new(pets + "0003-pet-routes-tap.png", 65, 50),
                     new(pets + "0002-pet-main-tap.png", 65, 50), new(home));
-                const string quiz = "data/runtime/daily-cleanup/runs/20261123-102053-913000-landlady_quiz/0005-landlady-quiz-wait.png";
-                const string arena = "data/runtime/daily-cleanup/runs/20261123-102014-795500-arena_reward/";
+                const string quiz = "tests/fixtures/runtime/daily-cleanup/runs/20261123-102053-913000-landlady_quiz/0005-landlady-quiz-wait.png";
+                const string arena = "tests/fixtures/runtime/daily-cleanup/runs/20261123-102014-795500-arena_reward/";
                 await Route("老板娘问答", new Step(quiz));
                 await Route("免费咒印", new(quiz, 60, 50), new(arena + "0003-arena-tap.png", 60, 50),
                     new(arena + "0004-arena-menu-tap.png", 75, 55), new(home));
@@ -961,14 +961,14 @@ internal static partial class ActivitySettlementReplay
             }
             case "draw-rewards":
             {
-                const string archive = "data/evidence/2026-11-16/daily-exploration/";
-                const string weapon = "data/evidence/2026-11-23/instance-login/weapon-frames/180315.png";
+                const string archive = "tests/fixtures/evidence/2026-11-16/daily-exploration/";
+                const string weapon = "tests/fixtures/evidence/2026-11-23/instance-login/weapon-frames/180315.png";
                 const string curse = archive + "090225-curse-result.png";
                 var checks = new List<object>();
                 using (var paid = new FreeDailyAttempt(assets, ocr, FreeDailyKind.Weapon))
                 {
                     checks.Add(await Run(paid, paid.Completion,
-                        [new("data/evidence/2026-11-23/instance-login/instance0-isolated-181742.png")], true));
+                        [new("tests/fixtures/evidence/2026-11-23/instance-login/instance0-isolated-181742.png")], true));
                     foreach (string text in new[] { "28/1召唤一次", "10小时42分", "10小时42分。28/10召唤十次" })
                         if (FreeDailyAttempt.IsCompleted(FreeDailyKind.Weapon, text))
                             throw new InvalidOperationException("Missing same-frame single-draw cooldown evidence.");
@@ -985,14 +985,14 @@ internal static partial class ActivitySettlementReplay
                     daily.Add("免费咒印", () => null);
                     checks.Add(await Run(daily, daily.Completion,
                         [new(result, 460, 666), new(cooldown, kind == FreeDailyKind.Weapon ? 40 : 78, 50),
-                         new("data/evidence/2026-11-23/instance-login/instance1-isolated-175003.png")], true));
+                         new("tests/fixtures/evidence/2026-11-23/instance-login/instance1-isolated-175003.png")], true));
                 }
                 return new { verified = true, checks };
             }
             case "curse-entry":
             {
-                const string pages = "data/evidence/2026-11-16/daily-exploration/";
-                const string dailies = "data/runtime/daily-cleanup/runs/";
+                const string pages = "tests/fixtures/evidence/2026-11-16/daily-exploration/";
+                const string dailies = "tests/fixtures/runtime/daily-cleanup/runs/";
                 var checks = new List<object>();
                 foreach (var entry in new Step[] {
                     new(dailies + "20261123-100835-499000-curse/0075-summon-tap.png", 104, 557),
@@ -1040,11 +1040,11 @@ internal static partial class ActivitySettlementReplay
                 }
             case "bounty-defeat":
             {
-                const string evidence = "data/evidence/2026-11-23/instance-login/";
-                const string recording = "data/runtime/frame-worker/20261123-182834-152-daily-candidate/";
+                const string evidence = "tests/fixtures/evidence/2026-11-23/instance-login/";
+                const string recording = "tests/fixtures/runtime/frame-worker/20261123-182834-152-daily-candidate/";
                 const string defeat = evidence + "bounty-friend-defeat.png";
                 const string board = recording + "183054.513.png";
-                const string leave = "data/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png";
+                const string leave = "tests/fixtures/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png";
                 var checks = new List<object>();
                 var notices = new List<string>();
                 BountySocialGoal? remaining = null;
@@ -1064,7 +1064,7 @@ internal static partial class ActivitySettlementReplay
                 }
                 using (var guest = new DailyBounty(assets, ocr, 'S', null, false, false, invitedMatch: true))
                 {
-                    const string guestRoom = "data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
+                    const string guestRoom = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
                     checks.Add(await Run(guest, guest.Completion, [new(evidence + "instance1-isolated-183525.png", 640, 542),
                         new(guestRoom, 65, 50), new(leave, 810, 525), new(board, 65, 50),
                         new(recording + "182920.511.png", 65, 50), new(evidence + "instance1-isolated-175003.png")], true));
@@ -1095,15 +1095,15 @@ internal static partial class ActivitySettlementReplay
                 return new { verified = true, checks, protectedFrames = 3 };
             }
             case "bounty":
-                const string regular = "data/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
-                const string previousGrade = "data/runtime/daily-cleanup/runs/20261116-135300-314700-bounty-D/";
+                const string regular = "tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
+                const string previousGrade = "tests/fixtures/runtime/daily-cleanup/runs/20261116-135300-314700-bounty-D/";
                 using (var bounty = new DailyBounty(assets, ocr, 'A', null, activeInvite: false, passiveInvite: false))
                     return await Run(bounty, bounty.Completion, [
                         new(regular + "0006-bounty_hub-tap.png", 155, 675),
                         new(regular + "0008-bounty_tasks-tap.png", 1025, 155),
                         new(regular + "0009-bounty_hub-tap.png", 360, 400),
                         new(regular + "0011-bounty_daily-tap.png", 380, 172),
-                        new("data/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/0020-bounty_free-tap.png", 810, 170),
+                        new("tests/fixtures/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/0020-bounty_free-tap.png", 810, 170),
                         new(previousGrade + "0011-bounty_daily-tap.png", 730, 670),
                         new(previousGrade + "0010-bounty_grade-tap.png", 640, 423),
                         new(regular + "0015-bounty_grade-tap.png", 640, 490),
@@ -1142,8 +1142,8 @@ internal static partial class ActivitySettlementReplay
             }
             case "bounty-s-refresh":
             {
-                const string first = "data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/";
-                const string later = "data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
+                const string first = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/";
+                const string later = "tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
                 string available = first + "0008-bounty_order-tap.png";
                 using var model = new BountyBadgeMatcher(assets);
                 using var reference = await RankModel.Open(Path.Combine(assets, "rank-s-board.onnx"), false, false, 6);
@@ -1170,7 +1170,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "bounty-team-channel":
             {
-                const string frames = "data/evidence/2026-11-17/daily-exploration/";
+                const string frames = "tests/fixtures/evidence/2026-11-17/daily-exploration/";
                 var poster = new RegionRecruitment(teamChannel: true);
                 var taps = new List<ScreenPoint>();
                 var messages = new List<string>();
@@ -1238,8 +1238,8 @@ internal static partial class ActivitySettlementReplay
                     quotas.Observe(grade, before, false);
                     if (quotas.IsExhausted(grade, before)) throw new InvalidDataException("A positive quota must clear an observed limit.");
                 }
-                const string cappedRoom = "data/evidence/2026-11-17/daily-exploration/112848-bounty-recruit-close.png";
-                const string plainRoom = "data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
+                const string cappedRoom = "tests/fixtures/evidence/2026-11-17/daily-exploration/112848-bounty-recruit-close.png";
+                const string plainRoom = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
                 using var capped = RewardHeader(cappedRoom);
                 using var plain = RewardHeader(plainRoom);
                 async Task<OcrQueue.Word[]> ReadHeader(Mat header, long sequence)
@@ -1309,9 +1309,9 @@ internal static partial class ActivitySettlementReplay
             case "bounty-source-claim":
                 using (var flow = new DailyBounty(assets, ocr, 'A', null, activeInvite: true, passiveInvite: false))
                     return await Run(flow, flow.Completion, [
-                        new("data/runtime/daily-cleanup/runs/20261118-102436-170900-bounty-A/0010-bounty_tasks-tap.png", 919, 269, 18),
-                        new("data/evidence/2026-11-17/daily-exploration/112544-bounty-task-panel.png",1025,155),
-                        new("data/runtime/frame-worker/20261123-153247-recovery-bounties/153329.592.png")], false);
+                        new("tests/fixtures/runtime/daily-cleanup/runs/20261118-102436-170900-bounty-A/0010-bounty_tasks-tap.png", 919, 269, 18),
+                        new("tests/fixtures/evidence/2026-11-17/daily-exploration/112544-bounty-task-panel.png",1025,155),
+                        new("tests/fixtures/runtime/frame-worker/20261123-153247-recovery-bounties/153329.592.png")], false);
             case "bounty-combat-transition":
                 return await VerifyBountyCombatTransition(repository, assets, ocr);
             case "bounty-ninjutsu":
@@ -1323,7 +1323,7 @@ internal static partial class ActivitySettlementReplay
             case "bounty-hall-recovery":
                 using (var bounty = new DailyBounty(assets, ocr, 'A', null, false, false))
                 {
-                    const string hall = "data/runtime/frame-worker/20261123-155031-stability-cycle/";
+                    const string hall = "tests/fixtures/runtime/frame-worker/20261123-155031-stability-cycle/";
                     return await Run(bounty, bounty.Completion, [new(hall + "155228.787.png", 1050, 400),
                         new(hall + "155231.806.png", 54, 400), new(regular + "0006-bounty_hub-tap.png", 155, 675),
                         new(regular + "0008-bounty_tasks-tap.png")], false);
@@ -1340,21 +1340,21 @@ internal static partial class ActivitySettlementReplay
             case "bounty-hall-ends":
                 using (var bounty = new DailyBounty(assets, ocr, 'A', null, false, false))
                 {
-                    const string hall = "data/runtime/frame-worker/20261123-155031-stability-cycle/155228.787.png";
+                    const string hall = "tests/fixtures/runtime/frame-worker/20261123-155031-stability-cycle/155228.787.png";
                     return await Run(bounty, CheckDeferred(bounty.Completion, "卡片列表两端"),
                         [new(hall, 1050, 400), new(hall, 300, 400), new(hall, 65, 50), new(recent + "000000-home-home.png")], true);
                 }
             case "bounty-hall-centered":
                 using (var bounty = new DailyBounty(assets, ocr, 'A', null, false, false))
                     return await Run(bounty, bounty.Completion, [
-                        new("data/runtime/frame-worker/20261123-160114-stability-acceptance/160151.093.png", 751, 400),
+                        new("tests/fixtures/runtime/frame-worker/20261123-160114-stability-acceptance/160151.093.png", 751, 400),
                         new(regular + "0006-bounty_hub-tap.png", 155, 675), new(regular + "0008-bounty_tasks-tap.png")], false);
             case "bounty-no-team":
                 using (var bounty = new DailyBounty(assets, ocr, 'A', null, false, false))
                     return await Run(bounty, bounty.Completion, [new(regular + "0021-bounty_leave-tap.png", 810, 525),
                         new(regular + "0006-bounty_hub-tap.png", 155, 675), new(regular + "0008-bounty_tasks-tap.png", 1025, 155),
                         new(regular + "0009-bounty_hub-tap.png", 360, 400), new(regular + "0011-bounty_daily-tap.png", 380, 172),
-                        new("data/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/0020-bounty_free-tap.png",810, 170),
+                        new("tests/fixtures/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/0020-bounty_free-tap.png",810, 170),
                         new(regular + "0024-bounty_daily-tap.png", 1120, 670, 16), new(regular + "0024-bounty_daily-tap.png")],
                         false, () => bounty.CanYield, finalTimeoutSeconds: 8);
             case "bounty-social-quota":
@@ -1376,7 +1376,7 @@ internal static partial class ActivitySettlementReplay
                     return await Run(trial, trial.Completion, XumiSettlementSteps(), false);
             case "intelligence-152-rows":
             {
-                const string field = "data/evidence/2026-11-24/daily-152/formal/";
+                const string field = "tests/fixtures/evidence/2026-11-24/daily-152/formal/";
                 const string scrolled = field + "100842.544.png", fireReward = field + "101314.437.png";
                 using var portraits = await IntelligencePortraits.Open(assets, offlineCpu: true);
                 using var incomplete = new IntelligenceActivity(assets, ocr, portraits, continuous: false);
@@ -1411,7 +1411,7 @@ internal static partial class ActivitySettlementReplay
                         new(recent + "000010-reward-confirm_reward.png", 640, 644),
                         new(recent + "000012-tasks-reset_tasks_scroll.png", 760, 177),
                         new(recent + "000013-tasks-scroll_tasks.png", 760, 315),
-                        new("data/runtime/frame-worker/20261123-133938-intelligence/1795412438942420800.png", 1120, 111),
+                        new("tests/fixtures/runtime/frame-worker/20261123-133938-intelligence/1795412438942420800.png", 1120, 111),
                         new(recent + "000004-event_home-tasks.png")], false, () => incomplete.CanYield);
                     return new { verified = true, activity, claimed, partial };
                 }
@@ -1423,7 +1423,7 @@ internal static partial class ActivitySettlementReplay
                         new(weekend + "18-activity-home.png", 990, 50),
                         new(weekend + "tasks-claim/000.png", 1110, 680),
                         new(weekend + "tasks-claim/004.png", 640, 644),
-                        new("data/runtime/weekend-race/runs/20261122-194158-359700/1795347721003487200-tasks.png", 1160, 105),
+                        new("tests/fixtures/runtime/weekend-race/runs/20261122-194158-359700/1795347721003487200-tasks.png", 1160, 105),
                         new(weekend + "18-activity-home.png", 65, 45),
                         new(recent + "000002-hall-hall.png", 50, 45),
                         new(recent + "000000-home-home.png")], true);
@@ -1433,16 +1433,16 @@ internal static partial class ActivitySettlementReplay
                     true, _ => { }, () => 0, _ => { }, () => new(2026, 11, 27, 21, 5, 0, TimeSpan.FromHours(8)));
                 return await Run(flow, flow.Completion, [
                     new(recent + "000000-home-home.png", 1010, 450),
-                    new("data/evidence/2026-11-16/daily-exploration/172909-family-after-load.png", 640, 650),
-                    new("data/runtime/frame-worker/20261123-135921-abyss/1795413672601709200.png", 1080, 361),
+                    new("tests/fixtures/evidence/2026-11-16/daily-exploration/172909-family-after-load.png", 640, 650),
+                    new("tests/fixtures/runtime/frame-worker/20261123-135921-abyss/1795413672601709200.png", 1080, 361),
                     new(abyss + "lobby.png", 1141, 435),
-                    new("data/evidence/2026-11-27/daily-exploration/194034-abyss152-adventure.png", 870, 68, 28),
-                    new("data/evidence/2026-11-27/daily-exploration/203713-abyss152-previous-round.png")], false);
+                    new("tests/fixtures/evidence/2026-11-27/daily-exploration/194034-abyss152-adventure.png", 870, 68, 28),
+                    new("tests/fixtures/evidence/2026-11-27/daily-exploration/203713-abyss152-previous-round.png")], false);
             }
             case "family-abyss-team-timeout":
             {
-                const string family = "data/evidence/2026-11-27/daily-exploration/";
-                const string ready = "data/runtime/family-abyss/20261127-152/201215.png";
+                const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
+                const string ready = "tests/fixtures/runtime/family-abyss/20261127-152/201215.png";
                 var wall = new DateTimeOffset(2026, 11, 27, 20, 1, 0, TimeSpan.FromHours(8));
                 using var flow = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2), false,
                     message => { if (message.Contains("等待开战")) wall = wall.AddSeconds(61); },
@@ -1458,7 +1458,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-abyss-existing-attempts":
             {
-                const string family = "data/evidence/2026-11-27/daily-exploration/";
+                const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
                 int count = 0;
                 using var flow = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "completed", 3),
                     false, _ => { }, () => count, _ => throw new InvalidOperationException("查看宝箱不能登记挑战。"),
@@ -1477,8 +1477,8 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-abyss-rewards":
             {
-                const string boxes = "data/experiments/abyss/2026-11-27/";
-                const string family = "data/evidence/2026-11-27/daily-exploration/";
+                const string boxes = "tests/fixtures/experiments/abyss/2026-11-27/";
+                const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
                 using var flow = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2),
                     true, _ => { }, () => 3, _ => throw new InvalidOperationException("开箱不能登记挑战。"),
                     () => new(2026, 11, 27, 21, 5, 0, TimeSpan.FromHours(8)));
@@ -1486,11 +1486,11 @@ internal static partial class ActivitySettlementReplay
                     new(family + "194027-abyss152-home.png", 140, 536),
                     new(family + "194034-abyss152-adventure.png", 870, 68, 28),
                     new(boxes + "rank-available.png", 1157, 694, 18),
-                    new("data/runtime/family-abyss/20261127-152/200810.png", 640, 642, 21),
+                    new("tests/fixtures/runtime/family-abyss/20261127-152/200810.png", 640, 642, 21),
                     new(family + "194034-abyss152-adventure.png", 865, 565),
                     new(family + "194047-abyss152-teams.png", 1100, 72, 24),
                     new(boxes + "chest-available.png", 257, 515),
-                    new("data/runtime/family-abyss/20261127-152/200810.png", 640, 642, 21),
+                    new("tests/fixtures/runtime/family-abyss/20261127-152/200810.png", 640, 642, 21),
                     new(boxes + "chest-claimed.png", 65, 360),
                     new(family + "211027-abyss152-post-claim-1.png", 47, 45),
                     new(family + "211023-abyss152-post-claim-0.png", 986, 69, 28),
@@ -1499,8 +1499,8 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-abyss-rewards-claimed":
             {
-                const string frames = "data/runtime/family-abyss/20261127-152/";
-                const string family = "data/evidence/2026-11-27/daily-exploration/";
+                const string frames = "tests/fixtures/runtime/family-abyss/20261127-152/";
+                const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
                 using var flow = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2),
                     true, _ => { }, () => 8, _ => throw new InvalidOperationException("开箱不能登记挑战。"),
                     () => new(2026, 11, 27, 21, 8, 0, TimeSpan.FromHours(8)));
@@ -1515,12 +1515,12 @@ internal static partial class ActivitySettlementReplay
                     new(family + "211030-abyss152-post-claim-2.png", 65, 360),
                     new(family + "211027-abyss152-post-claim-1.png", 47, 45),
                     new(family + "211023-abyss152-post-claim-0.png", 986, 69, 28),
-                    new("data/evidence/2026-11-27/family-abyss/personal-rewards-complete.png", 1025, 101),
+                    new("tests/fixtures/evidence/2026-11-27/family-abyss/personal-rewards-complete.png", 1025, 101),
                     new(family + "211023-abyss152-post-claim-0.png")], true);
             }
             case "family-abyss-battle-floor":
             {
-                const string frames = "data/runtime/family-abyss/20261127-152/";
+                const string frames = "tests/fixtures/runtime/family-abyss/20261127-152/";
                 var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var flow = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "floor", 45),
                     false, log.Enqueue, () => 0, _ => { },
@@ -1556,8 +1556,8 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-abyss-settlement":
             {
-                const string result = "data/runtime/family-abyss/20261127-152/200324.png";
-                const string family = "data/evidence/2026-11-27/daily-exploration/";
+                const string result = "tests/fixtures/runtime/family-abyss/20261127-152/200324.png";
+                const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
                 var keys = new List<string>();
                 using var recovery = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2),
                     false, _ => { }, () => keys.Count, keys.Add,
@@ -1572,7 +1572,7 @@ internal static partial class ActivitySettlementReplay
             }
             case "family-abyss-preparation":
             {
-                const string family = "data/evidence/2026-11-27/daily-exploration/";
+                const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
                 var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var activityPolicy = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2),
                     false, log.Enqueue, () => 0, _ => throw new InvalidOperationException("Waiting was counted as combat."),
@@ -1597,7 +1597,7 @@ internal static partial class ActivitySettlementReplay
                 using (var preparation = new AbyssPreparation(assets, ocr))
                     return await Run(preparation, preparation.Completion, [
                         new(recent + "000000-home-home.png", 1010, 450),
-                        new("data/runtime/frame-worker/20261123-135921-abyss/1795413672601709200.png", 1080, 361),
+                        new("tests/fixtures/runtime/frame-worker/20261123-135921-abyss/1795413672601709200.png", 1080, 361),
                         new(abyss + "lobby.png", 1141, 435),
                         new(abyss + "dungeons.png", 415, 565),
                         new(abyss + "select.png", 494, 441),
@@ -1620,7 +1620,7 @@ internal static partial class ActivitySettlementReplay
                     return new { verified = true, fixture = "composited reward states for three dungeons", result };
                 }
             case "abyss-full":
-                const string live = "data/runtime/frame-worker/20261123-140950-abyss/";
+                const string live = "tests/fixtures/runtime/frame-worker/20261123-140950-abyss/";
                 using (var preparation = new AbyssPreparation(assets, ocr))
                     return await Run(preparation, preparation.Completion, [
                         new(live + "1795414192156036400.png", 290, 605),

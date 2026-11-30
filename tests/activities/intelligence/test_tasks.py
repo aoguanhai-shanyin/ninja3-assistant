@@ -8,7 +8,7 @@ import numpy as np
 from ninja3_assistant.activities.intelligence.tasks import TaskVision
 
 ROOT = project_root()
-LIVE = ROOT/'data/intelligence-simulation/live'
+LIVE = ROOT/'tests/fixtures/intelligence-simulation/live'
 
 
 def load(name):
@@ -48,7 +48,7 @@ class ActivityTasksTest(unittest.TestCase):
             self.assertNotEqual(self.vision.detect(modified).kind, 'reward')
 
     def test_current_character_daily_and_daily_reward(self):
-        path = ROOT/'data/intelligence-simulation/runs/20261114-132033-551800/000023-tasks-wait.png'
+        path = ROOT/'tests/fixtures/intelligence-simulation/runs/20261114-132033-551800/000023-tasks-wait.png'
         image = cv2.cvtColor(cv2.imread(str(path)), cv2.COLOR_BGR2RGB)
         result = self.vision.detect(image)
         self.assertEqual(result.present, ('games', 'characters'))

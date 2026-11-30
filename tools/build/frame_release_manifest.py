@@ -29,7 +29,8 @@ def source_hashes(root):
     sources = set()
     for pattern in ('worker/*.cs', 'worker/*.csproj', 'worker/*.xml', 'worker/*.LICENSE', 'winui/*.cs', 'winui/*.xaml', 'winui/*.csproj',
                     'winui/*.manifest', 'winui/Assets/*', 'native_touch/*.cpp', 'native_touch/*.h',
-                    'native_touch/build.cmd', 'assets/asset-manifest.json', 'tools/build/build*.ps1', 'tools/build/frame_release_manifest.py',
+                    'native_touch/build.cmd', 'assets/asset-manifest.json', 'assets/template-match.onnx',
+                    'tools/build/build*.ps1', 'tools/build/frame_release_manifest.py',
                     'tools/build/build_intelligence_portrait_batch.py', 'src/ninja3_assistant/vision/template_match.py',
                     'tools/models/stage_*.py', 'tools/models/batch_rank_model.py', 'tools/models/weekend_templates.json'):
         sources.update(path for path in root.glob(pattern) if path.is_file())

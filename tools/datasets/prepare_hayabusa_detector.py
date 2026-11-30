@@ -328,7 +328,7 @@ def apply_review(output, review_file, *, curated=None, reviewed_train_only=False
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--video',type=Path,required=True)
-    parser.add_argument('--catalog',type=Path,default=ROOT/'data/hayabusa-video-study/board-catalog.json')
+    parser.add_argument('--catalog',type=Path,default=ROOT/'tests/fixtures/hayabusa-video-study/board-catalog.json')
     parser.add_argument('--output',type=Path,default=ROOT/'data/hayabusa-detector-v1')
     parser.add_argument('--interval',type=float,default=.75)
     parser.add_argument('--cpu',action='store_true')

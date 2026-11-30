@@ -11,7 +11,7 @@ from ninja3_assistant.activities.bounty.daily_vision import DailyBountyVision
 from ninja3_assistant.paths import project_root
 
 
-DATA=project_root()/'data/evidence/2026-11-16/daily-exploration'
+DATA=project_root()/'tests/fixtures/evidence/2026-11-16/daily-exploration'
 
 
 class DailyBountyVisionTest(unittest.TestCase):
@@ -20,7 +20,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         cls.vision=DailyBountyVision()
 
     def test_152_refreshes_the_observed_empty_s_board_and_honors_cooldown(self):
-        run=project_root()/'data/runtime/daily-cleanup/runs/20261119-135208-715700-bounty-S'
+        run=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-135208-715700-bounty-S'
         path=run/'0011-bounty_order-retry.png'
         if not path.is_file():
             self.skipTest('requires the local 152 S bounty replay')
@@ -57,7 +57,7 @@ class DailyBountyVisionTest(unittest.TestCase):
             self.assertFalse(self.vision.current_action(board,decision,frame))
 
     def test_real_s_order_turns_off_observed_ss_filter(self):
-        run=project_root()/'data/runtime/daily-cleanup/runs/20261119-113407-130900-bounty-S'
+        run=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-113407-130900-bounty-S'
         records=[json.loads(line) for line in (run/'events.jsonl').read_text(encoding='utf-8').splitlines()]
         record=next(r for r in records if r.get('frame')=='0007-bounty_order-wait.png')
         frame=cv2.cvtColor(cv2.imread(str(run/record['frame'])),cv2.COLOR_BGR2RGB)
@@ -70,7 +70,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertEqual((decision.action,decision.point,decision.status),('tap',(978,171),'关闭SS+悬赏筛选'))
 
     def test_152_fast_board_distinguishes_s_plus_scaled_failure_and_join_success(self):
-        run=project_root()/'data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S'
+        run=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S'
         if not (run/'events.jsonl').is_file():
             self.skipTest('requires the local 152 S bounty replay')
         def read(name):
@@ -97,7 +97,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertIsNone(self.vision.fast_order(other_filter,reference))
 
     def test_152_join_success_detects_toast_before_it_reaches_full_size(self):
-        run=project_root()/'data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S'
+        run=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S'
         evidence=run/'0028-bounty_order-wait.png'
         if not evidence.is_file():
             self.skipTest('requires the local 152 S bounty replay')
@@ -109,7 +109,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertIsNone(joined.join)
 
     def test_real_hall_search_moves_towards_right_and_rechecks_visible_bounty_entry(self):
-        root=project_root()/'data/runtime/daily-cleanup/runs'
+        root=project_root()/'tests/fixtures/runtime/daily-cleanup/runs'
         paths=(root/'20261119-104012-734900-bounty-A/0063-hall-swipe.png',
                root/'20261119-102019-471000-bounty-A/0004-hall-tap.png')
         first, second=(cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB) for path in paths)
@@ -140,7 +140,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertTrue(self.vision.current_action(relocated,current,moved))
 
     def test_real_bounty_task_panel_including_claimed_ocr_error(self):
-        folder=project_root()/'data/evidence/2026-11-17/daily-exploration'
+        folder=project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration'
         record=json.loads((folder/'112544-bounty-task-panel.json').read_text(encoding='utf-8'))
         frame=cv2.cvtColor(cv2.imread(str(folder/'112544-bounty-task-panel.png')),cv2.COLOR_BGR2RGB)
         screen=self.vision.observe(frame,record['ocr'])
@@ -156,12 +156,12 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertTrue(self.vision.current_action(screen,decision,frame))
 
     def test_intelligence_task_panel_is_a_foreign_scene_even_without_ocr(self):
-        run = project_root()/'data/runtime/daily-cleanup/runs/20261118-104437-907300-bounty-A'
+        run = project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261118-104437-907300-bounty-A'
         frame = cv2.cvtColor(cv2.imread(str(run/'0000-unknown-wait.png')),cv2.COLOR_BGR2RGB)
         self.assertEqual(self.vision.observe(frame,{'words':[]}).page,'intelligence_tasks')
 
     def test_real_bounty_task_panel_with_full_claim_button_label(self):
-        run=project_root()/'data/runtime/daily-cleanup/runs/20261118-102436-170900-bounty-A'
+        run=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261118-102436-170900-bounty-A'
         records=[json.loads(line) for line in (run/'events.jsonl').read_text(encoding='utf-8').splitlines()]
         record=next(r for r in records if r.get('frame')=='0011-bounty_tasks-tap.png')
         frame=cv2.cvtColor(cv2.imread(str(run/record['frame'])),cv2.COLOR_BGR2RGB)
@@ -170,12 +170,12 @@ class DailyBountyVisionTest(unittest.TestCase):
         decision=DailyBountyFlow().step(screen,self.vision)
         self.assertEqual(decision.point,(908,274))
         self.assertTrue(self.vision.current_action(screen,decision,frame))
-        claimed=project_root()/'data/evidence/2026-11-17/daily-exploration/112544-bounty-task-panel.png'
+        claimed=project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration/112544-bounty-task-panel.png'
         claimed_frame=cv2.cvtColor(cv2.imread(str(claimed)),cv2.COLOR_BGR2RGB)
         self.assertFalse(self.vision.current_action(screen,decision,claimed_frame))
 
     def test_reward_overlay_takes_precedence_over_task_text(self):
-        folder=project_root()/'data/evidence/2026-11-17/daily-exploration'
+        folder=project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration'
         record=json.loads((folder/'112544-bounty-task-panel.json').read_text(encoding='utf-8'))
         frame=cv2.cvtColor(cv2.imread(str(folder/'112544-bounty-task-panel.png')),cv2.COLOR_BGR2RGB)
         record['ocr']['words'].extend([
@@ -184,7 +184,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertEqual(self.vision.observe(frame,record['ocr']).page,'reward')
 
     def test_task_statuses_are_limited_to_the_corresponding_row(self):
-        folder=project_root()/'data/evidence/2026-11-17/daily-exploration'
+        folder=project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration'
         record=json.loads((folder/'112544-bounty-task-panel.json').read_text(encoding='utf-8'))
         frame=cv2.cvtColor(cv2.imread(str(folder/'112544-bounty-task-panel.png')),cv2.COLOR_BGR2RGB)
         ocr=record['ocr']
@@ -218,7 +218,7 @@ class DailyBountyVisionTest(unittest.TestCase):
             self.assertEqual(screen.task_states,{'friend':'unknown','family':'unknown'})
 
     def test_full_a_room_departure_label_is_a_start_button(self):
-        run=project_root()/'data/runtime/daily-cleanup/runs/20261117-101056-253400-bounty-A'
+        run=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261117-101056-253400-bounty-A'
         records=[json.loads(line) for line in (run/'events.jsonl').read_text(encoding='utf-8').splitlines()]
         record=next(r for r in records if r.get('event')=='decision' and r.get('page')=='bounty_room')
         frame=cv2.cvtColor(cv2.imread(str(run/record['frame'])),cv2.COLOR_BGR2RGB)
@@ -270,7 +270,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertEqual(self.vision.navigation(leave.frame)[0],'bounty_leave')
 
     def test_recorded_friend_panel_invites_only_ocr_confirmed_online_button(self):
-        folder=project_root()/'data/evidence/2026-11-17/daily-exploration'
+        folder=project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration'
         record=json.loads((folder/'100722-invite-panel-current.json').read_text(encoding='utf-8'))
         frame=cv2.cvtColor(cv2.imread(str(folder/'100722-invite-panel-current.png')),cv2.COLOR_BGR2RGB)
         panel=self.vision.observe(frame,record['ocr'])
@@ -282,7 +282,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertEqual(self.vision._recruit_candidates(type(panel)(frame,{'words':[]})),[])
 
     def test_chat_tab_is_never_treated_as_an_invite_list(self):
-        folder=project_root()/'data/evidence/2026-11-17/daily-exploration'
+        folder=project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration'
         record=json.loads((folder/'100747-recruit-third-tab.json').read_text(encoding='utf-8'))
         frame=cv2.cvtColor(cv2.imread(str(folder/'100747-recruit-third-tab.png')),cv2.COLOR_BGR2RGB)
         panel=self.vision.observe(frame,record['ocr'])
@@ -291,7 +291,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertEqual(panel.recruit_candidates,[])
 
     def test_a_room_grade_is_confirmed_without_ocr_or_reward_attempts(self):
-        path=project_root()/'data/experiments/2026-11-17/bounty-validation/team-prep/'
+        path=project_root()/'tests/fixtures/experiments/2026-11-17/bounty-validation/team-prep/'
         frame=cv2.cvtColor(cv2.imread(str(path/'095948-122600/0009-bounty_room-unavailable.png')),
                            cv2.COLOR_BGR2RGB)
         screen=self.vision.observe(frame,{'words':[]})
@@ -305,7 +305,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         room=self.read('134331-bounty-created-room')
         self.assertEqual(room.grade,'D')
         self.assertIsNone(self.vision.match(room.frame,'room-grade-A',(280,0,360,85),.96))
-        path=project_root()/'data/experiments/2026-11-17/bounty-validation/team-prep/'
+        path=project_root()/'tests/fixtures/experiments/2026-11-17/bounty-validation/team-prep/'
         frame=cv2.cvtColor(cv2.imread(str(path/'095948-122600/0009-bounty_room-unavailable.png')),
                            cv2.COLOR_BGR2RGB)
         frame[:85,280:360]=0
@@ -346,7 +346,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertEqual(s.grade,'D')
 
     def test_live_battle_is_not_a_blank_space_reward_menu(self):
-        folder=project_root()/'data/runtime/daily-cleanup/runs/20261116-135300-314700-bounty-D'
+        folder=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261116-135300-314700-bounty-D'
         for name in ('0022-battle.png','0023-battle.png','0024-battle.png','0025-battle.png'):
             with self.subTest(name=name):
                 frame=cv2.cvtColor(cv2.imread(str(folder/name)),cv2.COLOR_BGR2RGB)
@@ -354,7 +354,7 @@ class DailyBountyVisionTest(unittest.TestCase):
                 self.assertNotEqual(self.vision.observe(frame,{'words':[]}).page,'reward')
 
     def test_locked_s_screen_is_not_an_unknown_or_empty_s_list(self):
-        folder=project_root()/'data/runtime/daily-cleanup/runs/20261116-134932-550600-bounty-S'
+        folder=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261116-134932-550600-bounty-S'
         record=next(json.loads(line) for line in (folder/'events.jsonl').read_text(encoding='utf-8').splitlines()
                     if json.loads(line).get('frame')=='0010-bounty_order-wait.png')
         frame=cv2.cvtColor(cv2.imread(str(folder/record['frame'])),cv2.COLOR_BGR2RGB)
@@ -372,7 +372,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertFalse(self.vision.current_action(rank,decision,home.frame))
 
     def test_unlocked_s_order_uses_the_enlarged_s_counter_when_full_ocr_misses_it(self):
-        folder=project_root()/'data/runtime/daily-cleanup/runs/20261116-174444-675600-bounty-S'
+        folder=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261116-174444-675600-bounty-S'
         record=next(json.loads(line) for line in (folder/'events.jsonl').read_text(encoding='utf-8').splitlines()
                     if json.loads(line).get('frame')=='0004-bounty_order-wait.png')
         frame=cv2.cvtColor(cv2.imread(str(folder/record['frame'])),cv2.COLOR_BGR2RGB)
@@ -389,7 +389,7 @@ class DailyBountyVisionTest(unittest.TestCase):
         self.assertIsNone(self.vision.observe(frame,result).remaining)
 
     def test_s_counter_metadata_never_completes_a_locked_order_page_or_hub(self):
-        folder=project_root()/'data/runtime/daily-cleanup/runs/20261116-134932-550600-bounty-S'
+        folder=project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261116-134932-550600-bounty-S'
         record=next(json.loads(line) for line in (folder/'events.jsonl').read_text(encoding='utf-8').splitlines()
                     if json.loads(line).get('frame')=='0010-bounty_order-wait.png')
         frame=cv2.cvtColor(cv2.imread(str(folder/record['frame'])),cv2.COLOR_BGR2RGB)

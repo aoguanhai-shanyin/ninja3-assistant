@@ -16,7 +16,7 @@ EVIDENCE = ROOT.parent/'android-icon-clicker/build/evidence/bounty'
 
 class InvitationTest(unittest.TestCase):
     def test_real_bounty_invitation_with_ocr_omission(self):
-        evidence = ROOT/'data/evidence/2026-11-16/daily-exploration/175313-trial-guide-next-1'
+        evidence = ROOT/'tests/fixtures/evidence/2026-11-16/daily-exploration/175313-trial-guide-next-1'
         gray = cv2.imread(str(evidence.with_suffix('.png')),cv2.IMREAD_GRAYSCALE)
         ocr = json.loads(evidence.with_suffix('.json').read_text(encoding='utf-8'))['ocr']
         invitation = InvitationVision().bounty_invitation(gray,ocr)
@@ -25,7 +25,7 @@ class InvitationTest(unittest.TestCase):
         self.assertTrue(700 <= invitation.accept[0] <= 920 and 490 <= invitation.accept[1] <= 565)
 
     def test_left_aligned_friend_sender_keeps_first_ocr_character(self):
-        evidence = ROOT/'data/evidence/2026-11-16/daily-exploration/175313-trial-guide-next-1.png'
+        evidence = ROOT/'tests/fixtures/evidence/2026-11-16/daily-exploration/175313-trial-guide-next-1.png'
         gray = cv2.imread(str(evidence),cv2.IMREAD_GRAYSCALE)
         words = [{'text':text,'bbox':box} for text,box in (
             ('来',[104,213,21,24]), ('自',[131,213,17,23]),
@@ -37,7 +37,7 @@ class InvitationTest(unittest.TestCase):
         self.assertEqual((invitation.source,invitation.grade),('friend','A'))
 
     def test_bounty_invitation_requires_sender_and_unambiguous_title(self):
-        evidence = ROOT/'data/evidence/2026-11-16/daily-exploration/175313-trial-guide-next-1.png'
+        evidence = ROOT/'tests/fixtures/evidence/2026-11-16/daily-exploration/175313-trial-guide-next-1.png'
         gray = cv2.imread(str(evidence),cv2.IMREAD_GRAYSCALE)
         vision = InvitationVision()
         def read(sender, title):
@@ -56,7 +56,7 @@ class InvitationTest(unittest.TestCase):
         self.assertIsNone(vision.bounty_invitation(np.zeros((720,1280),np.uint8),{'words':[]}))
 
     def test_family_invitation_uses_same_reject_action(self):
-        path=ROOT/'data/evidence/2026-11-15/invitations/family.png'
+        path=ROOT/'tests/fixtures/evidence/2026-11-15/invitations/family.png'
         image=cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
         point=InvitationVision().detect(cv2.cvtColor(image,cv2.COLOR_RGB2GRAY))
         self.assertIsNotNone(point)

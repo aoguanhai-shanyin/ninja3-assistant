@@ -9,7 +9,7 @@ from ninja3_assistant.paths import project_root
 from ninja3_assistant.activities.intelligence.battle_vision import BattleVision
 
 
-DATA = project_root()/'data/evidence/2026-11-15/intelligence-economy'
+DATA = project_root()/'tests/fixtures/evidence/2026-11-15/intelligence-economy'
 
 
 class UnknownCardReplayTest(unittest.TestCase):
@@ -66,7 +66,7 @@ class UnknownCardReplayTest(unittest.TestCase):
         self.assertIsNone(self.vision._named_card(different_name,scores,None))
 
     def test_recorded_occluded_and_glowing_board_cards(self):
-        root = project_root()/'data/runtime/intelligence-simulation/runs'
+        root = project_root()/'tests/fixtures/runtime/intelligence-simulation/runs'
         cases = (
             ('20261117-113902-154100','0000-round4-board5.png','c005'),
             ('20261117-113902-154100','0001-round4-board7.png','c053'),
@@ -100,12 +100,16 @@ class UnknownCardReplayTest(unittest.TestCase):
                     self.assertIsNone(self.vision._named_card(mixed,scores,None))
 
     def test_current_back_variants_recover_reviewed_empty_slots_without_hiding_cards(self):
-        cases = json.loads((project_root()/'data/evidence/2026-11-16/intelligence-recognition/'
+        root = project_root()
+        cases = json.loads((root/'tests/fixtures/evidence/2026-11-16/intelligence-recognition/'
                             'reviewed-empty-variants.json').read_text(encoding='utf-8'))
         recovered = 0
         for case in cases:
             with self.subTest(source=case['source']):
-                image = cv2.imread(str(project_root()/case['source']))
+                source = root/case['source']
+                if source.is_relative_to(root/'data'):
+                    source = root/'tests/fixtures'/source.relative_to(root/'data')
+                image = cv2.imread(str(source))
                 h,w = image.shape[:2]
                 gray = cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
                 region = (18,39,128,149) if case['area'] == 'board' else (25,40,w-20,h-40)
@@ -121,7 +125,7 @@ class UnknownCardReplayTest(unittest.TestCase):
         self.assertEqual(recovered,58)
 
     def test_partial_card_back_cannot_match_the_complete_positive_outline(self):
-        source = project_root()/'data/runtime/intelligence-simulation/runs/20261116-182901-170000/'
+        source = project_root()/'tests/fixtures/runtime/intelligence-simulation/runs/20261116-182901-170000/'
         gray = cv2.cvtColor(cv2.imread(str(source/'unknown-cards/0006-round2-board3.png')),cv2.COLOR_BGR2GRAY)
         self.assertTrue(self.vision._empty_pattern(gray,'board',(18,39,128,149)))
         gray[:,75:] = 0

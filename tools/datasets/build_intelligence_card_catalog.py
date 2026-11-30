@@ -11,7 +11,7 @@ import cv2
 
 
 ROOT = project_root()
-LIVE = Path('data/intelligence-simulation/live')
+LIVE = Path('tests/fixtures/intelligence-simulation/live')
 
 # Each row was reviewed against the complete card faces, not OCR output.
 # Fields: name, base attack, price, element, effect, copies.

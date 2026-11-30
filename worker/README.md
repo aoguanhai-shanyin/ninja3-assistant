@@ -12,6 +12,8 @@ build/ninja3-net11/worker/Ninja3Worker.exe --mode verify
 
 本地素材齐备时，`python -m tools.testing.verify_daily_worker` 使用正式 Worker 和模拟触控回放全部 16 项日常。`tools/testing/verify_worker_identity.ps1 -Release dist/Ninja3Assistant -Image <截图>` 使用同一份 Worker 验证 Windows 包标识和中文 OCR，随后注销临时包。
 
+离线回放用 `--repository <目录>` 指定包含 `tests/fixtures/` 的根目录，识别资源仍由 `--assets` 指定。截图、账号相关样例和录制日志只在本地留存，清理 `data/` 不会移除这些回放输入。
+
 ## 游戏界面 API
 
 识别层在当前帧生成 `GameScreen`。策略可以查询场景、检查指定控件，或按当前帧提交对控件的点击。模板、坐标和阈值位于 `GameScreenReader`。

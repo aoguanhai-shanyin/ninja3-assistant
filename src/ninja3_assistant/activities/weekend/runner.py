@@ -59,7 +59,7 @@ MATCH_REGION = (1030, 655, 230, 55)
 PAGE_IDS = {'home': 'weekend.lobby', 'hall': 'game.hall', 'invite': 'game.invite'}
 # The 2026-11-21 rotation shows an announcement page, a leaderboard layout and
 # a five-row daily-task panel. These points come from
-# data/evidence/2026-11-21/weekend-activity.
+# tests/fixtures/evidence/2026-11-21/weekend-activity.
 ENTER_ACTIVITY = (1065, 635)
 SUMMARY_RETURN = (640, 667)
 OPEN_TASKS_CURRENT = (990, 50)

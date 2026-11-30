@@ -6,21 +6,21 @@ internal static class FamilyAbyssBattleReplay
 {
     public static async Task<object> Verify(string repository, string assets)
     {
-        const string fixture = "data/evidence/2026-11-27/family-abyss-152/";
+        const string fixture = "tests/fixtures/evidence/2026-11-27/family-abyss-152/";
         using var ground = Load(fixture + "preboss-ground.png");
         using var rope = Load(fixture + "preboss-rope.png");
-        using var relay = Load("data/experiments/abyss/2026-11-20/run-30.png");
-        using var room = Load("data/evidence/2026-11-27/daily-exploration/194152-abyss152-room.png");
-        using var cardPage = Load("data/evidence/2026-11-27/daily-exploration/194254-abyss152-quickequip.png");
+        using var relay = Load("tests/fixtures/experiments/abyss/2026-11-20/run-30.png");
+        using var room = Load("tests/fixtures/evidence/2026-11-27/daily-exploration/194152-abyss152-room.png");
+        using var cardPage = Load("tests/fixtures/evidence/2026-11-27/daily-exploration/194254-abyss152-quickequip.png");
         using var boss = Load(fixture + "boss-cards.png");
         using var spentCards = Load(fixture + "boss-spent-cards.png");
-        using var bounty = Load("data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0037-battle.png");
+        using var bounty = Load("tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0037-battle.png");
         using var paid = Load(fixture + "relay-5-two-left.png");
         using var darkPaid = Load(fixture + "relay-5-two-left-dark.png");
         using var threeChoices = Load(fixture + "relay-three-choices.png");
         using var twoChoices = Load(fixture + "relay-two-choices.png");
         using var middle = Load(fixture + "relay-partial-skill.png");
-        using var charged = Load("data/runtime/daily-cleanup/runs/20261117-101325-011400-bounty-A/0006-battle.png");
+        using var charged = Load("tests/fixtures/runtime/daily-cleanup/runs/20261117-101325-011400-bounty-A/0006-battle.png");
         using var nearlyCharged = Load(fixture + "blue-nearly-full.png");
         using var nearRelay = Load(fixture + "relay-nearly-full.png");
         using var fullThird = Load(fixture + "third-relay-full.png");
@@ -78,7 +78,7 @@ internal static class FamilyAbyssBattleReplay
         }
         Check(CardTapped(), "达到条件后未点击卡牌");
         combat.Reset(Stamp(), touch);
-        using (var talent = Load("data/evidence/2026-11-27/daily-exploration/203650-abyss152-pet-final-talent.png"))
+        using (var talent = Load("tests/fixtures/evidence/2026-11-27/daily-exploration/203650-abyss152-pet-final-talent.png"))
         using (var icon = new Mat(talent, new Rect(472, 563, 70, 70)))
         using (var equipped = cardPage.Clone())
         using (var equippedIcon = new Mat(equipped, artwork))

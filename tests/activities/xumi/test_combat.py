@@ -12,10 +12,10 @@ from ninja3_assistant.activities.xumi.crow import CrowAction
 from ninja3_assistant.paths import project_root
 
 
-EVIDENCE = project_root() / 'data/evidence/2026-11-19/xumi-152'
-RUN = project_root() / 'data/runtime/xumi/runs/20261119-135458-511800'
-FORMATION_RUN = project_root() / 'data/runtime/xumi/runs/20261119-175126-264800'
-THIRD = project_root() / 'data/runtime/xumi/runs/20261119-172722-780500'
+EVIDENCE = project_root() / 'tests/fixtures/evidence/2026-11-19/xumi-152'
+RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-135458-511800'
+FORMATION_RUN = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-175126-264800'
+THIRD = project_root() / 'tests/fixtures/runtime/xumi/runs/20261119-172722-780500'
 
 
 def rgb(path):

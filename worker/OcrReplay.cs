@@ -11,7 +11,7 @@ internal static class OcrReplay
 {
     public static async Task<object> VerifyIdle(string repository, string assets)
     {
-        const string fixture = "data/evidence/2026-11-29/daily-exploration/081653-nov29-152-family-boss-room.png";
+        const string fixture = "tests/fixtures/evidence/2026-11-29/daily-exploration/081653-nov29-152-family-boss-room.png";
         using var image = Cv2.ImRead(Path.Combine(repository, fixture));
         if (image.Empty()) throw new InvalidDataException("缺少 OCR 休眠回放画面。");
         using var pixels = image.CvtColor(ColorConversionCodes.BGR2BGRA);
@@ -67,7 +67,7 @@ internal static class OcrReplay
     // the earlier GPU detector failure. It never captures or controls the game.
     public static async Task<object> Verify(string repository, string assets)
     {
-        string manifest = Path.Combine(repository, "data/experiments/2026-11-26/ocr-comparison/cases.json");
+        string manifest = Path.Combine(repository, "tests/fixtures/experiments/2026-11-26/ocr-comparison/cases.json");
         if (!File.Exists(manifest))
             return new { verified = false, skipped = true, reason = "Local OCR regression evidence is unavailable." };
 
@@ -82,7 +82,11 @@ internal static class OcrReplay
         {
             string id = item.GetProperty("id").GetString()!;
             string category = item.GetProperty("category").GetString()!;
-            string file = Path.Combine(repository, item.GetProperty("image").GetString()!);
+            string file = Path.GetFullPath(Path.Combine(repository, item.GetProperty("image").GetString()!));
+            string relative = Path.GetRelativePath(repository, file);
+            // Resolve older local manifests against the relocated fixture tree.
+            if (relative.StartsWith("data" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                file = Path.Combine(repository, "tests", "fixtures", relative[5..]);
             using var source = Cv2.ImRead(file, ImreadModes.Color);
             if (source.Empty())
                 throw new InvalidDataException($"OCR replay image is unavailable: {file}");

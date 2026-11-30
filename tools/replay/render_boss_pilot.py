@@ -1,10 +1,11 @@
 """Render a few parts of the held-out recording with pilot-model detections."""
 from ninja3_assistant.paths import project_root
 
+import argparse
+from pathlib import Path
 import subprocess
 
 import cv2
-from ultralytics import YOLO
 
 
 PROJECT = project_root()
@@ -15,14 +16,23 @@ OUTPUT = RUN / "recognition-replay.mp4"
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--weights', type=Path, default=PROJECT / 'tests/fixtures/boss-zen-heart/experiments/weak-v1/weights/best.pt')
+    args = parser.parse_args()
+    if not args.weights.is_file():
+        parser.error(f'Cannot find weights: {args.weights}. Use --weights for a new training run.')
+
     if OUTPUT.exists():
         raise SystemExit(f"Output already exists; preserve it: {OUTPUT}")
-    model = YOLO(str(RUN / "weights" / "best.pt"))
+    from ultralytics import YOLO
+
+    model = YOLO(str(args.weights))
     video = cv2.VideoCapture(str(VIDEO))
     if not video.isOpened():
         raise RuntimeError(f"Cannot open video: {VIDEO}")
     fps = video.get(cv2.CAP_PROP_FPS)
     width, height = int(video.get(cv2.CAP_PROP_FRAME_WIDTH)), int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     encoder = subprocess.Popen([
         str(FFMPEG), "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
         "-s", f"{width}x{height}", "-r", str(fps), "-i", "-", "-an",

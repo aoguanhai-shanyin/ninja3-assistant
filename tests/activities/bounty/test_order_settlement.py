@@ -10,8 +10,8 @@ from ninja3_assistant.activities.bounty.daily_vision import DailyBountyVision
 from ninja3_assistant.paths import project_root
 
 
-SETTLEMENT = project_root()/'data/evidence/2026-11-19/bounty-152-continuation/004-s-current.png'
-DEFEAT = project_root()/'data/evidence/2026-11-20/bounty-defeat-recovery/01-defeat.png'
+SETTLEMENT = project_root()/'tests/fixtures/evidence/2026-11-19/bounty-152-continuation/004-s-current.png'
+DEFEAT = project_root()/'tests/fixtures/evidence/2026-11-20/bounty-defeat-recovery/01-defeat.png'
 
 
 @unittest.skipUnless(SETTLEMENT.is_file(),'local S bounty settlement screenshot unavailable')

@@ -42,14 +42,14 @@ class RaceRopeTest(unittest.TestCase):
 
     def test_actual_empty_rope_and_portal_do_not_become_a_floor(self):
         for seconds in (40,42,44):
-            path = ROOT/f'data/evidence/2026-11-15/rope-traversal/rope-{seconds}.png'
+            path = ROOT/f'tests/fixtures/evidence/2026-11-15/rope-traversal/rope-{seconds}.png'
             with self.subTest(seconds=seconds):
                 self.assertIsNone(RaceRopeTraversal.upper_platform(cv2.imread(str(path),0),600,458))
 
     def test_actual_grass_and_snow_platforms_are_found(self):
         for name in ('sample-104.png','20261114-170712-recovery-kernel.png'):
             with self.subTest(name=name):
-                image = cv2.imread(str(ROOT/'data/weekend-race/live'/name),0)
+                image = cv2.imread(str(ROOT/'tests/fixtures/weekend-race/live'/name),0)
                 floor = RaceRopeTraversal.upper_platform(image,600,458)
                 self.assertIsNotNone(floor)
                 self.assertLess(floor[1],400)

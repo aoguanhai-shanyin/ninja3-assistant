@@ -4,10 +4,10 @@ namespace Ninja3Worker;
 
 internal static partial class ActivitySettlementReplay
 {
-    private const string FullFriendRoster = "data/evidence/2026-11-17/daily-exploration/112726-bounty-recruit-panel.png";
-    private const string MixedFriendRoster = "data/evidence/2026-11-17/daily-exploration/100722-invite-panel-current.png";
-    private const string ActiveFamilyRoster = "data/runtime/frame-worker/20261123-160752-stability-clean-cycle/161025.797.png";
-    private const string CleanFamilyRoster = "data/evidence/2026-11-17/daily-exploration/112739-bounty-recruit-clan.png";
+    private const string FullFriendRoster = "tests/fixtures/evidence/2026-11-17/daily-exploration/112726-bounty-recruit-panel.png";
+    private const string MixedFriendRoster = "tests/fixtures/evidence/2026-11-17/daily-exploration/100722-invite-panel-current.png";
+    private const string ActiveFamilyRoster = "tests/fixtures/runtime/frame-worker/20261123-160752-stability-clean-cycle/161025.797.png";
+    private const string CleanFamilyRoster = "tests/fixtures/evidence/2026-11-17/daily-exploration/112739-bounty-recruit-clan.png";
     private static Step ScrollRoster(string path, Action<Mat>? compose = null) =>
         new(path, 1050, 610, 25, Compose: compose, SwipeEnd: new(1050, 245));
     private static Step ScrollRosterTop(string path, Action<Mat>? compose = null, bool expireFirstPress = false) =>
@@ -17,8 +17,8 @@ internal static partial class ActivitySettlementReplay
 
     private static Step[] OfflineRosterSteps()
     {
-        const string family = "data/evidence/2026-11-24/daily-152/formal/101330.984.png";
-        const string room = "data/evidence/2026-11-17/daily-exploration/112713-bounty-recruit-room.png";
+        const string family = "tests/fixtures/evidence/2026-11-24/daily-152/formal/101330.984.png";
+        const string room = "tests/fixtures/evidence/2026-11-17/daily-exploration/112713-bounty-recruit-room.png";
         return [.. BountyRoomSteps("bounty-recruit-room")[..7], .. ConfirmRosterTop(MixedFriendRoster, MoveOfflineToThird),
             new(MixedFriendRoster, 1211, 133, Compose: MoveOfflineToThird),
             new(MixedFriendRoster, 1211, 232, Compose: MoveOfflineToThird), new(MixedFriendRoster, 1040, 60, Compose: MoveOfflineToThird),
@@ -39,7 +39,7 @@ internal static partial class ActivitySettlementReplay
     {
         var opening = BountySocialSteps(false)[..7];
         var firstPage = Enumerable.Range(0, 6).Select(row => new Step(FullFriendRoster, 1211, 133 + 99 * row));
-        const string retained = "data/evidence/2026-11-25/bounty-online-zero/175051-259303-roster.png";
+        const string retained = "tests/fixtures/evidence/2026-11-25/bounty-online-zero/175051-259303-roster.png";
         return [.. opening, new(ActiveFamilyRoster, 885, 60),
             ScrollRosterTop(retained, expireFirstPress: true),
             ScrollRosterTop(retained, page => ShiftOfflineRows(page, 99)),
@@ -49,7 +49,7 @@ internal static partial class ActivitySettlementReplay
             new(MixedFriendRoster, 1211, 331, Compose: Overlap), new(MixedFriendRoster, 1211, 430, Compose: Overlap),
             new(MixedFriendRoster, 1211, 529, Compose: Overlap),
             new(MixedFriendRoster, 750, 350, Compose: Overlap),
-            new("data/evidence/2026-11-17/daily-exploration/112713-bounty-recruit-room.png")];
+            new("tests/fixtures/evidence/2026-11-17/daily-exploration/112713-bounty-recruit-room.png")];
 
         static void ShiftOfflineRows(Mat page, int distance)
         {

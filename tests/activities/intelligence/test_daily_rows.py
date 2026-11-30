@@ -10,7 +10,7 @@ from ninja3_assistant.activities.intelligence.tasks import TaskVision
 from ninja3_assistant.activities.intelligence.vision import ActivityVision
 
 ROOT=project_root()
-EVIDENCE=ROOT/'data/evidence/2026-11-15/intelligence-daily'
+EVIDENCE=ROOT/'tests/fixtures/evidence/2026-11-15/intelligence-daily'
 
 
 class DailyRowsTest(unittest.TestCase):

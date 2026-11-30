@@ -138,6 +138,8 @@ def evaluate(samples, features, folder, catalog, mode='cold'):
 def build(video, catalog_file, output, cache, report_file, refresh=False):
     catalog = json.loads(catalog_file.read_text(encoding='utf-8'))
     digest = hashlib.sha256(catalog_file.read_bytes()).hexdigest()
+    cache.parent.mkdir(parents=True,exist_ok=True)
+    report_file.parent.mkdir(parents=True,exist_ok=True)
     cache_rows = cache.with_suffix('.json')
     cache_meta=cache.with_suffix('.meta.json')
     extraction_spec=hashlib.sha256(json.dumps([{'id':board['id'],'clips':board['clips']}
@@ -204,8 +206,8 @@ def build(video, catalog_file, output, cache, report_file, refresh=False):
 
 if __name__ == '__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--video',type=Path,default=ROOT/'data/hayabusa-video-study/recognition-proxy.mp4')
-    parser.add_argument('--catalog',type=Path,default=ROOT/'data/hayabusa-video-study/board-catalog.json')
+    parser.add_argument('--video',type=Path,default=ROOT/'tests/fixtures/hayabusa-video-study/recognition-proxy.mp4')
+    parser.add_argument('--catalog',type=Path,default=ROOT/'tests/fixtures/hayabusa-video-study/board-catalog.json')
     parser.add_argument('--output',type=Path,default=ROOT/'assets')
     parser.add_argument('--cache',type=Path,default=ROOT/'data/hayabusa-video-study/board-features.npz')
     parser.add_argument('--report',type=Path,default=ROOT/'data/hayabusa-video-study/board-recognition-evaluation.json')

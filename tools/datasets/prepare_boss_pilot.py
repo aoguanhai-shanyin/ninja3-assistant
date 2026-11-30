@@ -6,8 +6,8 @@ import shutil
 from collections import Counter
 
 
-ROOT = project_root() / "data" / "boss-zen-heart"
-OUTPUT = ROOT / "pilot-dataset-v1"
+ROOT = project_root() / "tests/fixtures/boss-zen-heart"
+OUTPUT = project_root() / "data/boss-zen-heart/pilot-dataset-v1"
 WIDTH, HEIGHT = 1280, 720
 
 

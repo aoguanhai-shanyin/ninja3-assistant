@@ -6,8 +6,8 @@ from ninja3_assistant.activities.xumi.teams import TeamSetup
 from ninja3_assistant.paths import project_root
 
 
-EVIDENCE = project_root()/'data/evidence/2026-11-19/xumi-152'
-SCORED = project_root()/'data/runtime/xumi/runs/20261119-125304-988100'
+EVIDENCE = project_root()/'tests/fixtures/evidence/2026-11-19/xumi-152'
+SCORED = project_root()/'tests/fixtures/runtime/xumi/runs/20261119-125304-988100'
 
 
 @unittest.skipUnless((EVIDENCE/'021-own-selected.png').is_file(), 'local Xumi team replay unavailable')

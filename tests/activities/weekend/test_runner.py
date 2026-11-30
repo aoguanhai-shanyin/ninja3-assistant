@@ -17,11 +17,11 @@ from ninja3_assistant.vision.invitation import BountyInvitation
 ROOT = project_root()
 
 def frame(name):
-    return cv2.cvtColor(cv2.imread(str(ROOT/'data/weekend-race/live'/name)),cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(cv2.imread(str(ROOT/'tests/fixtures/weekend-race/live'/name)),cv2.COLOR_BGR2RGB)
 
 
 def current_frame(name):
-    path = ROOT/'data/evidence/2026-11-21/weekend-activity'/name
+    path = ROOT/'tests/fixtures/evidence/2026-11-21/weekend-activity'/name
     return cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
 
 
@@ -372,7 +372,7 @@ class WeekendRaceTest(unittest.TestCase):
         self.assertIsNone(avoider.hazard)
 
     def test_actual_players_on_flat_road_are_not_a_wall(self):
-        path = ROOT/'data/evidence/2026-11-15/weekend-race/flat-road-players.png'
+        path = ROOT/'tests/fixtures/evidence/2026-11-15/weekend-race/flat-road-players.png'
         image = cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
         avoider = RaceAvoider()
         avoider.decide(image,0)
@@ -380,19 +380,19 @@ class WeekendRaceTest(unittest.TestCase):
         self.assertIsNone(avoider.hazard)
 
     def test_standings_animation_is_never_a_battle(self):
-        path = ROOT/'data/evidence/2026-11-15/weekend-race/standings-animation.png'
+        path = ROOT/'tests/fixtures/evidence/2026-11-15/weekend-race/standings-animation.png'
         image = cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
         self.assertEqual(RaceVision().detect(image),'standings')
 
     def test_inventory_portraits_never_authorize_battle_input(self):
-        path = ROOT/'data/evidence/2026-11-15/weekend-race/inventory.png'
+        path = ROOT/'tests/fixtures/evidence/2026-11-15/weekend-race/inventory.png'
         image = cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
         vision = RaceVision()
         self.assertEqual(vision.detect(image),'unknown')
         self.assertFalse(vision.confirmed_race)
 
     def test_smoke_card_is_not_death_and_keeps_battle_owned(self):
-        path=ROOT/'data/evidence/2026-11-15/weekend-race/smoke.png'
+        path=ROOT/'tests/fixtures/evidence/2026-11-15/weekend-race/smoke.png'
         image=cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
         vision=RaceVision()
         self.assertEqual(vision.detect(image),'race')
@@ -414,7 +414,7 @@ class WeekendRaceTest(unittest.TestCase):
 
     def test_rotation_does_not_match_other_activity(self):
         vision = RaceVision()
-        image = cv2.cvtColor(cv2.imread(str(ROOT/'data/intelligence-simulation/live/20261113-140318-guide-close.png')),cv2.COLOR_BGR2RGB)
+        image = cv2.cvtColor(cv2.imread(str(ROOT/'tests/fixtures/intelligence-simulation/live/20261113-140318-guide-close.png')),cv2.COLOR_BGR2RGB)
         self.assertEqual(vision.detect(image),'unknown')
         self.assertEqual(vision.detect(frame('20261114-143223-entry.png')),'home')
         self.assertEqual(vision.detect(frame('runtime-home.png')),'home')
@@ -428,7 +428,7 @@ class WeekendRaceTest(unittest.TestCase):
 
     def test_countdown_frames_keep_the_race_owned_without_a_super_start_state(self):
         vision = RaceVision()
-        folder = ROOT/'data/weekend-race/runs/20261114-164702'
+        folder = ROOT/'tests/fixtures/weekend-race/runs/20261114-164702'
         for name in ('1794646088523972500-startup.png','1794646090232204500-startup.png'):
             image = cv2.cvtColor(cv2.imread(str(folder/name)),cv2.COLOR_BGR2RGB)
             self.assertIn(vision.detect(image),('race','respawn'))
@@ -436,7 +436,7 @@ class WeekendRaceTest(unittest.TestCase):
 
     def test_death_is_distinguished_from_running_when_movement_buttons_disappear(self):
         """死亡时跳跃图标消失；要连续两帧，避免屋顶遮挡的镜头被当成倒地。"""
-        path = ROOT/'data/weekend-race/runs/20261114-165630/1794646780212204400-unknown.png'
+        path = ROOT/'tests/fixtures/weekend-race/runs/20261114-165630/1794646780212204400-unknown.png'
         image = cv2.cvtColor(cv2.imread(str(path)),cv2.COLOR_BGR2RGB)
         vision = RaceVision()
         self.assertEqual(vision.detect(image),'race')

@@ -12,11 +12,11 @@ from ninja3_assistant.activities.daily.vision import DailyVision
 from ninja3_assistant.paths import project_root
 
 
-EVIDENCE = project_root()/'data/evidence/2026-11-19'
+EVIDENCE = project_root()/'tests/fixtures/evidence/2026-11-19'
 FRIENDS = EVIDENCE/'friend-rice-152/001-friends-list.png'
 INBOX = EVIDENCE/'friend-rice-152/002-receive-panel.png'
 GUIDE = EVIDENCE/'xumi-152/064-live-stuck.png'
-EMPTY_RUN = project_root()/'data/runtime/daily-cleanup/runs/20261119-134109-169300-friend_rice'
+EMPTY_RUN = project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-134109-169300-friend_rice'
 EMPTY_INBOX = EMPTY_RUN/'0003-friend-rice-inbox-wait.png'
 
 

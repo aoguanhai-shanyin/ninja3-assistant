@@ -10,7 +10,7 @@ from ninja3_assistant.combat.hayabusa.vision import HayabusaScreen, HayabusaSegm
 
 
 ROOT = project_root()
-STUDY = ROOT/'data/hayabusa-video-study'
+STUDY = ROOT/'tests/fixtures/hayabusa-video-study'
 FIXTURES = ROOT/'tests/fixtures/hayabusa'
 
 

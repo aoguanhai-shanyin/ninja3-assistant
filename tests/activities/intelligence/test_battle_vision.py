@@ -11,7 +11,7 @@ import numpy as np
 from ninja3_assistant.activities.intelligence.battle_vision import BattleVision
 from ninja3_assistant.activities.intelligence.flow import ActivityFlow
 
-LIVE = project_root()/'data/intelligence-simulation/live'
+LIVE = project_root()/'tests/fixtures/intelligence-simulation/live'
 
 
 def image(name):
@@ -42,7 +42,7 @@ class BattleVisionTest(unittest.TestCase):
         self.assertIsNone(flow.pending)
 
     def test_current_dark_empty_backs_preserve_the_three_occupied_cards(self):
-        path = project_root()/'data/runtime/intelligence-simulation/runs/20261116-180405-083200/'
+        path = project_root()/'tests/fixtures/runtime/intelligence-simulation/runs/20261116-180405-083200/'
         frame = cv2.cvtColor(cv2.imread(str(path/'unknown-cards/frame-0006.png')),cv2.COLOR_BGR2RGB)
         observation = self.vision.detect(frame)
         self.assertEqual(observation.unknown_board,())
@@ -51,7 +51,7 @@ class BattleVisionTest(unittest.TestCase):
         self.assertFalse(any(observation.place_points))
 
     def test_current_green_backs_still_require_a_visible_plus_and_selected_shop(self):
-        path = project_root()/'data/runtime/intelligence-simulation/runs/20261116-184005-135300/'
+        path = project_root()/'tests/fixtures/runtime/intelligence-simulation/runs/20261116-184005-135300/'
         frame = cv2.cvtColor(cv2.imread(str(path/'unknown-cards/frame-0009.png')),cv2.COLOR_BGR2RGB)
         observation = self.vision.detect(frame)
         self.assertEqual(observation.selected_shop,3)

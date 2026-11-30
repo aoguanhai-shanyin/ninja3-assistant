@@ -8,7 +8,7 @@ from ninja3_assistant.combat.hayabusa.fast_probe import FastProbe
 
 
 ROOT = project_root()
-FRAMES = ROOT/'data/hayabusa-player-v1/qa/live-body-retry-no-screenrecord'
+FRAMES = ROOT/'tests/fixtures/hayabusa-player-v1/qa/live-body-retry-no-screenrecord'
 
 
 def frame(index):

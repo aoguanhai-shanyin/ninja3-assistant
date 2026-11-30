@@ -46,16 +46,15 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IFramePoli
         if (fast)
         {
             screen = vision.Read(frame, rgba, inRound: true);
-            if (screen.Phase != AbyssPhase.Unknown)
-            {
-                common = new(frame, GameScene.Unknown);
-                return;
-            }
+            common = new(frame, GameScene.Unknown);
+            // An unrecognized in-round frame can still carry a team invitation, but cannot use menu recognition.
+            if (screen.Phase == AbyssPhase.Unknown)
+                decline = reader.DeclineTeamInvitation(rgba);
+            return;
         }
         common = reader.ReadUpright(frame, rgba);
         decline = reader.DeclineTeamInvitation();
-        if (!fast)
-            screen = decline is null ? vision.Read(frame, rgba, inRound && !leaving) : new(frame, AbyssPhase.Unknown);
+        screen = decline is null ? vision.Read(frame, rgba, inRound && !leaving) : new(frame, AbyssPhase.Unknown);
     }
 
     public void Decide(FrameStamp frame, TouchLoop touch)

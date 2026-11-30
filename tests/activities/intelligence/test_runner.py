@@ -569,7 +569,7 @@ class ActivityRunnerTest(unittest.TestCase):
         self.assert_finished(rig)
 
     def test_real_coin_change_is_rejected_even_when_old_large_roi_mean_would_accept_it(self):
-        root = project_root()/'data/intelligence-simulation'
+        root = project_root()/'tests/fixtures/intelligence-simulation'
         three = cv2.cvtColor(cv2.imread(str(root/'runs/20261113-183109-143500/000007-battle-select_card.png')),
                              cv2.COLOR_BGR2RGB)
         five = cv2.cvtColor(cv2.imread(str(root/'live/20261113-181458-match-search-01-end.png')),

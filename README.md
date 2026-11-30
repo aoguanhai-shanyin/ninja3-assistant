@@ -168,13 +168,14 @@ python -m tools.build.check_assets
 | `src/ninja3_assistant/` | Python 工具库、模型准备和历史回放参照 |
 | `winui/` | WinUI 界面与 Worker 启动 |
 | `native_touch/` | 独立 C++ NinjaTouch 诊断程序及协议 |
-| `assets/` | OCR 模型、资源清单；识别素材本地准备 |
+| `assets/` | 自研算法图、OCR 脚本和资源清单随 Git 管理，游戏识别素材和模型权重在本地准备 |
 | `configs/` | 示例配置；用户实际配置不提交 |
 | `tests/` | 与源码领域对应的测试包 |
 | `tools/` | 按构建、采集、回放、模型、数据集和诊断分组的工具 |
 | `worker/` | .NET 11 游戏页面、任务调度、视觉识别、帧循环和控制协议 |
 | `docs/` | 架构与目录说明 |
-| `build/`、`dist/`、`data/` | 本地输出、素材及记录，均不提交 |
+| `tests/fixtures/` | 本地回放和诊断使用的固定证据，不提交 |
+| `build/`、`dist/`、`data/` | 构建缓存、发布包和临时运行与实验输出，均不提交 |
 
 [架构](docs/ARCHITECTURE.md) · [目录规范](docs/DIRECTORY_LAYOUT.md) · [开发约定](AGENTS.md) · [参与开发](CONTRIBUTING.md)
 

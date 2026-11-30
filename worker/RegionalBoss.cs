@@ -41,22 +41,25 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     public void ReturnToHome() => returning = true;
     public void Resume() => returning = Parked = false;
 
-    public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
+    public unsafe void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         recruitment = null;
         regionSelected = false;
-        GameScreenReader.CopyUpright(pixels, rgba);
-        if (!squad.Active && !PresetConfirmation.TeamInviteButtonsVisible(pixels) &&
-            RegionalBossChat.Visible(rgba, rgba: true))
+        fixed (byte* address = pixels)
         {
-            screen = new(frame, GameScene.Unknown);
-            battle = new(frame, BountyTerrain.Unconfirmed, null);
-            confirm = decline = null;
-            regionSelected = RegionalWatch.RegionSelected(rgba);
-            recruitment = regionSelected ? watch.Find(rgba) : null;
-            view = View.Chat;
-            battleReader.Reset();
-            return;
+            using var raw = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, (nint)address);
+            if (!squad.Active && !PresetConfirmation.TeamInviteButtonsVisible(pixels) &&
+                RegionalBossChat.Visible(raw, rgba: true, bottomUp: true))
+            {
+                screen = new(frame, GameScene.Unknown);
+                battle = new(frame, BountyTerrain.Unconfirmed, null);
+                confirm = decline = null;
+                recruitment = watch.Find(raw, out regionSelected, bottomUp: true);
+                view = View.Chat;
+                battleReader.Reset();
+                return;
+            }
+            Cv2.Flip(raw, rgba, FlipMode.X);
         }
         screen = reader.ReadUpright(frame, rgba);
         screen = reader.ReadBountyDefeat(frame) ?? reader.DailyBountyScreen(screen);
@@ -253,10 +256,19 @@ internal static class RegionalBossChat
     public static readonly Rect Area = new(0, 0, 733, 720);
     internal readonly record struct Reading(ScreenPoint? RegionTab, bool RegionSelected, ScreenPoint? Join);
 
-    public static bool Visible(Mat image, bool rgba = false) => new[] { 110, 230, 400, 590 }
-        .Count(y => Cream(image.At<Vec4b>(y, 3), rgba)) >= 3 &&
-        new[] { 90, 275, 460, 640 }.Count(x => Blue(image.At<Vec4b>(20, x), rgba) ||
-            Blue(image.At<Vec4b>(55, x), rgba)) >= 2;
+    public static bool Visible(Mat image, bool rgba = false, bool bottomUp = false)
+    {
+        int last = image.Rows - 1;
+        int cream = 0;
+        foreach (int y in (ReadOnlySpan<int>)[110, 230, 400, 590])
+            if (Cream(image.At<Vec4b>(bottomUp ? last - y : y, 3), rgba)) cream++;
+        if (cream < 3) return false;
+        int blue = 0, first = bottomUp ? last - 20 : 20, second = bottomUp ? last - 55 : 55;
+        foreach (int x in (ReadOnlySpan<int>)[90, 275, 460, 640])
+            if ((Blue(image.At<Vec4b>(first, x), rgba) || Blue(image.At<Vec4b>(second, x), rgba)) && ++blue == 2)
+                return true;
+        return false;
+    }
 
     public static Reading Read(OcrQueue.Word[] words, Mat evidence, Mat current, bool oni = false)
     {

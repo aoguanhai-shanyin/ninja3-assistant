@@ -34,10 +34,12 @@ winui/                   Windows 界面
 native_touch/            独立 C++ NinjaTouch 诊断程序及协议
 ```
 
-`tests/` 按 `activities/`、`combat/`、`device/`、`runtime/`、`scheduling/`、`vision/`、`entrypoints/` 和 `tools/` 对应分组。统一历史图像仍保留在本地 `tests/fixtures/`，不随源码发布。
+`tests/` 按 `activities/`、`combat/`、`device/`、`runtime/`、`scheduling/`、`vision/`、`entrypoints/` 和 `tools/` 对应分组。本地固定回放证据放在 `tests/fixtures/`，保留原有相对目录结构。例如原 `data/evidence/<日期>/<活动>/` 改为 `tests/fixtures/evidence/<日期>/<活动>/`。该目录由 Git 忽略，不随源码发布。
 
 正式 Worker 位于 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`，由 C# 直接调用 MuMu SDK 执行实时输入，同目录的 `assets/` 存放识别资源。发布根目录下的 `NinjaTouch.exe` 用于独立诊断与协议工具。
 
 在项目根目录执行 `pip install -e .` 后，可用 `python -m ninja3_assistant` 或 `ninja3-worker` 将参数转给已发布的 Worker。Python 工具使用 `python -m tools.<分类>.<工具名>` 启动，通过 `ninja3_assistant.paths` 定位资源。
 
-`assets/`、`configs/` 的公开清单与示例保留在根目录。游戏派生素材、模型和实际配置只在本地。`build/`、`dist/`、`data/` 继续分别存放构建缓存、完整发布包和运行/实验记录，并由 Git 忽略。本次整理不搬动历史素材或录像，不改其模型来源。
+`assets/` 存放代码依赖的固定资源。自研且可分发的文件随 Git 管理，游戏派生素材和训练权重仍按资源清单在本地准备。`configs/` 只跟踪公开说明和示例。
+
+`build/`、`dist/`、`data/` 分别存放构建缓存、完整发布包和本地运行、实验输出，均由 Git 忽略。正式运行、打包与固定回放输入不依赖 `data/`。清理前应归档需要长期复用的截图、日志及实验结果。

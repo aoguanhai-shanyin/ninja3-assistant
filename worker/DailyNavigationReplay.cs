@@ -7,7 +7,7 @@ internal static partial class ActivitySettlementReplay
 {
     private static async Task<object> VerifyNavigationTimeout(string repository, string assets)
     {
-        const string scenes = "data/runtime/intelligence-simulation/runs/20261123-103048-947400/";
+        const string scenes = "tests/fixtures/runtime/intelligence-simulation/runs/20261123-103048-947400/";
         using var homeImage = Cv2.ImRead(Path.Combine(repository, scenes, "000000-home-home.png"));
         using var hallImage = Cv2.ImRead(Path.Combine(repository, scenes, "000002-hall-hall.png"));
         var home = Simulation.ToCapture(homeImage);

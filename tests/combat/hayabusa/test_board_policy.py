@@ -47,7 +47,7 @@ def prime(policy, *, screen=None, tracks=None, recognition=None, jumps=0):
 
 class BoardDodgePolicyTest(unittest.TestCase):
     def test_every_observed_catalog_entry_has_an_explicit_phase_and_recipe(self):
-        catalog = project_root()/'data/hayabusa-video-study/board-catalog.json'
+        catalog = project_root()/'tests/fixtures/hayabusa-video-study/board-catalog.json'
         if not catalog.is_file():
             self.skipTest('local study catalog unavailable')
         rows = json.loads(catalog.read_text(encoding='utf-8'))['boards']

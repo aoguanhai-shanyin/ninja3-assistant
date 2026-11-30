@@ -13,13 +13,13 @@ internal static partial class ActivitySettlementReplay
 
     private static Step[] BountyQuotaExit(char grade)
     {
-        const string a = "data/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
-        const string hub = "data/runtime/frame-worker/20261123-153247-recovery-bounties/153329.592.png";
-        const string nav = "data/runtime/intelligence-simulation/runs/20261123-103048-947400/";
+        const string a = "tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
+        const string hub = "tests/fixtures/runtime/frame-worker/20261123-153247-recovery-bounties/153329.592.png";
+        const string nav = "tests/fixtures/runtime/intelligence-simulation/runs/20261123-103048-947400/";
         Step[] leave = [new(hub, 65, 50), new(nav + "000002-hall-hall.png", 65, 50), new(nav + "000000-home-home.png")];
         if (grade == 'S')
             return [new(hub, 155, 675), new(a + "0008-bounty_tasks-tap.png", 1025, 155), new(hub, 930, 400),
-                new("data/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0043-bounty_order-tap.png",65,50), .. leave];
+                new("tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0043-bounty_order-tap.png",65,50), .. leave];
         Step[] daily = BountyRoomSteps("bounty-quota-handoff");
         return [.. daily[..^1], daily[^1] with { X = 65, Y = 50 }, .. leave];
     }
@@ -29,14 +29,14 @@ internal static partial class ActivitySettlementReplay
         using var names = new Mat();
         using var reader = new GameScreenReader(assets, dailyBounty: true);
         List<object> checkedPages = [];
-        await Check("data/evidence/2026-11-23/mumu-sdk-session/current.png", [1,4,5], busy: 3);
+        await Check("tests/fixtures/evidence/2026-11-23/mumu-sdk-session/current.png", [1,4,5], busy: 3);
         await Check(FullFriendRoster, [1,2,3,4,5,6]);
         await Check(MixedFriendRoster, [1,2,3], busy: 1, offline: 2, firstOfflineRow: 5);
-        await Check("data/evidence/2026-11-24/daily-152/formal/101330.984.png", [2],
+        await Check("tests/fixtures/evidence/2026-11-24/daily-152/formal/101330.984.png", [2],
             busy: 3, offline: 2, tab: BountyRecruitTab.Family, firstOfflineRow: 5);
         await Check(CleanFamilyRoster, [2,3,4,5,6], busy: 1, tab: BountyRecruitTab.Family);
         await Check(ActiveFamilyRoster, [1,3,4,6], busy: 1, obscured: 1, tab: BountyRecruitTab.Family);
-        const string mutual = "data/evidence/2026-11-23/instance-login/mutual-invite/";
+        const string mutual = "tests/fixtures/evidence/2026-11-23/instance-login/mutual-invite/";
         await Check(mutual + "183102.481.png", [1]);
         return new { verified = true, checkedPages };
 
@@ -85,7 +85,7 @@ internal static partial class ActivitySettlementReplay
             }
             if (file == ActiveFamilyRoster)
             {
-                using var room = Cv2.ImRead(Path.Combine(repository, "data/runtime/frame-worker/20261123-160752-stability-clean-cycle/161028.776.png"));
+                using var room = Cv2.ImRead(Path.Combine(repository, "tests/fixtures/runtime/frame-worker/20261123-160752-stability-clean-cycle/161028.776.png"));
                 using var roomBgra = room.CvtColor(ColorConversionCodes.BGR2BGRA);
                 var noNames = page.OnlinePlayers([], bgra, bgra, reader, firstOffline).ToArray();
                 if (noNames.Length != rows.Length || !noNames.Select((candidate, index) =>
@@ -152,17 +152,17 @@ internal static partial class ActivitySettlementReplay
 
     private static Step[] BountyRoomSteps(string activity)
     {
-        const string a = "data/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
-        const string quota = "data/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/";
-        const string room = "data/evidence/2026-11-17/daily-exploration/";
-        const string panel = "data/evidence/2026-11-23/mumu-sdk-session/current.png";
-        const string leave = "data/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png";
+        const string a = "tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
+        const string quota = "tests/fixtures/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/";
+        const string room = "tests/fixtures/evidence/2026-11-17/daily-exploration/";
+        const string panel = "tests/fixtures/evidence/2026-11-23/mumu-sdk-session/current.png";
+        const string leave = "tests/fixtures/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png";
         if (activity == "bounty-capped-room")
             return [new(panel, 750, 350), new(room + "112713-bounty-recruit-room.png", 65, 50),
                 new(leave, 810, 525), new(a + "0017-bounty_daily-tap.png", 330, 670), new(a + "0008-bounty_tasks-tap.png")];
         if (activity == "bounty-guest-room")
         {
-            const string guest = "data/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/";
+            const string guest = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/";
             return [new(guest + "0056-bounty_room-tap.png", 1115, 660, 30),
                 new(guest + "0057-bounty_room-wait.png", 65, 50, WaitSeconds: 67, MinimumSeconds: 55),
                 new(leave, 810, 525), new(a + "0006-bounty_hub-tap.png")];
@@ -170,7 +170,7 @@ internal static partial class ActivitySettlementReplay
         Step[] checkDaily = [new(a + "0006-bounty_hub-tap.png", 155, 675),
             new(a + "0008-bounty_tasks-tap.png", 1025, 155), new(a + "0009-bounty_hub-tap.png", 360, 400),
             new(quota + "0017-bounty_daily-tap.png", 380, 172), new(quota + "0020-bounty_free-tap.png", 810, 170)];
-        const string empty = "data/runtime/daily-cleanup/runs/20261123-103335-412800-bounty-A/0108-bounty_daily-tap.png";
+        const string empty = "tests/fixtures/runtime/daily-cleanup/runs/20261123-103335-412800-bounty-A/0108-bounty_daily-tap.png";
         if (activity == "bounty-quota-handoff") return [.. checkDaily, new(empty)];
         const string family = room + "112739-bounty-recruit-clan.png";
         return [.. checkDaily, new(empty, 875, 670), new(room + "112713-bounty-recruit-room.png", 640, 338),
@@ -184,13 +184,13 @@ internal static partial class ActivitySettlementReplay
 
     private static Step[] BountySocialSteps(bool familyOnly)
     {
-        const string run = "data/runtime/frame-worker/20261123-160752-stability-clean-cycle/";
-        const string historical = "data/evidence/2026-11-17/daily-exploration/";
-        const string friends = "data/evidence/2026-11-23/mumu-sdk-session/current.png";
-        const string board = run + "160849.802.png", hub = "data/runtime/frame-worker/20261123-153247-recovery-bounties/153329.592.png";
+        const string run = "tests/fixtures/runtime/frame-worker/20261123-160752-stability-clean-cycle/";
+        const string historical = "tests/fixtures/evidence/2026-11-17/daily-exploration/";
+        const string friends = "tests/fixtures/evidence/2026-11-23/mumu-sdk-session/current.png";
+        const string board = run + "160849.802.png", hub = "tests/fixtures/runtime/frame-worker/20261123-153247-recovery-bounties/153329.592.png";
         Step tasks = new(run + "161128.819.png", 1025, 155, Compose: familyOnly ? SwapStatuses : null);
         Step[] start = [new(hub,155,675), tasks, new(hub,360,400), new(board,380,172),
-            new("data/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/0020-bounty_free-tap.png",810,170),
+            new("tests/fixtures/runtime/daily-cleanup/runs/20261123-101544-815900-bounty-A/0020-bounty_free-tap.png",810,170),
             new(board,875,670), new(historical+"112713-bounty-recruit-room.png",640,338)];
         Step[] leave = [new(board,65,50), new(hub,65,50), new(run+"160840.837.png",65,50), new(run+"160852.819.png")];
         if (familyOnly)
@@ -201,7 +201,7 @@ internal static partial class ActivitySettlementReplay
                 new(run+"161125.797.png",640,668,25), new(board,330,670), tasks, ..leave];
         return [.. start, .. ConfirmRosterTop(friends), new(friends,1211,133), new(friends,1211,430), new(friends,1211,530), ScrollRoster(friends), ScrollRoster(friends), new(friends,750,350),
             new(run+"161028.776.png",65,50,WaitSeconds:50,MinimumSeconds:44,MinimumFromStep:6),
-            new("data/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png",810,525), ..leave];
+            new("tests/fixtures/evidence/2026-11-16/daily-exploration/134425-bounty-leave-room.png",810,525), ..leave];
 
         static void SwapStatuses(Mat image)
         {

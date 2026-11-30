@@ -4,7 +4,7 @@ namespace Ninja3Worker;
 
 internal static partial class ActivitySettlementReplay
 {
-    private const string SquadEvidence = "data/evidence/2026-11-26/squad-settings/";
+    private const string SquadEvidence = "tests/fixtures/evidence/2026-11-26/squad-settings/";
     private const string SquadRoom = SquadEvidence + "102713-971812-create-a-room.png";
     private const string SquadList = SquadEvidence + "101842-319941-squad-list.png";
     private const string SquadReturned = SquadEvidence + "102817-879055-squad-return-room.png";

@@ -15,7 +15,7 @@ from tests.activities.intelligence.test_combo_execution import CHOOSE, step
 
 
 ROOT=project_root()
-LOG=ROOT/'data/runtime/intelligence-simulation/runs/20261116-181439-683900/events.jsonl'
+LOG=ROOT/'tests/fixtures/runtime/intelligence-simulation/runs/20261116-181439-683900/events.jsonl'
 CATALOG=ROOT/'assets/intelligence-cards.json'
 
 

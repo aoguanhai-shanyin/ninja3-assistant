@@ -7,7 +7,7 @@ import numpy as np
 from ninja3_assistant.activities.intelligence.vision import ActivityVision
 
 ROOT = project_root()
-LIVE = ROOT/'data/intelligence-simulation/live'
+LIVE = ROOT/'tests/fixtures/intelligence-simulation/live'
 
 
 def frame(name):
@@ -32,7 +32,7 @@ class ActivityVisionTest(unittest.TestCase):
             self.assertNotEqual(self.vision.detect(image).kind, 'home')
 
     def test_xumi_banner_home_still_enters_the_hall(self):
-        evidence = ROOT/'data/evidence/2026-11-19/intelligence-152-home.png'
+        evidence = ROOT/'tests/fixtures/evidence/2026-11-19/intelligence-152-home.png'
         if not evidence.is_file():
             self.skipTest('requires the local home screenshot')
         image = cv2.cvtColor(cv2.imread(str(evidence)), cv2.COLOR_BGR2RGB)

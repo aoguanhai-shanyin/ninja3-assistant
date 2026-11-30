@@ -11,6 +11,7 @@ import time
 import cv2
 import numpy as np
 from ninja3_assistant.device.native_touch import executable_path
+from ninja3_assistant.paths import project_root
 from ninja3_assistant.runtime.realtime_battle import RecognitionCadence
 from ninja3_assistant.activities.weekend.runner import RaceVision,RaceAvoider
 
@@ -99,10 +100,14 @@ def native_timeline():
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--frames',type=int,default=300)
-    parser.add_argument('--image',default='data/weekend-race/live/20261114-170712-recovery-kernel.png')
+    parser.add_argument('--image',type=Path,
+                        default=project_root()/'tests/fixtures/weekend-race/live/20261114-170712-recovery-kernel.png')
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    frame = cv2.cvtColor(cv2.imread(args.image),cv2.COLOR_BGR2RGB)
+    image = cv2.imread(str(args.image))
+    if image is None:
+        parser.error(f'cannot read benchmark image {args.image}; provide a local fixture or --image')
+    frame = cv2.cvtColor(image,cv2.COLOR_BGR2RGB)
     result = {'python':sys.version,'gc_enabled':gc.isenabled(),'gc_threshold':gc.get_threshold(),
               'full':recognition(frame,args.frames,False),
               'adaptive':recognition(frame,args.frames,True),'native_timeline':native_timeline()}

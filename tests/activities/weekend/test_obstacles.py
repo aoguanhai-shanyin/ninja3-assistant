@@ -9,7 +9,7 @@ from ninja3_assistant.activities.weekend.runner import RaceAvoider
 
 
 ROOT = project_root()
-EVIDENCE = ROOT/'data/evidence/2026-11-15/weekend-passability'
+EVIDENCE = ROOT/'tests/fixtures/evidence/2026-11-15/weekend-passability'
 
 
 def image(name):

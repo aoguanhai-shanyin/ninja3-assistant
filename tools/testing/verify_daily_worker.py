@@ -8,16 +8,17 @@ from ninja3_assistant.paths import project_root, published_worker
 
 
 def cases(assets):
-    daily = Path('data/evidence/2026-11-16/daily-exploration')
-    runs = Path('data/runtime/daily-cleanup/runs')
+    fixtures = project_root() / 'tests/fixtures'
+    daily = fixtures/'evidence/2026-11-16/daily-exploration'
+    runs = fixtures/'runtime/daily-cleanup/runs'
     friends = runs/'20261123-101755-784400-friend_rice'
     pet = runs/'20261119-115110-740100-pet_feed'
     events = runs/'20261119-144753-036000-bounty-S'
     shop = runs/'20261123-101426-290900-daily_shop'
     orders = runs/'20261123-101313-561800-bounty_shop'
     arena = runs/'20261123-102014-795500-arena_reward'
-    quiz = Path('data/evidence/2026-11-18/daily-exploration')
-    current_quiz = Path('data/evidence/2026-11-23/daily-stability')
+    quiz = fixtures/'evidence/2026-11-18/daily-exploration'
+    current_quiz = fixtures/'evidence/2026-11-23/daily-stability'
     yield 'monthly', ['verify-monthly', '--before', daily/'084337-login-check.png', '--after', daily/'085540-activities.png']
     yield 'limited', ['verify-limited', '--ten-day', daily/'084412-monthly-confirm.png',
                       '--anniversary', daily/'084451-promotion.png']
@@ -36,10 +37,10 @@ def cases(assets):
                        '--board', events/'0017-bounty_order-tap.png', '--rank-board-model', assets/'rank-s-board.onnx']
     yield 'friend_rice', ['verify-friend-rice', '--inbox', friends/'0002-friend-rice-inbox-tap.png',
                           '--friends', friends/'0004-friend-list-tap.png']
-    trial = Path('data/evidence/2026-11-23/village-trial')
+    trial = fixtures/'evidence/2026-11-23/village-trial'
     yield 'village', ['verify-village', '--hall', trial/'152914.922-hall-entry.png',
                       '--before', trial/'154343.416-stage-46-highlighted.png', '--sweep',
-                      '--locked-end', Path('data/evidence/2026-11-23/instance-login/final-dual-release/village-152/190306.060.png')]
+                      '--locked-end', fixtures/'evidence/2026-11-23/instance-login/final-dual-release/village-152/190306.060.png']
     yield 'rank', ['verify-rank', '--daily', daily/'104338-hidden-state.png', '--daily-done', daily/'145556-rank-next-tier.png',
                    '--weekly', daily/'145537-rank-preview-settled.png', '--weekly-done', daily/'152918-rank-weekly-done.png']
     yield 'pet_feed', ['verify-pet', '--before', pet/'0003-pet-routes-tap.png', '--selected', pet/'0004-pet-routes-swipe.png',

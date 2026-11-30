@@ -12,7 +12,7 @@ class ShopBackVariantTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.vision = BattleVision()
-        cls.runs = project_root()/'data/runtime/intelligence-simulation/runs'
+        cls.runs = project_root()/'tests/fixtures/runtime/intelligence-simulation/runs'
 
     def read(self, run, crop):
         image = cv2.imread(str(self.runs/run/'unknown-cards'/crop))

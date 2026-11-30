@@ -11,7 +11,7 @@ from ninja3_assistant.paths import project_root
 
 class ClanRecruitmentFramesTest(unittest.TestCase):
     def test_152_opens_invites_without_recognizing_the_caption(self):
-        folder = project_root()/'data/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A'
+        folder = project_root()/'tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A'
         path = folder/'0019-bounty_room-wait.png'
         if not path.is_file():
             self.skipTest('requires the local 152 bounty replay')
@@ -30,7 +30,7 @@ class ClanRecruitmentFramesTest(unittest.TestCase):
         self.assertFalse(vision.current_action(screen,decision,unavailable))
 
     def test_send_invitation_once_and_wait_for_teammate(self):
-        folder = project_root()/'data/evidence/2026-11-17/daily-exploration'
+        folder = project_root()/'tests/fixtures/evidence/2026-11-17/daily-exploration'
         vision = DailyBountyVision()
 
         def read(stem):
