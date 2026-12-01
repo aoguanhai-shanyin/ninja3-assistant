@@ -8,10 +8,11 @@ internal static partial class ActivitySettlementReplay
     private const string SquadRoom = SquadEvidence + "102713-971812-create-a-room.png";
     private const string SquadList = SquadEvidence + "101842-319941-squad-list.png";
     private const string SquadReturned = SquadEvidence + "102817-879055-squad-return-room.png";
+    private const string SquadHome = "tests/fixtures/evidence/2026-11-29/ocr-static/04-home.png";
 
-    private sealed record SquadCase(string Name, int Squad, Step[] Steps, bool Missing = false);
+    private sealed record SquadCase(string Name, int Squad, Step[] Steps, bool Missing = false, bool FromHome = false);
 
-    private sealed class SquadReplayPolicy(int squad, string assets, OcrQueue ocr, BountySquadMemory memory)
+    private sealed class SquadReplayPolicy(int squad, string assets, OcrQueue ocr, BountySquadMemory memory, bool fromHome)
         : IFramePolicy, IDisposable
     {
         private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true,
@@ -20,7 +21,7 @@ internal static partial class ActivitySettlementReplay
         private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private GameScreen screen;
         private bool begun;
-        public BountySquadSelection Selection { get; } = new(squad, ocr, memory: memory);
+        public BountySquadSelection Selection { get; } = new(squad, ocr, memory: memory, fromHome: fromHome);
         public Task Completion => completion.Task;
 
         public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
@@ -68,6 +69,9 @@ internal static partial class ActivitySettlementReplay
                 new(SquadEvidence + "102057-849922-confirm-enable-one.png", 45, 35), new(SquadReturned)]),
             new("already-active-two", 2, [.. enter, new(SquadList, 825, 612),
                 new(SquadEvidence + "101759-082887-home-squad.png", 45, 35), new(SquadReturned)]),
+            new("before-entry-already-active-two", 2, [new(SquadHome, 154, 646),
+                new(SquadEvidence + "101759-082887-home-squad.png", 360, 680), new(SquadList, 825, 612),
+                new(SquadEvidence + "101759-082887-home-squad.png", 45, 35), new(SquadHome)], FromHome: true),
             new("missing-twenty", 20, [.. enter, new(SquadList)], Missing: true)
         ];
     }
@@ -170,5 +174,97 @@ internal static partial class ActivitySettlementReplay
         if (selection.Update(new(frame, GameScene.TeamRoom), touch) || selection.Active || selection.Confirmed || device.DownCount != 0)
             throw new InvalidOperationException("Reset squad selection restored an invalidated action.");
         return new { battleInvalidated = true, resetCancelled = true, presses = device.DownCount };
+    }
+
+    private static async Task<object> VerifySquadPreflight(string repository, string assets, OcrQueue ocr)
+    {
+        byte[] home = Load(SquadHome);
+        byte[] chat = Load("tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png");
+        foreach (var (label, requested, equipped, firstPage) in new[]
+        {
+            ("地区首领", 2, 1, chat), ("A级悬赏", 2, 2, home), ("S级悬赏", 0, 1, home),
+            ("家族深渊挑战", 3, 2, home), ("家族深渊领奖", 0, 2, home)
+        })
+        {
+            var memory = new BountySquadMemory { Squad = equipped };
+            using var navigation = new TaskMenuNavigation(assets, ocr, squadMemory: memory);
+            using var daily = new DailySequence(_ => { }, navigation: navigation);
+            int starts = 0;
+            daily.Add(label, () => { Interlocked.Increment(ref starts); return null; }, squad: requested);
+            var device = new MockTouch();
+            using var touch = new TouchLoop(device);
+            await touch.Initialized;
+            long sequence = 0;
+            if (firstPage == chat)
+            {
+                await Until(chat, () => device.UpCount > 0);
+                if (device.LastPoint != new ScreenPoint(1210, 450) || starts != 0)
+                    throw new InvalidOperationException("Regional recruitment was not gated before returning to the home page.");
+            }
+            if (requested != 0 && equipped != requested)
+            {
+                var squad = new ScreenPoint(154, 646);
+                await Until(home, () => device.Presses.Contains(squad));
+                if (starts != 0 || !navigation.PreparingSquad)
+                    throw new InvalidOperationException($"{label} started before squad confirmation.");
+                // Emulate the selector's confirmed result to exercise the scheduler handoff separately.
+                memory.Squad = requested;
+            }
+            int presses = device.DownCount;
+            await Until(home, () => Volatile.Read(ref starts) > 0);
+            if (navigation.PreparingSquad || device.DownCount != presses)
+                throw new InvalidOperationException($"{label} reopened squad selection after the entry gate.");
+
+            async Task Until(byte[] pixels, Func<bool> observed)
+            {
+                var deadline = DateTime.UtcNow.AddSeconds(6);
+                while (!observed())
+                {
+                    if (DateTime.UtcNow >= deadline || !touch.TryStamp(++sequence, out var stamp))
+                        throw new TimeoutException($"{label} preflight replay timed out. Presses: {string.Join(',', device.Presses)}");
+                    daily.Recognize(stamp, pixels);
+                    daily.Decide(stamp, touch);
+                    if (touch.Fault is { } fault) throw fault;
+                    await Task.Delay(25);
+                }
+            }
+        }
+
+        var inviteFrame = Load("tests/fixtures/evidence/2026-12-01/bounty-invitation/rank-invite.png");
+        var inviteMessages = new List<string>();
+        using var inviteNavigation = new TaskMenuNavigation(assets, ocr, _ => true, inviteMessages.Add,
+            bountySquadReady: () => false);
+        var inviteDevice = new MockTouch();
+        using var inviteTouch = new TouchLoop(inviteDevice);
+        await inviteTouch.Initialized;
+        for (long sequence = 1; sequence <= 160 && inviteDevice.DownCount == 0; sequence++)
+        {
+            if (!inviteTouch.TryStamp(sequence, out var stamp)) throw new InvalidOperationException("Invite replay paused.");
+            inviteNavigation.Recognize(stamp, inviteFrame);
+            inviteNavigation.HandleIncoming(stamp, inviteTouch);
+            await Task.Delay(25);
+        }
+        if (inviteDevice.LastPoint is not { X: >= 463 and <= 479, Y: >= 517 and <= 533 } ||
+            !inviteMessages.Any(message => message.StartsWith("尚未在主页确认悬赏小队", StringComparison.Ordinal)))
+            throw new InvalidOperationException("A configured bounty invitation was not declined before squad confirmation.");
+
+        using var preset = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Cv2.Rectangle(preset, new Rect(470, 454, 16, 6), Scalar.White, -1);
+        OcrQueue.Word[] words = [new("默认方案", 588, 263, 104, 26),
+            new("默认方案是否切换至该方案", 490, 339, 300, 28), new("默认切换不再提示", 85, 415, 165, 30),
+            new("确定", 800, 444, 50, 24), new("取消", 450, 444, 50, 24)];
+        using var changed = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        if (PresetSwitch.ConfirmPoint(words) != new ScreenPoint(825, 456) ||
+            PresetSwitch.CancelPoint(words, preset, preset) != new ScreenPoint(475, 456) ||
+            PresetSwitch.CancelPoint(words, preset, changed) is not null)
+            throw new InvalidOperationException("The default preset guard did not keep a confirmed squad through a fresh cancellation.");
+        return new { verified = true, gatesRegionalBountyAndAbyss = true, reusesEquippedSquad = true,
+            preservesCurrentWhenDisabled = true, declinesUnpreparedInvite = true, cancelsDefaultPreset = true };
+
+        byte[] Load(string relative)
+        {
+            using var image = Cv2.ImRead(Path.Combine(repository, relative));
+            return Simulation.ToCapture(image);
+        }
     }
 }

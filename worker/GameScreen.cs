@@ -29,6 +29,7 @@ internal enum GameScene
     XumiLobby,
     XumiSetup,
     AbyssAdventure,
+    FamilyAbyssChallenge,
     AbyssPreparation,
     AbyssRewards,
     Battle,
@@ -80,6 +81,7 @@ internal enum GameControl
     LimitedSignIn,
     ClaimTraining,
     OpenGatheringHall,
+    OpenSquad,
     OpenFamilyHall,
     OpenMail,
     OpenDuelArena,
@@ -848,12 +850,22 @@ internal sealed class GameScreenReader : IDisposable
         }
     }
 
-    public GameScreen ReadUpright(FrameStamp frame, Mat upright)
+    public GameScreen ReadUpright(FrameStamp frame, Mat upright) => ReadUpright(frame, upright, out _);
+
+    // Borrowed read-only for this frame; do not retain it across reader calls.
+    internal GameScreen ReadUpright(FrameStamp frame, Mat upright, out Mat? frameGray)
     {
+        frameGray = null;
         if (PresetSwitch.IsVisible(upright, rgba: true))
             return new(frame, GameScene.DefaultPreset);
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        frameGray = PrepareUprightGray(upright);
         return ReadBattleObjects(ReadGray(frame, upright, rgba: true), upright, rgba: true);
+    }
+
+    internal Mat PrepareUprightGray(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return gray;
     }
 
     public bool ReadHall(Mat upright)
@@ -1121,7 +1133,7 @@ internal sealed class GameScreenReader : IDisposable
         BountyMatches("reward-blank-title") && BountyMatches("reward-blank-close") ||
         Match("daily-cleanup/reward-continue") is not null || Match("daily-cleanup/reward") is not null ||
         Match("daily-cleanup/reward-banner") is not null && Match("daily-cleanup/confirm") is not null;
-    private bool IsBountySettlement() => BountyMatches("daily-result-title") || BountyMatches("order-result-title") ||
+    internal bool IsBountySettlement() => BountyMatches("daily-result-title") || BountyMatches("order-result-title") ||
         Match("hayabusa-defeat") is not null;
     public ScreenPoint? AcceptTeamInvitation() => Match("invite-accept") ?? Match("invite-accept-large");
     public bool IsFriendInvitation() => Match("invite-label") is not null;
@@ -1231,11 +1243,18 @@ internal sealed class GameScreenReader : IDisposable
 
     internal GameScreen? ReadBountyDefeat(FrameStamp frame)
     {
+        // Regional defeat draws the shared labels against a much darker background.
         if (Match("bounty-daily/defeat-confirm") is not { } button ||
-            !BountyMatches("defeat-damage") || Match("hayabusa-defeat") is null)
+            Match("bounty-daily/defeat-damage", dimmed: true) is null ||
+            Match("hayabusa-defeat", threshold: .84, dimmed: true) is null)
             return null;
         return new(frame, GameScene.BountyDefeat, ConfirmResult: button, Back: button);
     }
+
+    internal GameScreen? ReadBountyVictory(FrameStamp frame, ScreenPoint? confirm) =>
+        confirm is not null &&
+        (BountyMatches("daily-result-title") || BountyMatches("order-result-title"))
+            ? new(frame, GameScene.Settlement, Back: confirm, ConfirmResult: confirm) : null;
 
     public GameScreen DailyBountyScreen(GameScreen common)
     {

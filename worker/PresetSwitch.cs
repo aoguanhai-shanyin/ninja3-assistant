@@ -8,6 +8,7 @@ internal static partial class PresetSwitch
     private static readonly Rect Title = new(570, 254, 142, 48);
     private static readonly Rect Detail = new(325, 334, 630, 43);
     private static readonly Rect Confirm = new(791, 437, 125, 51);
+    private static readonly Rect Cancel = new(320, 397, 420, 120);
     private static readonly Rect Checkbox = new(70, 413, 193, 39);
     private static readonly Rect[] Identity = [Title, Detail, Confirm, Checkbox];
 
@@ -54,6 +55,10 @@ internal static partial class PresetSwitch
         string Text(Rect area) => string.Concat(words.Where(word => Inside(word, area)).Select(word => word.Text))
             .Replace(" ", "");
     }
+
+    public static ScreenPoint? CancelPoint(OcrQueue.Word[] words, Mat before, Mat fresh) =>
+        ConfirmPoint(words) is not null
+            ? OcrLabels.FindStable(words, before, fresh, "^取消$", Cancel)?.Center : null;
 
     public static bool SameDialog(Mat before, Mat fresh, Mat difference)
     {

@@ -6,7 +6,8 @@ internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss
 internal readonly record struct BountyInvitation(char Grade, BountySocialGoal Source);
 
 internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Func<BountyInvitation, bool>? accepts = null,
-    Action<string>? invitationStatus = null) : IDisposable
+    Action<string>? invitationStatus = null, BountySquadMemory? squadMemory = null,
+    Func<bool>? bountySquadReady = null) : IDisposable
 {
     internal static readonly Rect InvitationText = new(75, 170, 775, 115);
     private static readonly Rect InvitationTitle = new(450, 185, 380, 52);
@@ -34,12 +35,39 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private (BountyInvitation Invite, Task<bool> Pressed, long At)? accepting;
     private GameScene previous;
     private long nextTap;
+    private readonly BountySquadMemory rememberedSquad = squadMemory ?? new();
+    private BountySquadSelection? squadSelection;
     public BountyInvitation? AcceptedInvite { get; private set; }
     public bool HasIncomingInvitation => reject.HasValue || accepting is not null;
     public bool AwaitingKnownPage => back is null && screen.Scene is GameScene.Unknown or GameScene.Battle;
     public bool HasEnteredGame => chatPanel || reject.HasValue || screen.Scene is not (GameScene.Unknown or GameScene.Login or GameScene.NetworkError);
     public bool AtTaskMenu => screen.Is(GameScene.Home) || back.HasValue &&
         screen.Scene is not (GameScene.Unknown or GameScene.Battle or GameScene.Login or GameScene.NetworkError);
+
+    public bool NeedsSquad(int squad) => squad != 0 && rememberedSquad.Squad != squad;
+
+    public void PrepareSquad(FrameStamp frame, TouchLoop touch, int squad, string activity, Action<string>? status)
+    {
+        if (screen.Frame != frame || reject.HasValue) return;
+        if (squadSelection is null)
+        {
+            if (!screen.Is(GameScene.Home) || ocr is null) return;
+            squadSelection = new(squad, ocr, status, rememberedSquad, activity, fromHome: true);
+            squadSelection.Begin();
+            status?.Invoke($"正在主页确认{activity}小队 {squad}。");
+        }
+        squadSelection.Observe(frame, rgba);
+        squadSelection.Update(screen, touch);
+        if (!squadSelection.Active) CancelSquadPreparation();
+    }
+
+    public bool PreparingSquad => squadSelection is not null;
+
+    public void CancelSquadPreparation()
+    {
+        squadSelection?.Dispose();
+        squadSelection = null;
+    }
 
     public void RecognizeIdleInvitation(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
@@ -87,6 +115,13 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         if (reject is not null)
         {
             screen = new(frame, GameScene.TeamInvitation);
+            return;
+        }
+        if (squadSelection is not null)
+        {
+            screen = new(frame, !BountySquadSelection.ActiveOverlay(rgba) &&
+                (reader.IsLoginHome(allowDailyVariant: true) || reader.Match("startup-home") is not null)
+                ? GameScene.Home : GameScene.Unknown);
             return;
         }
         chatPanel = RegionalBossChat.Visible(rgba, rgba: true);
@@ -192,15 +227,15 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             return new(frame, GameScene.BountyOwnedOrders, Back: new(1115, 670));
         if (reader.BountyMatches("reward-blank-title") && reader.BountyMatches("reward-blank-close"))
             return new(frame, GameScene.Reward, Back: new(640, 645));
-        if ((reader.BountyMatches("daily-result-title") || reader.BountyMatches("order-result-title")) &&
-            reader.Match("result-confirm") is { } confirm)
-            return new(frame, GameScene.Settlement, Back: confirm);
+        if (reader.ReadBountyVictory(frame, reader.Match("result-confirm")) is { } victory) return victory;
         if (reader.BountyMatches("daily-title"))
             return new(frame, GameScene.DailyBounty);
         if (reader.BountyMatches("order-title") || reader.BountyMatches("order-locked-title"))
             return new(frame, GameScene.BountyOrders);
         if (reader.BountyMatches("hub-title"))
             return new(frame, GameScene.BountyMenu);
+        if (reader.OpenReverseBounty() is not null)
+            return new(frame, GameScene.ReverseBountyMenu, Back: new(65, 50));
         return null;
     }
 
@@ -259,6 +294,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
                     "单人挑战", new(1070, 645, 198, 74)) is not null)
                 return Page("创意工坊", title, GameScene.CreativeWorkshop, new(660, 600));
             return Page("深[渊淵]冒[险險]", title, GameScene.AbyssAdventure, new(52, 56)) ??
+                Page("深[渊淵]挑战", title, GameScene.FamilyAbyssChallenge, new(47, 45)) ??
                 Page("创意工坊", title, GameScene.CreativeWorkshop, new(57, 45)) ??
                 (OcrLabels.Find(result.Words, "活动商店", new(1150, 62, 130, 54)).Any()
                     ? Page("讨[伐代]鬼族", new(82, 4, 361, 103), GameScene.OniActivity, new(55, 52)) : null) ??
@@ -306,7 +342,8 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             TaskMenuDestination.Intelligence => screen.Scene is GameScene.IntelligenceTasks or GameScene.IntelligenceLobby,
             TaskMenuDestination.Xumi => screen.Scene is GameScene.XumiTasks or GameScene.XumiLobby or GameScene.XumiSetup,
             TaskMenuDestination.Abyss => screen.Scene is GameScene.AbyssAdventure or GameScene.AbyssPreparation or GameScene.AbyssRewards or GameScene.FamilyHall,
-            TaskMenuDestination.FamilyAbyss => screen.Scene is GameScene.AbyssAdventure or GameScene.FamilyHall or GameScene.Unknown or GameScene.Battle,
+            TaskMenuDestination.FamilyAbyss => screen.Scene is GameScene.AbyssAdventure or GameScene.FamilyAbyssChallenge or
+                GameScene.FamilyHall or GameScene.Unknown or GameScene.Battle,
             TaskMenuDestination.FamilyBoss => screen.Scene is GameScene.FamilyHall or GameScene.FamilyBossBoard or GameScene.Unknown,
             TaskMenuDestination.FamilyWar => screen.Scene is GameScene.FamilyHall or GameScene.Unknown,
             TaskMenuDestination.Mailbox => screen.Is(GameScene.Mailbox),
@@ -377,6 +414,10 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
                 {
                     if (Tap(decline)) Report($"按悬赏配置拒绝{source}的{invite.Grade}级邀请。");
                 }
+                else if (bountySquadReady?.Invoke() == false)
+                {
+                    if (Tap(decline)) Report($"尚未在主页确认悬赏小队，拒绝{source}的{invite.Grade}级邀请。");
+                }
                 else if (reader.AcceptTeamInvitation() is { } accept)
                 {
                     var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -446,6 +487,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
 
     public void Dispose()
     {
+        CancelSquadPreparation();
         xumi.Dispose();
         menuTitle.Dispose();
         titleEvidence.Dispose();

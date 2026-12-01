@@ -12,7 +12,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private static readonly int[] Slots = [120, 329, 537, 745, 954, 1162];
     private readonly FamilyAbyssBattle battle = new(assets, status);
     private readonly GameScreenReader navigation = new(assets, freeAttempts: true);
-    private readonly BountySquadSelection squad = new(options.Squad, ocr, status, activity: "深渊");
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private OcrQueue.Word[] words = [];
@@ -23,7 +22,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private int? roomBossLevel, fightingFloor;
     private long nextBossRead;
     private int preparedFloor;
-    private bool roomSeen, cardMenu, checkedCards, checkedSquad;
+    private bool roomSeen, cardMenu, checkedCards;
     private bool checkedAttempts, pendingSettlement;
     private bool rankClaimPending, rankConfirmed, chestsConfirmed, pointsConfirmed;
     private bool movedAcrossCourtyard;
@@ -42,7 +41,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
-        if (squad.Active) squad.Observe(frame, rgba);
     }
 
     public void Decide(FrameStamp frame, TouchLoop touch)
@@ -85,7 +83,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             roomSeen = true;
             pendingSettlement = true;
             if (options.PercentMode == "floor" && fightingFloor is null) CheckBossLevel(frame);
-            if (squad.Active) squad.Reset();
             readySince = null;
             progress = now;
             request = null;
@@ -95,13 +92,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         if (now - progress > Qpc.Milliseconds(55_000))
             throw new TimeoutException($"家族深渊未确认页面进度，上一步为{lastStatus}");
         if (now < nextTap) return;
-        if (squad.Active)
-        {
-            bool room = RoomFrame(rgba);
-            squad.Update(new(frame, room ? GameScene.TeamRoom : GameScene.Unknown), touch);
-            if (squad.Confirmed && !squad.Active) checkedSquad = true;
-            return;
-        }
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
         var result = ocr.TakeConfirmed(frame, candidate => candidate.Frame == request && candidate.Region == "family-abyss");
         if (result is not null)
@@ -317,13 +307,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                     {
                         cardMenu = false;
                         checkedCards = closingCards && preparedFloor == floor;
-                    }
-                    if (options.Squad != 0 && !checkedSquad)
-                    {
-                        squad.Observe(frame, rgba);
-                        squad.Begin();
-                        request = null;
-                        return;
                     }
                     if (!checkedCards || preparedFloor != floor)
                     {
@@ -563,14 +546,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         return null;
     }
 
-    private static bool RoomFrame(Mat rgba)
-    {
-        var tag = rgba.At<Vec4b>(26, 519);
-        var divider = rgba.At<Vec4b>(80, 530);
-        return tag.Item2 > 130 && tag.Item2 > tag.Item1 + 35 &&
-            divider.Item0 > 210 && divider.Item1 > 145 && divider.Item2 < 105;
-    }
-
     private static bool LoadingRoster(Mat image)
     {
         if (!Black(640, 162) || !Black(640, 360) || !Black(1120, 50)) return false;
@@ -622,7 +597,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     {
         battle.Dispose();
         navigation.Dispose();
-        squad.Dispose();
         rgba.Dispose();
         bgra.Dispose();
         evidence.Dispose();

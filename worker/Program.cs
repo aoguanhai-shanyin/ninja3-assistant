@@ -437,7 +437,9 @@ internal static class Program
                     Emit("verification", await RegionalBossReplay.Verify(Required("--repository"), assets));
                     break;
                 case "verify-regional-boss-policy":
-                    Emit("verification", await RegionalBossPolicyReplay.Verify(Required("--repository"), assets));
+                    Emit("verification", args.Contains("--settlement-only")
+                        ? await RegionalBossPolicyReplay.VerifySettlement(Required("--repository"), assets)
+                        : await RegionalBossPolicyReplay.Verify(Required("--repository"), assets));
                     break;
                 case "verify-regional-boss-scheduling":
                     Emit("verification", await RegionalBossSchedulingReplay.Verify());
@@ -634,7 +636,7 @@ internal static class Program
             ocr, bountySquad, message => Emit("status", message), squadMemory);
         Emit("backend", model.Backend);
         using var preset = new PresetConfirmation(ocr, reverse, systemAssets: assets, status: message => Emit("status", message),
-            presetChanged: squadMemory.Forget);
+            presetChanged: squadMemory.Forget, keepPreparedSquad: () => reverse.KeepPreparedSquad);
         await PrepareGame(folder, index, hidden, commands.Stopping);
         commands.ThrowIfStopped();
         using var source = new MuMuCapture(folder, index, commands.Stopping, message => Emit("status", message));
@@ -687,7 +689,8 @@ internal static class Program
             tasks.Contains("bounty_s", StringComparer.Ordinal));
         bool AcceptsInvite(BountyInvitation invite) =>
             AcceptsBountyInvitation(invite.Grade, bountyPassiveInvite, bountyGrade[0], tasks);
-        using var navigation = new TaskMenuNavigation(assets, ocr, AcceptsInvite, message => Emit("status", message));
+        using var navigation = new TaskMenuNavigation(assets, ocr, AcceptsInvite, message => Emit("status", message),
+            squadMemory, bountySquadReady: () => bountySquad == 0 || squadMemory.Squad == bountySquad);
         using var daily = new DailySequence(message => Emit("status", message), navigation: navigation,
             stayOnline: tasks.Length > 0 || abyssEnabled || familyAbyss is not null || familyWar || familyWarFill || familyBossHelp ||
                 xumiEnabled || activityMode == "daily" ||
@@ -697,11 +700,11 @@ internal static class Program
                 var guest = new FamilyBoss(assets, ocr, true, message => Emit("status", message));
                 return new(guest, guest, guest.Completion, () => { });
             } : null,
-            resumeInvitation: receiveBounty ? grade =>
+            invitationSquad: bountySquad, resumeInvitation: receiveBounty ? grade =>
             {
                 var bounty = new DailyBounty(assets, ocr, grade, rankModel, activeInvite: false,
                     passiveInvite: false, invitedMatch: true, status: message => Emit("status", message),
-                    rewardQuotas: rewardQuotas, bountySquad: bountySquad, squadMemory: squadMemory);
+                    rewardQuotas: rewardQuotas);
                 return new(bounty, bounty, bounty.Completion, () => { });
             } : null);
         if (familyAbyss is not null)
@@ -721,7 +724,8 @@ internal static class Program
                     return new(activity, activity, activity.Completion, () => Emit("status", $"{label}已结束。"),
                         RecheckAt: () => FamilyAbyssSchedule.Opening(DateTimeOffset.UtcNow.AddDays(1), rewards));
                 }, eligible: () => rewards ? FamilyAbyssSchedule.RewardsOpen(DateTimeOffset.UtcNow) :
-                    FamilyAbyssSchedule.PreparationOpen(DateTimeOffset.UtcNow) || FamilyAbyssSchedule.BattleOpen(DateTimeOffset.UtcNow), recheckAt: opens);
+                    FamilyAbyssSchedule.PreparationOpen(DateTimeOffset.UtcNow) || FamilyAbyssSchedule.BattleOpen(DateTimeOffset.UtcNow),
+                    recheckAt: opens, squad: rewards ? 0 : familyAbyss.Squad);
             }
         }
         if (familyWar || familyWarFill)
@@ -841,11 +845,10 @@ internal static class Program
                     giveOrdersPriority: grade == 'A' && rankModel is not null
                         ? () => ordersUnavailable != Today() && !rewardQuotas.IsExhausted('S', Today()) : null,
                     regularHandlesSocial: grade == 'S' && tasks.Contains("bounty", StringComparer.Ordinal),
-                    status: message => Emit("status", message), rewardQuotas: rewardQuotas, bountySquad: bountySquad,
-                    squadMemory: squadMemory, altName: bountyAltName);
+                    status: message => Emit("status", message), rewardQuotas: rewardQuotas, altName: bountyAltName);
                 return new(bounty, bounty, bounty.Completion, () => Emit("status", bounty.CompletionMessage));
             }, eligible: grade == 'S' ? () => !waitsForA || rewardQuotas.IsExhausted('A', Today()) : null,
-                highPriority: grade is 'A' or 'S');
+                highPriority: grade is 'A' or 'S', squad: bountySquad);
         }
         if (tasks.Contains("friend_rice", StringComparer.Ordinal))
         {
@@ -943,7 +946,7 @@ internal static class Program
                 if (active == "oni")
                 {
                     var oni = new WeekendOni(assets, ocr, bountySquad, message => Emit("status", message),
-                        () => Emit("kill", 1), regionRecruit: true);
+                        () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory);
                     return new(oni, oni, oni.Completion, () => Emit("status", "讨伐鬼族 1–3 星已完成。"));
                 }
                 var model = await WeekendModel.Open(Path.Combine(assets, "weekend-matcher"), offlineCpu: false);
@@ -962,7 +965,7 @@ internal static class Program
             daily.Add("讨伐鬼族", () =>
             {
                 var oni = new WeekendOni(assets, ocr, bountySquad, message => Emit("status", message),
-                    () => Emit("kill", 1), regionRecruit: true);
+                    () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory);
                 return new(oni, oni, oni.Completion, () => Emit("status", "讨伐鬼族 1–3 星已完成。"));
             }, eligible: () => WeekendOni.IsOpen(DateTimeOffset.UtcNow));
         }
@@ -1005,15 +1008,18 @@ internal static class Program
         }
         if (tasks.Contains("regional_boss", StringComparer.Ordinal))
         {
+            var startedDay = Today();
+            bool alreadyAtCap = progress.ReadRegionalBossWins(startedDay) >= DailyProgress.RegionalBossDailyLimit;
             daily.Add("地区首领", () =>
             {
                 if (progress.ReadRegionalBossWins(Today()) >= 10)
                     return Checked("今日地区首领已成功结算 10 次。");
-                var regional = new RegionalBoss(assets, ocr, progress, bountySquad,
-                    message => Emit("status", message), squadMemory, joinInterval: joinInterval);
+                var regional = new RegionalBoss(assets, progress,
+                    message => Emit("status", message), joinInterval: joinInterval);
                 return new(regional, regional, regional.Completion, () =>
                     Emit("status", "今日地区首领已成功结算 10 次。"));
-            }, extras: true, afterOtherTasks: true);
+            }, extras: true, eligible: () => !alreadyAtCap || Today() != startedDay,
+                afterOtherTasks: true, squad: bountySquad);
         }
         if (tasks.Contains("family_boss", StringComparer.Ordinal))
         {
@@ -1027,7 +1033,7 @@ internal static class Program
         if (!daily.Empty)
         {
             using var preset = new PresetConfirmation(ocr, daily, systemAssets: assets, status: message => Emit("status", message),
-                presetChanged: squadMemory.Forget);
+                presetChanged: squadMemory.Forget, keepPreparedSquad: () => daily.KeepPreparedSquad);
             await PrepareGame(folder, index, hidden, commands.Stopping);
             commands.ThrowIfStopped();
             using var source = new MuMuCapture(folder, index, commands.Stopping, message => Emit("status", message));

@@ -89,21 +89,28 @@ internal sealed class BountyBattleReader : IDisposable
     public (ScreenPoint? Ready, ScreenPoint? FollowUp) ReadNinjutsu(Mat rgba, bool onRope, bool allowWhiteCharge = false)
     {
         Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
-        var skill = Ninjutsu(rgba, onRope, allowWhiteCharge);
+        var skill = Ninjutsu(rgba, gray, onRope, allowWhiteCharge);
         return (skill.Ready, skill.FollowUp);
     }
 
-    public BountyBattleScreen Read(FrameStamp frame, Mat rgba, bool chargeThroughoutBattle = false)
+    public BountyBattleScreen Read(FrameStamp frame, Mat rgba, bool chargeThroughoutBattle = false) =>
+        Read(frame, rgba, frameGray: null, chargeThroughoutBattle);
+
+    internal BountyBattleScreen Read(FrameStamp frame, Mat rgba, Mat? frameGray, bool chargeThroughoutBattle = false)
     {
-        Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
-        using var rope = new Mat(gray, new Rect(120, 565, 150, 135));
+        if (frameGray is null)
+        {
+            Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
+            frameGray = gray;
+        }
+        using var rope = new Mat(frameGray, new Rect(120, 565, 150, 135));
         Cv2.InRange(rope, new Scalar(200), new Scalar(255), mask);
         bool onRope = Match(mask, ropeDown) >= .88 || Match(mask, ropeUp) >= .88;
-        bool ground = !onRope && GroundButton(new(80, 550, 230, 165), slide, pressedSlide) &&
-            GroundButton(new(1010, 550, 180, 165), jump, pressedJump);
-        bool boss = bossSeen && (ground || onRope) || BossPortrait(rgba) || BossBar(rgba);
+        bool ground = !onRope && GroundButton(frameGray, new(80, 550, 230, 165), slide, pressedSlide) &&
+            GroundButton(frameGray, new(1010, 550, 180, 165), jump, pressedJump);
+        bool boss = bossSeen && (ground || onRope) || BossPortrait(rgba, frameGray) || BossBar(rgba);
         var ninjutsu = bossSeen || boss || chargeThroughoutBattle && (ground || onRope)
-            ? Ninjutsu(rgba, onRope, allowWhiteCharge: chargeThroughoutBattle) : default;
+            ? Ninjutsu(rgba, frameGray, onRope, allowWhiteCharge: chargeThroughoutBattle) : default;
         if (!ground && !onRope && !(boss && ninjutsu.Visible) && ninjutsu.FollowUp is null)
             return new(frame, BountyTerrain.Unconfirmed, null);
         bossSeen |= boss;
@@ -140,7 +147,7 @@ internal sealed class BountyBattleReader : IDisposable
         }
     }
 
-    private bool GroundButton(Rect bounds, Mat template, Mat pressed)
+    private bool GroundButton(Mat gray, Rect bounds, Mat template, Mat pressed)
     {
         using var patch = new Mat(gray, bounds);
         Cv2.InRange(patch, new Scalar(200), new Scalar(255), mask);
@@ -157,7 +164,7 @@ internal sealed class BountyBattleReader : IDisposable
         return double.IsFinite(value) ? value : 0;
     }
 
-    private bool BossPortrait(Mat rgba)
+    private bool BossPortrait(Mat rgba, Mat gray)
     {
         using var label = new Mat(gray, new Rect(444, 32, 46, 38));
         Cv2.InRange(label, new Scalar(206), new Scalar(255), mask);
@@ -199,7 +206,7 @@ internal sealed class BountyBattleReader : IDisposable
         bool Dark(Rect bounds) => Fraction(rgba, bounds, static p => p.Item0 < 55 && p.Item1 < 55 && p.Item2 < 55) >= .85;
     }
 
-    private (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Ninjutsu(Mat rgba, bool onRope, bool allowWhiteCharge = false)
+    private (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Ninjutsu(Mat rgba, Mat gray, bool onRope, bool allowWhiteCharge = false)
     {
         Rect redBounds = new(28, 39, 56, 46);
         if (Fraction(rgba, redBounds, static p => p.Item0 >= 120 && p.Item0 - p.Item1 >= 45 && p.Item0 - p.Item2 >= 45) >= .4)

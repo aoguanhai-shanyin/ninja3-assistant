@@ -558,7 +558,7 @@ internal static partial class ActivitySettlementReplay
                 try
                 {
                     var progress = new DailyProgress(assets, 0, directory.FullName);
-                    using var regional = new RegionalBoss(assets, ocr, progress);
+                    using var regional = new RegionalBoss(assets, progress);
                     long before = ocr.Submissions;
                     var replay = await Run(regional, regional.Completion, [
                         new("tests/fixtures/evidence/2026-11-29/daily-exploration/115945-perf-baseline-152.png", 50, 444, 12),
@@ -801,6 +801,8 @@ internal static partial class ActivitySettlementReplay
                     new("tests/fixtures/evidence/2026-11-28/daily-exploration/180659-village-152-tooltip-dismissed.png")
                 ], true);
             }
+            case "squad-before-activity":
+                return await VerifySquadPreflight(repository, assets, ocr);
             case "bounty-squad":
             {
                 var buttons = VerifySquadButtons(repository);
@@ -809,7 +811,7 @@ internal static partial class ActivitySettlementReplay
                 foreach (var item in SquadCases())
                 {
                     var memory = new BountySquadMemory();
-                    using var selection = new SquadReplayPolicy(item.Squad, assets, ocr, memory);
+                    using var selection = new SquadReplayPolicy(item.Squad, assets, ocr, memory, item.FromHome);
                     using var guard = new PresetConfirmation(ocr, selection, systemAssets: assets);
                     Task completion = item.Missing ? MissingSquad(selection.Completion, item.Squad) : selection.Completion;
                     object result;

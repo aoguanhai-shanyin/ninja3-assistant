@@ -3,7 +3,8 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream = null, bool networkOnly = false,
-    string? systemAssets = null, Action<string>? status = null, Action? presetChanged = null)
+    string? systemAssets = null, Action<string>? status = null, Action? presetChanged = null,
+    Func<bool>? keepPreparedSquad = null)
     : IFramePolicy, IDisposable
 {
     private enum Modal { None, Preset, Update, Network, Login, LoginTransition, FamilyBossInvite }
@@ -23,7 +24,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private readonly GameScreenReader? controls = systemAssets is null ? null : new(systemAssets, systemControlsOnly: true);
     private LoginPage? loginPage;
     private ScreenPoint? declineButton;
-    private (Modal Dialog, Task<bool> Pressed)? pendingPress;
+    private (Modal Dialog, Task<bool> Pressed, bool SwitchedPreset)? pendingPress;
     private bool acceptingFamilyBoss;
     private bool waitingForGame;
     private long nextMenuCheck;
@@ -97,7 +98,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         {
             if (sentAction.Pressed.IsCompletedSuccessfully && sentAction.Pressed.Result)
             {
-                if (sentAction.Dialog == Modal.Preset && !pressed) presetChanged?.Invoke();
+                if (sentAction.SwitchedPreset && !pressed) presetChanged?.Invoke();
                 pressed = true;
                 if (sentAction.Dialog == Modal.Login)
                 {
@@ -186,7 +187,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 ? loginPage is { } login && login.EnterSelectedServer(touch, receipt)
                 : familyButton is { } button && new GameScreen(stamp, GameScene.TeamInvitation)
                     .TapAt(button, touch, holdMs: 70, pressed: receipt);
-            if (submitted) pendingPress = (current, receipt.Task);
+            if (submitted) pendingPress = (current, receipt.Task, false);
             else acceptingFamilyBoss = false;
             return;
         }
@@ -204,12 +205,13 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             request = null;
         if (result?.Error is { } error)
             throw new InvalidOperationException("无法识别游戏弹窗。", error);
-        if (result is { } observed && DialogPoint(observed.Words) is { } point)
+        bool keepSquad = current == Modal.Preset && keepPreparedSquad?.Invoke() == true;
+        if (result is { } observed && DialogPoint(observed.Words, keepSquad) is { } point)
         {
             var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (new GameScreen(stamp, current == Modal.Network ? GameScene.NetworkError : GameScene.DefaultPreset)
                 .TapAt(point, touch, holdMs: 70, pressed: receipt))
-                pendingPress = (current, receipt.Task);
+                pendingPress = (current, receipt.Task, current == Modal.Preset && !keepSquad);
             return;
         }
         if (request is null)
@@ -220,10 +222,10 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         }
     }
 
-    private ScreenPoint? DialogPoint(OcrQueue.Word[] words)
+    private ScreenPoint? DialogPoint(OcrQueue.Word[] words, bool keepSquad)
     {
         if (current == Modal.Preset)
-            return PresetSwitch.ConfirmPoint(words);
+            return keepSquad ? PresetSwitch.CancelPoint(words, evidence, bgra) : PresetSwitch.ConfirmPoint(words);
         if (current == Modal.Network)
             return LoginPage.NetworkButton(Read);
         if (Read("游[戏蜮]有更新", new(485, 282, 305, 67)) is null ||

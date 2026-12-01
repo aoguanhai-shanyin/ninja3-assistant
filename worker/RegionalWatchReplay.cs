@@ -235,7 +235,7 @@ internal static class RegionalWatchReplay
             var progress = new DailyProgress(directory.FullName, 3, directory.FullName);
             var device = new TimedTouch();
             using var touch = new TouchLoop(device);
-            using var policy = new RegionalBoss(assets, ocr, progress);
+            using var policy = new RegionalBoss(assets, progress);
             await touch.Initialized;
             long sequence = 0;
             for (int index = 0; index < 8; index++)
@@ -263,7 +263,7 @@ internal static class RegionalWatchReplay
             var progress = new DailyProgress(directory.FullName, index, directory.FullName);
             var device = new TimedTouch();
             using var touch = new TouchLoop(device);
-            using var policy = new RegionalBoss(assets, ocr, progress);
+            using var policy = new RegionalBoss(assets, progress);
             await touch.Initialized;
             long sequence = 0;
             var warmup = Stopwatch.StartNew();
@@ -316,7 +316,7 @@ internal static class RegionalWatchReplay
             long now = Qpc.Now, sequence = 0;
             const int interval = 89;
             List<string> status = [];
-            using var policy = new RegionalBoss(assets, ocr, progress, status: status.Add, clock: () => now, joinInterval: interval);
+            using var policy = new RegionalBoss(assets, progress, status: status.Add, clock: () => now, joinInterval: interval);
             await touch.Initialized;
             byte[] clean = Capture(beforeRoomFailure), failure = Capture(roomFailure);
             await FeedAndCheck(emptyPixels, 0);
@@ -371,7 +371,7 @@ internal static class RegionalWatchReplay
             long cadence = Qpc.Milliseconds(interval), oneMs = Qpc.Milliseconds(1);
             List<string> status = [];
             var progress = new DailyProgress(directory.FullName, index, directory.FullName);
-            using var policy = new RegionalBoss(assets, ocr, progress, status: status.Add, clock: () => now, joinInterval: interval);
+            using var policy = new RegionalBoss(assets, progress, status: status.Add, clock: () => now, joinInterval: interval);
             await touch.Initialized;
             Feed(emptyPixels);
             await ExpectPress(fullPixels, 1, JoinButton);

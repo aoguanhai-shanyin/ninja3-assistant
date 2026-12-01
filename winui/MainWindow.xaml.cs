@@ -28,6 +28,8 @@ public sealed partial class MainWindow : Window
     private readonly Queue<string> _log = new();
     private Queue<string>? _shownLog;
     private bool _logChanged;
+    private bool _instanceLabelsDirty;
+    private string? _hiddenGlobalMessage;
     private readonly Dictionary<string, WorkerSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Settings> _profiles = new(StringComparer.OrdinalIgnoreCase);
     private Settings _defaults = new();
@@ -36,7 +38,7 @@ public sealed partial class MainWindow : Window
     private bool _restoringPanelLayout;
     private InstanceOption? _selectedInstance;
     private WorkerSession? SelectedSession => _selectedInstance?.Session;
-    private bool AnyWorker => _sessions.Values.Any(session => session.Process is not null);
+    private bool AnyWorker => _sessions.Values.Any(session => session.Running);
     private bool _scanning;
     private bool _changingGameWindow;
     private bool _updatingInstances;
@@ -101,6 +103,7 @@ public sealed partial class MainWindow : Window
 
     [JsonSerializable(typeof(SettingsDocument))]
     [JsonSerializable(typeof(PanelLayout))]
+    [JsonSerializable(typeof(TrayViewDraft))]
     [JsonSerializable(typeof(ControlCommand))]
     private partial class AssistantJson : JsonSerializerContext
     {
@@ -110,6 +113,8 @@ public sealed partial class MainWindow : Window
     private sealed class WorkerSession
     {
         public Process? Process { get; set; }
+        public AssistantSession? HostSnapshot { get; set; }
+        public bool Running => Process is not null || HostSnapshot is { Pid: > 0 };
         public string Mode { get; set; } = "";
         public bool Paused { get; set; }
         public bool Stopping { get; set; }
@@ -120,9 +125,9 @@ public sealed partial class MainWindow : Window
         public string Status { get; set; } = "可以启动当前实例。";
         public string Device { get; set; } = "识别设备：尚未检测";
         public string Probe { get; set; } = "";
-        public string Rate { get; set; } = "--";
-        public string Clicks { get; set; } = "0";
-        public string Interval { get; set; } = "最近连点：--";
+        public double? Rate { get; set; }
+        public long? Clicks { get; set; } = 0;
+        public double? IntervalMs { get; set; }
         public Queue<string> Log { get; } = new();
     }
 
@@ -134,7 +139,7 @@ public sealed partial class MainWindow : Window
         public required string InstanceName { get; init; }
         public required bool Started { get; init; }
         public required WorkerSession Session { get; init; }
-        public void Refresh() => Content = $"{InstanceName}  ·  #{Index}  ·  {(Session.Process is not null
+        public void Refresh() => Content = $"{InstanceName}  ·  #{Index}  ·  {(Session.Running
             ? Session.State : Started ? "模拟器已启动" : "模拟器未启动")}";
     }
 
@@ -440,7 +445,8 @@ public sealed partial class MainWindow : Window
             AppWindow.Resize(new SizeInt32(Math.Min((int)(1050 * scale), area.Width),
                                            Math.Min((int)(750 * scale), area.Height)));
         }
-        await ScanInstancesAsync();
+        await InitializeHostAsync();
+        if (!_allowWindowClose) await ScanInstancesAsync();
     }
 
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -566,8 +572,9 @@ public sealed partial class MainWindow : Window
             int runningCount = instances.Count(item => item.Started);
             // A running session must remain reachable even if MuMu temporarily omits its instance.
             instances.AddRange(InstanceBox.Items.OfType<InstanceOption>().Where(item =>
-                item.Session.Process is not null && !instances.Any(found =>
+                item.Session.Running && !instances.Any(found =>
                     StringComparer.OrdinalIgnoreCase.Equals(found.Key, item.Key))));
+            AddHostedInstances(instances);
             instances.Sort((a, b) => a.Index.CompareTo(b.Index));
             _scannedFolder = folder;
             _updatingInstances = true;
@@ -590,6 +597,23 @@ public sealed partial class MainWindow : Window
                 _updatingInstances = true;
                 InstanceBox.Items.Clear();
                 RefreshPanelBinding();
+            }
+            // A recreated window must still be able to control a worker when MuMu's list is temporarily unavailable.
+            if (Hosted && AnyWorker)
+            {
+                var reachable = InstanceBox.Items.OfType<InstanceOption>().ToList();
+                int before = reachable.Count;
+                AddHostedInstances(reachable);
+                if (reachable.Count != before)
+                {
+                    _updatingInstances = true;
+                    foreach (var instance in reachable.Skip(before))
+                    {
+                        instance.Refresh();
+                        InstanceBox.Items.Add(instance);
+                    }
+                    RefreshPanelBinding();
+                }
             }
             ScanText.Text = "扫描失败：" + error.Message;
             AddLog(ScanText.Text);
@@ -650,7 +674,7 @@ public sealed partial class MainWindow : Window
             await ScanInstancesAsync();
             if (_exiting || !string.Equals(FolderBox.Text.Trim(), _scannedFolder, StringComparison.OrdinalIgnoreCase)) return;
         }
-        if (SelectedSession is not { Process: null } session ||
+        if (SelectedSession is not { Running: false } session ||
             !TrySettings(out var settings, requireRunning: mode != "run"))
             return;
         if (mode == "run" && settings.DailyEnabled && settings.DailyTasks.Length == 0)
@@ -770,14 +794,19 @@ public sealed partial class MainWindow : Window
                     info.ArgumentList.Add(settings.PetFeedReward);
                 }
             }
+            if (Hosted)
+            {
+                await StartHostedWorkerAsync(session, info, mode);
+                return;
+            }
             var process = Process.Start(info) ?? throw new InvalidOperationException("无法启动运行组件");
             session.Process = process;
             session.Mode = mode;
             session.WaitingForGameWindow = mode == "run";
             session.Paused = session.Stopping = session.CommandPending = false;
-            session.Rate = "--";
-            session.Clicks = "0";
-            session.Interval = "最近连点：--";
+            session.Rate = null;
+            session.Clicks = 0;
+            session.IntervalMs = null;
             session.State = mode == "probe" ? "正在检测" : "正在启动";
             if (mode == "probe") session.Probe = "正在检查连接…";
             ShowMessage(mode == "probe" ? "正在检查模拟器连接和识别设备…" :
@@ -786,7 +815,7 @@ public sealed partial class MainWindow : Window
             RefreshSession(session);
             _ = ObserveWorkerAsync(session, process);
         }
-        catch (Exception error) when (error is Win32Exception or IOException or InvalidOperationException)
+        catch (Exception error) when (error is Win32Exception or IOException or InvalidOperationException or OperationCanceledException or UnauthorizedAccessException)
         {
             if (mode == "probe") session.Probe = "启动失败：" + error.Message;
             ShowMessage("启动失败：" + error.Message, session);
@@ -798,7 +827,7 @@ public sealed partial class MainWindow : Window
     {
         async Task ReadAsync(StreamReader reader, bool isError)
         {
-            while (await reader.ReadLineAsync() is { } line)
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
@@ -851,7 +880,7 @@ public sealed partial class MainWindow : Window
                 case "hayabusa_hit":
                     if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty("message", out var hit) && hit.GetString() is { } damage)
                         AddLog(damage, session);
-                    break;
+                    return;
                 case "state":
                     bool wasPaused = session.Paused;
                     session.Paused = value.GetString() == "paused";
@@ -863,23 +892,24 @@ public sealed partial class MainWindow : Window
                 case "metrics":
                     if (value.TryGetProperty("recognitionHz", out var rate))
                     {
-                        session.Rate = rate.GetDouble().ToString("F1");
-                        session.Clicks = value.GetProperty("touch").GetProperty("executed").GetInt64().ToString();
+                        session.Rate = rate.GetDouble();
+                        session.Clicks = value.GetProperty("touch").GetProperty("executed").GetInt64();
                     }
                     else
                     {
-                        session.Rate = value.GetProperty("fps").GetDouble().ToString("F1");
+                        session.Rate = value.GetProperty("fps").GetDouble();
                         session.Clicks = value.TryGetProperty("clicks", out var clicks)
-                            ? clicks.GetInt32().ToString() : "—";
+                            ? clicks.GetInt32() : null;
                     }
                     if (value.TryGetProperty("join_interval_ms", out var interval) && interval.ValueKind == JsonValueKind.Number)
-                        session.Interval = "最近连点：" + interval.GetDouble().ToString("F0") + " 毫秒";
+                        session.IntervalMs = interval.GetDouble();
                     if (ReferenceEquals(SelectedSession, session)) RenderMetrics(session);
                     return;
                 case "kill":
                     session.Completed += value.GetInt32();
                     AddLog("已确认结算，累计 " + session.Completed + " 次。", session);
-                    break;
+                    if (ReferenceEquals(SelectedSession, session)) RenderMetrics(session);
+                    return;
                 case "probe":
                     session.Device = "识别设备：" + value.GetProperty("backend").GetString();
                     session.Probe = "连接成功：实例画面 " + value.GetProperty("width").GetInt32() + " × " +
@@ -919,19 +949,25 @@ public sealed partial class MainWindow : Window
 
     private async void Pause_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedSession is not { Process: { } process, Stopping: false, CommandPending: false } session ||
+        if (SelectedSession is not { Running: true, Stopping: false, CommandPending: false } session ||
             session.Mode is not ("run" or "hayabusa-debug")) return;
-        await SendCommandAsync(session, process, session.Paused ? "resume" : "pause");
+        string command = session.Paused ? "resume" : "pause";
+        if (Hosted) await SendHostedCommandAsync(session, command);
+        else if (session.Process is { } process) await SendCommandAsync(session, process, command);
     }
 
     private async void Stop_Click(object sender, RoutedEventArgs e)
     {
-        if (SelectedSession is not { Process: { } process, Stopping: false, CommandPending: false } session ||
+        if (SelectedSession is not { Running: true, Stopping: false, CommandPending: false } session ||
             session.Mode is not ("run" or "hayabusa-debug")) return;
-        session.Stopping = true;
-        session.State = "正在停止";
-        ShowMessage("正在停止任务…", session);
-        await SendCommandAsync(session, process, "stop");
+        if (Hosted) await SendHostedCommandAsync(session, "stop");
+        else if (session.Process is { } process)
+        {
+            session.Stopping = true;
+            session.State = "正在停止";
+            ShowMessage("正在停止任务…", session);
+            await SendCommandAsync(session, process, "stop");
+        }
     }
 
     private async Task SendCommandAsync(WorkerSession session, Process process, string command)
@@ -967,25 +1003,33 @@ public sealed partial class MainWindow : Window
 
     private void RefreshSession(WorkerSession session)
     {
-        foreach (var item in InstanceBox.Items.OfType<InstanceOption>().Where(item => ReferenceEquals(item.Session, session)))
-            item.Refresh();
+        if (_hiddenInTray)
+        {
+            _instanceLabelsDirty = true;
+            return;
+        }
+        foreach (var item in InstanceBox.Items)
+            if (item is InstanceOption instance && ReferenceEquals(instance.Session, session)) instance.Refresh();
         if (ReferenceEquals(SelectedSession, session)) RenderSelectedSession();
         UpdateControls();
     }
 
     private void RenderMetrics(WorkerSession? session)
     {
-        RateText.Text = session?.Rate ?? "--";
-        ClicksText.Text = session?.Clicks ?? "0";
-        ActualIntervalText.Text = session?.Interval ?? "最近连点：--";
+        if (_hiddenInTray) return;
+        RateText.Text = session?.Rate?.ToString("F1") ?? "--";
+        ClicksText.Text = session is null ? "0" : session.Clicks?.ToString() ?? "—";
+        ActualIntervalText.Text = session?.IntervalMs is { } interval
+            ? "最近连点：" + interval.ToString("F0") + " 毫秒" : "最近连点：--";
         CountText.Text = (session?.Completed ?? _restoredCount).ToString();
     }
 
     private void RenderSelectedSession()
     {
+        if (_hiddenInTray) return;
         var session = SelectedSession;
         bool debug = session?.Mode == "hayabusa-debug";
-        StatusText.Text = debug && session!.Process is not null ? "当前实例正在使用场景调试。" :
+        StatusText.Text = debug && session!.Running ? "当前实例正在使用场景调试。" :
             session?.Status ?? (_activePanel?.InstanceKey is null ? "请先选择一个 MuMu 实例。" :
                 "已绑定的 MuMu 实例暂未找到，可刷新或重新选择。");
         DebugStatusText.Text = debug ? session!.Status : "调试只观察当前场景，最长 10 分钟。";
@@ -1000,11 +1044,13 @@ public sealed partial class MainWindow : Window
 
     private void UpdateControls()
     {
+        if (_hiddenInTray) return;
         var session = SelectedSession;
         bool available = !_exiting && !_scanning && !_changingGameWindow;
-        bool editable = available && session is { Process: null };
-        bool controllable = !_exiting && session is { Process: not null, Stopping: false, CommandPending: false };
-        StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = editable;
+        bool hostAvailable = !Hosted || (_hostReady && _hostRequests == 0);
+        bool editable = available && session is { Running: false };
+        bool controllable = !_exiting && hostAvailable && session is { Running: true, Stopping: false, CommandPending: false };
+        StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = editable && hostAvailable;
         SaveButton.IsEnabled = editable || (available && session is null);
         BountySquadBox.IsEnabled = SquadSaveButton.IsEnabled = editable;
         PauseButton.IsEnabled = StopButton.IsEnabled = controllable && session?.Mode == "run";
@@ -1012,7 +1058,7 @@ public sealed partial class MainWindow : Window
         FolderButton.IsEnabled = FolderBox.IsEnabled = available && !AnyWorker;
         AssistantPanels.IsEnabled = AddPanelButton.IsEnabled = SettingsNav.IsEnabled = available;
         RenamePanelButton.IsEnabled = !_exiting;
-        RemovePanelButton.IsEnabled = InstanceBox.IsEnabled = available && session?.Process is null;
+        RemovePanelButton.IsEnabled = InstanceBox.IsEnabled = available && session?.Running != true;
         ScanButton.IsEnabled = RefreshInstancesButton.IsEnabled = available;
         HideGameWindowButton.IsEnabled = RestoreGameWindowButton.IsEnabled =
             available && session is { WaitingForGameWindow: false };
@@ -1033,7 +1079,7 @@ public sealed partial class MainWindow : Window
     private void DailyEnabled_Toggled(object sender, RoutedEventArgs e)
     {
         if (DailyOptionsControl is not null)
-            DailyOptionsControl.IsEnabled = DailyEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning;
+            DailyOptionsControl.IsEnabled = DailyEnabledSwitch.IsOn && SelectedSession is { Running: false } && !_scanning;
     }
 
     private void BountyTask_Changed(object sender, RoutedEventArgs e) => UpdateBountyOptions();
@@ -1062,7 +1108,7 @@ public sealed partial class MainWindow : Window
     private void ActivityEnabled_Toggled(object sender, RoutedEventArgs e)
     {
         if (ActivityModeBox is not null)
-            ActivityModeBox.IsEnabled = ActivityEnabledSwitch.IsOn && SelectedSession is { Process: null } && !_scanning;
+            ActivityModeBox.IsEnabled = ActivityEnabledSwitch.IsOn && SelectedSession is { Running: false } && !_scanning;
     }
 
     private void ActivityTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -1156,7 +1202,7 @@ public sealed partial class MainWindow : Window
 
     private void WeekendEnabled_Toggled(object sender, RoutedEventArgs e)
     {
-        UpdateWeekendGoalAvailability(SelectedSession is { Process: null } &&
+        UpdateWeekendGoalAvailability(SelectedSession is { Running: false } &&
             !_exiting && !_scanning && !_changingGameWindow);
     }
 
@@ -1304,7 +1350,7 @@ public sealed partial class MainWindow : Window
 
     private void RemovePanel_Click(object sender, RoutedEventArgs e)
     {
-        if (_activePanel is not { } panel || SelectedSession?.Process is not null) return;
+        if (_activePanel is not { } panel || SelectedSession?.Running == true) return;
         int index = AssistantPanels.SelectedIndex;
         AssistantPanels.Items.Remove(panel);
         if (AssistantPanels.Items.Count > 0)
@@ -1352,7 +1398,11 @@ public sealed partial class MainWindow : Window
     {
         session ??= SelectedSession;
         if (session is not null) session.Status = message;
-        if (ReferenceEquals(session, SelectedSession))
+        if (_hiddenInTray)
+        {
+            if (session is null) _hiddenGlobalMessage = message;
+        }
+        else if (ReferenceEquals(session, SelectedSession))
         {
             if (session?.Mode == "hayabusa-debug") DebugStatusText.Text = message;
             else StatusText.Text = message;
@@ -1387,6 +1437,8 @@ public sealed partial class MainWindow : Window
 
     private void Window_Closed(object sender, WindowEventArgs args)
     {
+        _hostTimer?.Stop();
+        if (_hostTimer is not null) _hostTimer.Tick -= HostTimer_Tick;
         DisposeTrayIntegration();
         foreach (var session in _sessions.Values)
         {

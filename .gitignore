@@ -18,6 +18,10 @@ __pycache__/
 dist/
 winui/bin/
 winui/obj/
+assistant_host/bin/
+assistant_host/obj/
+tools/testing/tray_host_fixture/bin/
+tools/testing/tray_host_fixture/obj/
 worker/bin/
 worker/obj/
 data/

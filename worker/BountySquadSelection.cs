@@ -8,10 +8,10 @@ internal sealed class BountySquadMemory
     public void Forget() => Squad = null;
 }
 
-// Owns OCR while the room's deployment menu is open. A selected preview is not
+// Owns OCR while the squad deployment menu is open. A selected preview is not
 // an equipped squad: only the fresh 使用中 badge and 一键上阵 state confirm it.
 internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<string>? status = null,
-    BountySquadMemory? memory = null, string activity = "悬赏") : IDisposable
+    BountySquadMemory? memory = null, string activity = "悬赏", bool fromHome = false) : IDisposable
 {
     private enum Stage { Open, List, Preview, Equip, Return }
     private static readonly Rect Grid = new(280, 162, 712, 347);
@@ -22,6 +22,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
     private Stage stage;
     private long started, nextAction, generation;
     private string? name;
+    private bool equipRequested;
     public bool Enabled => squad != 0;
     public bool Active { get; private set; }
     public bool Confirmed => remembered.Squad == squad;
@@ -37,13 +38,13 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
     public void Begin()
     {
         if (!Enabled || Confirmed || Active) return;
-        remembered.Forget();
         Active = true;
         stage = Stage.Open;
         started = Qpc.Now;
         nextAction = 0;
         request = null;
         name = null;
+        equipRequested = false;
     }
 
     public void Reset()
@@ -72,11 +73,18 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         if (now - started > Qpc.Milliseconds(45_000))
             throw new InvalidOperationException($"未确认{activity}小队 {squad} 已启用，保留任务进度稍后重试。");
         if (now < nextAction) return true;
-        if (stage == Stage.Return && screen.Is(GameScene.TeamRoom))
+        if (stage == Stage.Return)
         {
+            if (!screen.Is(fromHome ? GameScene.Home : GameScene.TeamRoom)) return true;
             remembered.Squad = squad;
             Active = false;
-            status?.Invoke($"{activity}已切换至小队 {squad}（{name}）。");
+            status?.Invoke(equipRequested ? $"{activity}已切换至小队 {squad}（{name}）。" :
+                $"{activity}当前已是小队 {squad}（{name}），无需切换。");
+            return true;
+        }
+        if (fromHome && stage == Stage.Open && screen.Is(GameScene.Home))
+        {
+            if (screen.Find(GameControl.OpenSquad) is { } entrance) Tap(entrance);
             return true;
         }
         if (ListVisible)
@@ -121,7 +129,11 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
                 Find("取消", new(350, 490, 230, 80)) is not null)
             {
                 name = question.Text[3..^7];
-                Label("确定", new(700, 490, 230, 80), new(810, 530));
+                if (Label("确定", new(700, 490, 230, 80), new(810, 530)))
+                {
+                    remembered.Forget();
+                    equipRequested = true;
+                }
                 return;
             }
             if (page)
@@ -137,8 +149,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
                 if (Find("一键上阵", new(1025, 640, 230, 80)) is not null &&
                     Find("[使僅仅]用中", new(30, Math.Max(95, card.Y - 25), 190, 32)) is not null)
                 {
-                    stage = Stage.Return;
-                    Tap(new(45, 35));
+                    if (Tap(new(45, 35))) stage = Stage.Return;
                     return;
                 }
                 if (Label("启用方案", new(1025, 640, 230, 80), new(1135, 680))) stage = Stage.Equip;

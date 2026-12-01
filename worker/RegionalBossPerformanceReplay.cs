@@ -27,7 +27,7 @@ internal static class RegionalBossPerformanceReplay
             await using var ocr = new OcrQueue(assets);
             var progress = new DailyProgress(directory.FullName, 1, directory.FullName);
             List<string> status = [];
-            using var policy = new RegionalBoss(assets, ocr, progress, status: status.Add);
+            using var policy = new RegionalBoss(assets, progress, status: status.Add);
             long sequence = 0;
             var warmup = Stopwatch.StartNew();
             do

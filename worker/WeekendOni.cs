@@ -3,13 +3,14 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bountySquad, Action<string> status,
-    Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false) : IFramePolicy, IDisposable
+    Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false,
+    BountySquadMemory? squadMemory = null) : IFramePolicy, IDisposable
 {
     private const string Name = "讨[伐代]鬼族";
     private static readonly Rect Title = new(0, 0, 540, 105);
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, dailyBounty: true,
         weekendOni: true);
-    private readonly BountySquadSelection squad = new(bountySquad, ocr, status, activity: "讨伐鬼族");
+    private readonly BountySquadSelection squad = new(bountySquad, ocr, status, squadMemory, activity: "讨伐鬼族");
     private readonly WeekendOniBattle battle = new(assets);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -6,10 +6,98 @@ namespace Ninja3Worker;
 internal static class RegionalBossPolicyReplay
 {
     private static readonly Rect JoinButton = new(409, 533, 187, 50);
+    private const string ChatFile = "tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png";
+
+    public static async Task<object> VerifySettlement(string repository, string assets)
+    {
+        const string fixtures = "tests/fixtures/evidence/2026-12-01/regional-settlement/";
+        byte[] chat = Capture(ChatFile), defeat = Capture(fixtures + "defeat.png"),
+            victory = Capture(fixtures + "bounty-victory.png");
+        byte[] room = Compose(("ready", new(1100, 655)));
+        byte[] battle = Compose(("battle-slide", new(160, 630)), ("battle-jump", new(1100, 630)));
+        var directory = Directory.CreateTempSubdirectory("ninja3-regional-settlement-");
+        try
+        {
+            await using var ocr = new OcrQueue(assets);
+            var memory = new BountySquadMemory { Squad = 2 };
+            using var other = new BountySquadSelection(1, ocr, memory: memory);
+            other.Begin();
+            Check(other.Active && !other.Confirmed, "A different target did not start squad selection.");
+            other.Reset();
+            Check(memory.Squad == 2, "A cancelled squad preview forgot the equipped squad.");
+            var progress = new DailyProgress(directory.FullName, 1, directory.FullName);
+            using var replay = new ReplayCase(assets, progress);
+            var today = DailyProgress.GameDay(DateTimeOffset.UtcNow);
+            await Round();
+            Check(replay.Policy.BattleOwnsFrames, "The joined regional battle did not take recognition ownership.");
+            byte[] blank = Compose();
+            await replay.Until(blank, () => replay.Policy.CaptureMode == CaptureContext.Combat,
+                "brief HUD loss keeps combat capture mode");
+            Check(replay.Policy.BattleOwnsFrames, "A single missing HUD handed control back to navigation.");
+            replay.Advance(150);
+            await replay.Until(blank, () => !replay.Policy.BattleOwnsFrames, "persistent HUD loss returns to navigation");
+            await replay.Until(battle, () => replay.Policy.BattleOwnsFrames, "a fresh battle HUD retakes ownership");
+            await replay.Until(defeat, () => replay.Policy.Scene == GameScene.BountyDefeat &&
+                replay.Device.LastPoint == new ScreenPoint(638, 545), "real regional defeat: confirm");
+            Check(!replay.Policy.BattleOwnsFrames && progress.ReadRegionalBossWins(today) == 0,
+                "Defeat did not return ownership or was counted as a win.");
+            replay.Advance(1200);
+            await Round();
+            await replay.Until(victory, () => replay.Device.LastPoint == new ScreenPoint(649, 677),
+                "shared bounty victory: confirm");
+            await replay.Hold(victory, 1300);
+            Check(progress.ReadRegionalBossWins(today) == 1, "Shared victory was not counted exactly once.");
+            Check(replay.Device.Presses.Count(point => point == new ScreenPoint(1100, 655)) == 2 &&
+                !replay.Device.Presses.Contains(new ScreenPoint(1210, 450)),
+                "Returning directly to chat did not resume recruitment and ready without opening deployment.");
+
+            using var fresh = new ReplayCase(assets, progress);
+            using var navigation = new TaskMenuNavigation(assets);
+            await fresh.Until(defeat, () => fresh.Device.LastPoint == new ScreenPoint(638, 545),
+                "retry navigation recovers a stale defeat", navigation: navigation);
+            await fresh.Until(victory, () => fresh.Device.LastPoint == new ScreenPoint(649, 677),
+                "old victory is dismissed without recording a win");
+            Check(progress.ReadRegionalBossWins(today) == 1, "An old victory was counted by a restarted policy.");
+            return new { verified = true, realRegionalDefeat = true, sharedBountyVictory = true,
+                resumedRecruitment = true, retryNavigation = true, battleHandoff = true, temporaryHudLoss = true,
+                rememberedSquad = memory.Squad, newWins = 1,
+                gameInput = "MockTouch only; room and battle frames use assembled HUD templates" };
+
+            async Task Round()
+            {
+                int presses = replay.Device.Presses.Count(point => JoinButton.Contains(new Point(point.X, point.Y)));
+                await replay.Until(chat, () => replay.Device.Presses.Count(point =>
+                    JoinButton.Contains(new Point(point.X, point.Y))) > presses, "join a regional recruitment");
+                await replay.Until(room, () => replay.Device.LastPoint == new ScreenPoint(1100, 655),
+                    "ready without opening deployment");
+                await replay.Until(battle, () => replay.Policy.Scene == GameScene.Battle && replay.SawFight, "enter battle");
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+
+        byte[] Capture(string file)
+        {
+            using var image = Cv2.ImRead(Path.Combine(repository, file), ImreadModes.Color);
+            Check(!image.Empty() && image.Size() == new Size(1280, 720), $"Missing archived frame: {file}");
+            return Simulation.ToCapture(image);
+        }
+        byte[] Compose(params (string Name, ScreenPoint Center)[] templates)
+        {
+            using var image = new Mat(720, 1280, MatType.CV_8UC3, Scalar.Black);
+            foreach (var (name, center) in templates)
+            {
+                using var template = Cv2.ImRead(Path.Combine(assets, name + ".png"), ImreadModes.Color);
+                using var target = new Mat(image, new Rect(center.X - template.Width / 2,
+                    center.Y - template.Height / 2, template.Width, template.Height));
+                template.CopyTo(target);
+            }
+            return Simulation.ToCapture(image);
+        }
+    }
 
     public static async Task<object> Verify(string repository, string assets)
     {
-        const string chatFile = "tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png";
+        const string chatFile = ChatFile;
         const string roomFile = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
         const string fights = "tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
         const string resultFile = fights + "0038-result-tap.png";
@@ -32,7 +120,6 @@ internal static class RegionalBossPolicyReplay
             settled = Simulation.ToCapture(settlement);
         byte[][] battle = Enumerable.Range(35, 3).Select(index => Capture(fights + $"{index:D4}-battle.png")).ToArray();
         var directory = Directory.CreateTempSubdirectory("ninja3-regional-policy-");
-        await using var ocr = new OcrQueue(assets);
         List<object> checks = [];
         try
         {
@@ -121,7 +208,7 @@ internal static class RegionalBossPolicyReplay
         finally { directory.Delete(recursive: true); }
 
         DateOnly Today() => DailyProgress.GameDay(DateTimeOffset.UtcNow);
-        ReplayCase NewCase(int index) => new(assets, ocr, new DailyProgress(directory.FullName, index, directory.FullName));
+        ReplayCase NewCase(int index) => new(assets, new DailyProgress(directory.FullName, index, directory.FullName));
         async Task JoinAndReady(ReplayCase replay)
         {
             await replay.Until(chat, () => replay.Joined && replay.Device.Presses.Any(point =>
@@ -167,24 +254,33 @@ internal static class RegionalBossPolicyReplay
         public bool Joined => status.Any(message => message.StartsWith("已点击地区首领队伍", StringComparison.Ordinal));
         public bool SawFight => status.Any(message => message.StartsWith("地区首领已入战", StringComparison.Ordinal));
 
-        public ReplayCase(string assets, OcrQueue ocr, DailyProgress progress)
+        public ReplayCase(string assets, DailyProgress progress)
         {
             Progress = progress;
             Touch = new(Device);
-            Policy = new(assets, ocr, progress, status: status.Add, clock: () => Qpc.Now + offset);
+            Policy = new(assets, progress, status: status.Add, clock: () => Qpc.Now + offset);
         }
 
         public void Advance(int milliseconds) => offset += Qpc.Milliseconds(milliseconds);
 
-        public async Task Until(byte[] pixels, Func<bool> done, string label, int timeout = 6000)
+        public async Task Until(byte[] pixels, Func<bool> done, string label, int timeout = 6000,
+            TaskMenuNavigation? navigation = null)
         {
             await Touch.Initialized;
             var watch = Stopwatch.StartNew();
             do
             {
                 if (!Touch.TryStamp(++sequence, out var frame)) throw new InvalidOperationException("Mock input refused a frame stamp.");
-                Policy.Recognize(frame, pixels);
-                Policy.Decide(frame, Touch);
+                if (navigation is null)
+                {
+                    Policy.Recognize(frame, pixels);
+                    Policy.Decide(frame, Touch);
+                }
+                else
+                {
+                    navigation.Recognize(frame, pixels);
+                    navigation.ReturnToHome(frame, Touch, TaskMenuDestination.RegionalBoss);
+                }
                 if (Touch.Fault is { } error) throw new InvalidOperationException("Mock regional boss input failed.", error);
                 if (done()) return;
                 await Task.Delay(20);

@@ -15,13 +15,14 @@ internal interface IActivityCheckpoint
 internal sealed class DailySequence(Action<string> status, long? retryDelay = null,
     Func<DateTimeOffset>? clock = null, TaskMenuNavigation? navigation = null,
     Func<char, DailySequence.Entry>? resumeInvitation = null, bool stayOnline = false,
-    Func<DailySequence.Entry>? resumeFamilyBossInvitation = null) : IFramePolicy, IDisposable
+    Func<DailySequence.Entry>? resumeFamilyBossInvitation = null, int invitationSquad = 0) : IFramePolicy, IDisposable
 {
     internal sealed record Entry(IFramePolicy Policy, IDisposable Resources, Task Completion, Action Save,
         Func<DateTimeOffset?>? RecheckAt = null);
 
     private sealed class Work(string label, Func<Entry?> start, bool extras, Func<bool>? eligible,
-        DateTimeOffset? recheckAt, bool checkDailyBeforeOpening, bool afterOtherTasks = false, bool highPriority = false)
+        DateTimeOffset? recheckAt, bool checkDailyBeforeOpening, bool afterOtherTasks = false, bool highPriority = false,
+        int squad = 0)
     {
         public string Label { get; } = label;
         public Func<Entry?> Start { get; } = start;
@@ -30,6 +31,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         public bool CheckDailyBeforeOpening { get; } = checkDailyBeforeOpening;
         public bool AfterOtherTasks { get; } = afterOtherTasks;
         public bool HighPriority { get; } = highPriority;
+        public int Squad { get; } = squad;
         public DateOnly? LastAttemptDay { get; set; }
         public long RetryAt { get; set; }
         public long LastRun { get; set; }
@@ -53,6 +55,8 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     private Exception? activityError;
     private long navigationWait;
     private Work? navigating;
+    private Work? equipping;
+    private long idleSquadRetryAt;
     private bool reportedWait;
     private bool hasSeenTaskMenu;
     private bool invitationOverlay;
@@ -64,6 +68,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     public CaptureContext CaptureMode => invitationOverlay || active is null && navigation?.HasIncomingInvitation == true
         ? CaptureContext.Responsive : active?.Policy.CaptureMode ?? CaptureContext.Work;
     public Task Completion => completion.Task;
+    internal bool KeepPreparedSquad => current is { Squad: > 0 } work && navigation?.NeedsSquad(work.Squad) == false;
     internal bool CanAcceptFamilyBossInvitation => resumeFamilyBossInvitation is not null && preparing is null && finishing is null &&
         (active?.Policy.CanReceiveBountyInvite == true || active is null && (hasSeenTaskMenu || waitingForWork));
 
@@ -71,6 +76,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     {
         if (!CanAcceptFamilyBossInvitation || resumeFamilyBossInvitation is null) return;
         navigating = null;
+        StopEquipping();
         waitingForWork = false;
         if (active is not null)
         {
@@ -94,11 +100,13 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     {
         navigating = null;
         hasSeenTaskMenu = false;
+        StopEquipping();
     }
 
     public void Add(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
-        DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false, bool highPriority = false) =>
-        entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority)
+        DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false, bool highPriority = false,
+        int squad = 0) =>
+        entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad)
             { Done = recheckAt is not null });
 
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
@@ -277,6 +285,8 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     item.LastAttemptDay = null;
                 }
                 navigating = null;
+                StopEquipping();
+                idleSquadRetryAt = 0;
                 waitingForWork = false;
                 reportedDayComplete = false;
                 status("已到北京时间 05:00，开始检查新一天的日常。");
@@ -284,6 +294,11 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             day = today;
         }
         if (HandleInvitation()) return;
+        if (equipping is { } selected && !Eligible(selected))
+        {
+            StopEquipping();
+            return;
+        }
         if (entries.All(item => item.DeferredDay == day || item.Done && item.RecheckAt is null))
         {
             if (!stayOnline) completion.TrySetResult();
@@ -295,7 +310,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             WaitAtHome();
             return;
         }
-        var next = entries.Where(item => Ready(item) || item.HighPriority && item.IdleRecruitAt <= wall && Eligible(item))
+        var next = equipping ?? entries.Where(item => Ready(item) || item.HighPriority && item.IdleRecruitAt <= wall && Eligible(item))
             .OrderBy(item => Due(item) ? 0 : item.HighPriority ? 1 : item.Interrupted ? 2 : item.AfterOtherTasks ? 5 : item.RunsAsExtra ? 4 : 3)
             .ThenBy(item => item.Interrupted ? -item.LastRun : item.LastRun).FirstOrDefault()
             ?? entries.Where(item => item.IdleRecruitAt <= wall && Eligible(item)).MinBy(item => item.IdleRecruitAt);
@@ -306,6 +321,12 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             return;
         }
         waitingForWork = false;
+        if (equipping is null && navigation?.PreparingSquad == true)
+        {
+            // A scheduled activity takes precedence over preparing to receive invitations.
+            navigation.CancelSquadPreparation();
+            return;
+        }
         var destination = next.Label switch
         {
             "情报模拟战" => TaskMenuDestination.Intelligence,
@@ -322,7 +343,9 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             "地区首领" => TaskMenuDestination.RegionalBoss,
             _ => TaskMenuDestination.Home
         };
-        if (navigation?.ReturnToHome(stamp, touch, destination) == true)
+        bool needsSquad = navigation?.NeedsSquad(next.Squad) == true;
+        if (navigation?.PreparingSquad != true &&
+            navigation?.ReturnToHome(stamp, touch, needsSquad ? TaskMenuDestination.Home : destination) == true)
         {
             hasSeenTaskMenu |= navigation.AtTaskMenu;
             if (!hasSeenTaskMenu) return;
@@ -347,6 +370,19 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         }
         navigating = null;
         hasSeenTaskMenu = true;
+        if (needsSquad && navigation is not null)
+        {
+            equipping = next;
+            try { navigation.PrepareSquad(stamp, touch, next.Squad, next.Label, status); }
+            catch (Exception error)
+            {
+                StopEquipping();
+                next.LastRun = ++sequence;
+                Retry(next, error);
+            }
+            return;
+        }
+        StopEquipping();
         next.LastRun = ++sequence;
         next.LastAttemptDay = day;
         next.IdleRecruitAt = null;
@@ -372,6 +408,22 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
         void WaitAtHome()
         {
+            if (stayOnline && resumeInvitation is not null && navigation is not null &&
+                navigation.NeedsSquad(invitationSquad) && now >= idleSquadRetryAt)
+            {
+                waitingForWork = false;
+                if (navigation.PreparingSquad || !navigation.ReturnToHome(stamp, touch))
+                {
+                    try { navigation.PrepareSquad(stamp, touch, invitationSquad, "待接悬赏邀请", status); }
+                    catch (Exception error)
+                    {
+                        navigation.CancelSquadPreparation();
+                        idleSquadRetryAt = now + Qpc.Milliseconds(15_000);
+                        status(error.Message);
+                    }
+                }
+                return;
+            }
             if (!waitingForWork)
                 waitingForWork = !stayOnline || navigation?.ReturnToHome(stamp, touch) != true;
         }
@@ -382,6 +434,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             navigating = null;
             if (navigation.AcceptedInvite is { } invite && resumeInvitation is not null)
             {
+                StopEquipping();
                 waitingForWork = false;
                 if (active is not null)
                 {
@@ -397,11 +450,17 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 string source = invite.Source == BountySocialGoal.Friend ? "好友" : "族员";
                 status($"已同意{source}的{invite.Grade}级悬赏邀请，正在等待进入队伍。");
                 current = new Work($"{invite.Grade}级悬赏邀请", () => resumeInvitation(invite.Grade), extras: false,
-                    eligible: null, recheckAt: null, checkDailyBeforeOpening: false);
+                    eligible: null, recheckAt: null, checkDailyBeforeOpening: false, squad: invitationSquad);
                 preparing = Task.Run<Entry?>(current.Start);
             }
             return true;
         }
+    }
+
+    private void StopEquipping()
+    {
+        equipping = null;
+        navigation?.CancelSquadPreparation();
     }
 
     private void Retry(Work item, Exception error)

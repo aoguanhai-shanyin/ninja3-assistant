@@ -64,10 +64,9 @@ internal static class RegionalBossListeningReplay
             var device = new MockTouch();
             using var touch = new TouchLoop(device);
             await touch.Initialized;
-            await using var ocr = new OcrQueue(assets);
             List<string> status = [];
             long offset = 0, sequence = 0;
-            using var policy = new RegionalBoss(assets, ocr, progress, status: status.Add, clock: () => Qpc.Now + offset);
+            using var policy = new RegionalBoss(assets, progress, status: status.Add, clock: () => Qpc.Now + offset);
             await Until(familyPixels, () => device.Presses.Any(InRegionTab) && device.UpCount > 0,
                 "switch the real family channel to the regional tab");
             Check(device.Presses.All(InRegionTab), "The family channel caused a join or a close instead of selecting the regional tab.");

@@ -11,7 +11,7 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
         bountyBoard: true, reverseBounty: true, dailyBounty: true, attacks: attacks, bossOnly: true);
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
     private readonly BountyBattle combat = new();
-    private readonly BountySquadSelection squadSelection = new(bountySquad, ocr, status, squadMemory);
+    private readonly TaskMenuNavigation? squadNavigation = bountySquad == 0 ? null : new(assets, ocr, squadMemory: squadMemory);
     private readonly Mat rgba = new();
     private readonly Mat roomReward = new(), rewardEvidence = new();
     private FrameStamp? rewardRequest;
@@ -28,12 +28,15 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
     private long sceneSince;
     private long joinedAt;
     private long settlementAt;
+    private long squadPreparationSince;
     private int hallSwipes;
     private ScreenPoint? joinPoint;
     private bool training;
     private bool joined;
     private bool attempted;
     private bool fought;
+
+    internal bool KeepPreparedSquad => !training && squadNavigation?.NeedsSquad(bountySquad) == false;
 
     public CaptureContext CaptureMode => screen.Scene switch
     {
@@ -45,7 +48,7 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
         screen = reader.ReadMuMu(stamp, pixels, rgba);
-        squadSelection.Observe(stamp, rgba);
+        if (NeedsSquad()) squadNavigation!.Recognize(stamp, pixels);
         decline = reader.DeclineTeamInvitation();
         reverseEntry = decline is null && screen.Is(GameScene.Unknown) ? reader.OpenReverseBounty() : null;
         if (reverseEntry is not null)
@@ -67,11 +70,6 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
         long now = Qpc.Now;
         if (sceneSince == 0)
             sceneSince = now;
-        if (squadSelection.Active && squadSelection.Update(screen, touch))
-        {
-            combat.Update(new(stamp, BountyTerrain.Unconfirmed, null), touch);
-            return;
-        }
         if (decline is { } reject)
         {
             combat.Update(new(stamp, BountyTerrain.Unconfirmed, null), touch);
@@ -79,6 +77,16 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
                 Tap(reject);
             return;
         }
+        if (NeedsSquad() && squadNavigation is { } navigation)
+        {
+            if (squadPreparationSince == 0) squadPreparationSince = now;
+            if (now - squadPreparationSince > Qpc.Milliseconds(90_000))
+                throw new InvalidOperationException("逆袭悬赏未能返回主页确认小队。");
+            if (navigation.PreparingSquad || !navigation.ReturnToHome(stamp, touch))
+                navigation.PrepareSquad(stamp, touch, bountySquad, "逆袭悬赏", status);
+            return;
+        }
+        squadPreparationSince = 0;
         if (screen.Scene != previous)
         {
             GameScene exited = previous;
@@ -90,7 +98,6 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
             if (screen.Is(GameScene.BountyBoard) && exited is GameScene.Settlement or GameScene.Battle or GameScene.TeamRoom)
             {
                 joined = fought = attempted = false;
-                squadSelection.Reset();
             }
             if (screen.Scene is GameScene.BountyBoard or GameScene.ReverseBountyMenu)
             {
@@ -146,7 +153,6 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
                 if (!joined)
                 {
                     joinedAt = now;
-                    squadSelection.Reset();
                 }
                 attempted = joined = true;
                 joinPoint = teams.JoinS;
@@ -190,13 +196,6 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
                     throw new InvalidOperationException("未确认当前房间来自本轮逆袭 S 队伍。");
                 if (now - sceneSince >= Qpc.Milliseconds(60_000))
                     throw new InvalidOperationException("队伍未在一分钟内开战。");
-                if (squadSelection.Enabled && !squadSelection.Confirmed)
-                {
-                    if (!reader.BountyMatches("room-grade-S")) break;
-                    squadSelection.Begin();
-                    rewardRequest = null;
-                    break;
-                }
                 Tap(screen.Ready, 1500);
                 break;
             case GameScene.Settlement:
@@ -251,8 +250,11 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
         roomReward.Dispose();
         rewardEvidence.Dispose();
         rgba.Dispose();
-        squadSelection.Dispose();
+        squadNavigation?.Dispose();
         battleReader.Dispose();
         reader.Dispose();
     }
+
+    private bool NeedsSquad() => !joined && !training && screen.Scene != GameScene.TrainingSetup &&
+        squadNavigation?.NeedsSquad(bountySquad) == true;
 }

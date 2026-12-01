@@ -21,8 +21,7 @@ internal sealed class BountyRewardQuotas
 internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBountyRankMatcher? rank,
     bool activeInvite, bool passiveInvite, Action? quotaExhausted = null, bool invitedMatch = false,
     Func<bool>? giveOrdersPriority = null, bool regularHandlesSocial = false, Action<string>? status = null,
-    Action<BountySocialGoal>? targetsChanged = null, BountyRewardQuotas? rewardQuotas = null, int bountySquad = 0,
-    BountySquadMemory? squadMemory = null, string? altName = null)
+    Action<BountySocialGoal>? targetsChanged = null, BountyRewardQuotas? rewardQuotas = null, string? altName = null)
     : IFramePolicy, IActivityCheckpoint, IDisposable
 {
     private static readonly Rect RoomGrade = new(270, 0, 105, 90);
@@ -35,7 +34,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
     private readonly BountyBattle combat = new();
     private readonly RegionRecruitment recruitment = new(teamChannel: true);
-    private readonly BountySquadSelection squadSelection = new(bountySquad, ocr, status, squadMemory);
     private readonly BountyRewardQuotas rewards = rewardQuotas ?? new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Mat rgba = new();
@@ -148,12 +146,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
-        squadSelection.Observe(stamp, rgba);
-        if (squadSelection.Active && BountySquadSelection.ActiveOverlay(rgba))
-        {
-            screen = new(stamp, GameScene.Unknown);
-            return;
-        }
         panel = BountyRosterPage.Read(stamp, rgba);
         declineInvitation = reader.DeclineTeamInvitation(rgba);
         if (declineInvitation is not null)
@@ -223,17 +215,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             request = null;
             ResetRosterSwipe();
             lastKnown = now;
-        }
-        if (squadSelection.Active && screen.Scene is GameScene.Home or GameScene.Hall or
-            GameScene.BountyMenu or GameScene.DailyBounty or GameScene.BountyOrders)
-        {
-            // A guest's room can disband while the deployment menu is open.
-            ClearRoom();
-        }
-        if (squadSelection.Active && squadSelection.Update(screen, touch))
-        {
-            combat.Update(new(stamp, BountyTerrain.Unconfirmed, null), touch);
-            return;
         }
         if (screen.Scene != previous)
         {
@@ -775,13 +756,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         reportedGuestRoom = true;
                         status?.Invoke($"已进入受邀的{grade}级悬赏队伍，等待队长开战。");
                     }
-                    if (squadSelection.Enabled && !squadSelection.Confirmed)
-                    {
-                        if (actual != grade) return false;
-                        squadSelection.Begin();
-                        request = null;
-                        return true;
-                    }
                     roomWait.Enter(now);
                     if (!ownsRoom && actual == grade && (screen.Ready is not null || reader.Match("prepared") is not null))
                     {
@@ -1162,7 +1136,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
 
         void ClearRoom()
         {
-            squadSelection.Reset();
             reviewedReadyGuest = false;
             confirmedRoom = ownsRoom = sawBattle = qualifiedInvitation = reportedGuestRoom = false;
             roomWait.Reset();
@@ -1270,7 +1243,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         pendingMask.Dispose();
         bgra.Dispose();
         rgba.Dispose();
-        squadSelection.Dispose();
         battleReader.Dispose();
         reader.Dispose();
     }

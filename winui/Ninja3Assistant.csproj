@@ -48,6 +48,7 @@
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
     <Compile Include="..\worker\MuMuManager.cs" Link="MuMuManager.cs" />
+    <Compile Include="..\assistant_host\AssistantHostProtocol.cs" Link="AssistantHostProtocol.cs" />
   </ItemGroup>
 
   <!--

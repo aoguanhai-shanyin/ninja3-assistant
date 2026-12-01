@@ -3,14 +3,15 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 // This policy is scheduled only after the other selected activities have finished.
-internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress progress, int bountySquad = 0,
-    Action<string>? status = null, BountySquadMemory? squadMemory = null, Func<long>? clock = null,
+internal sealed class RegionalBoss(string assets, DailyProgress progress,
+    Action<string>? status = null, Func<long>? clock = null,
     int joinInterval = 30)
     : IFramePolicy, IActivityCheckpoint, IDisposable
 {
     private const int JoinTransitionMs = 5000;
     private const int JoinFinger = 3;
     private const int IdleWatchRate = 30;
+    private const int BattleHudGraceMs = 120;
     private enum View { Unknown, Home, Chat, Room, Battle, Victory, Settlement, Defeat, Leave }
     private readonly record struct Recruitment(ScreenPoint Point, RecruitmentIdentity Identity);
     private readonly record struct RecruitmentIdentity(int Content, int? Time)
@@ -24,7 +25,6 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
     private readonly BountyBattle combat = new();
     private readonly TeamRoomWait roomWait = new();
-    private readonly BountySquadSelection squad = new(bountySquad, ocr, status, squadMemory);
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Mat rgba = new();
     private GameScreen screen;
@@ -38,6 +38,8 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     private bool regionSelected;
     private long nextTap, sceneSince, joinStartedAt, lastJoinTap, unconfirmedSettlementSince;
     private bool awaitingRoom, joined, fought, victory, recorded, leaveRoom, returning, reportedListening;
+    private long? lastBattleHudAt;
+    internal bool BattleOwnsFrames => lastBattleHudAt.HasValue;
     private string? battleId;
     private DateOnly day;
     private int wins;
@@ -58,7 +60,7 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         _ => FrameLoop.FullRate
     };
     public bool IsExtra => true;
-    public bool CanYield => !returning && !fought && !leaveRoom && !squad.Active &&
+    public bool CanYield => !returning && !fought && !leaveRoom &&
         (view == View.Room || !joined && view is View.Home or View.Chat &&
             (pendingRecruitment is null || (clock?.Invoke() ?? Qpc.Now) - joinStartedAt >= Qpc.Milliseconds(JoinTransitionMs)));
     public bool CanReceiveBountyInvite => CanYield && !joined && pendingRecruitment is null && view is View.Home or View.Chat;
@@ -74,10 +76,11 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         regionSelected = false;
         bool checkFeedback = pendingRecruitment is not null || joinFeedback != JoinFeedback.None;
         joinFeedback = JoinFeedback.None;
+        bool invitation = PresetConfirmation.TeamInviteButtonsVisible(pixels);
         fixed (byte* address = pixels)
         {
             using var raw = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, (nint)address);
-            if (!squad.Active && !PresetConfirmation.TeamInviteButtonsVisible(pixels) &&
+            if (!invitation &&
                 RegionalBossChat.Visible(raw, rgba: true, bottomUp: true))
             {
                 screen = new(frame, GameScene.Unknown);
@@ -93,20 +96,29 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
                 if (checkFeedback || recruitment is not null)
                     joinFeedback = reader.ReadRegionalJoinFeedback(raw, includeBountyFeedback: checkFeedback, bottomUp: true);
                 view = View.Chat;
+                lastBattleHudAt = null;
                 battleReader.Reset();
                 return;
             }
             Cv2.Flip(raw, rgba, FlipMode.X);
         }
-        screen = reader.ReadUpright(frame, rgba);
-        screen = reader.ReadBountyDefeat(frame) ?? reader.DailyBountyScreen(screen);
-        squad.Observe(frame, rgba);
-        decline = reader.DeclineTeamInvitation();
-        confirm = screen.ConfirmResult ?? reader.Match("result-confirm");
-        bool defeat = results.Defeat(rgba) || screen.Is(GameScene.BountyDefeat);
-        bool success = !defeat && results.Victory(rgba);
+        if (lastBattleHudAt is { } lastHud && !invitation &&
+            !PresetSwitch.IsVisible(rgba, rgba: true) && ContinueBattle(frame, lastHud))
+            return;
+
+        lastBattleHudAt = null;
+        screen = reader.ReadUpright(frame, rgba, out var frameGray);
+        var bountyDefeat = frameGray is not null ? reader.ReadBountyDefeat(frame) : null;
+        bool defeat = frameGray is not null && (bountyDefeat is not null || results.Defeat(rgba, frameGray));
+        confirm = frameGray is null ? null : defeat
+            ? bountyDefeat?.ConfirmResult ?? reader.Match("bounty-daily/defeat-confirm")
+            : reader.Match("result-confirm");
+        var bountyVictory = frameGray is not null && !defeat ? reader.ReadBountyVictory(frame, confirm) : null;
+        screen = bountyDefeat ?? bountyVictory ?? reader.DailyBountyScreen(screen);
+        decline = frameGray is null ? null : reader.DeclineTeamInvitation();
+        bool success = frameGray is not null && !defeat && (bountyVictory is not null || results.Victory(rgba, frameGray));
         battle = screen.Scene is GameScene.Unknown or GameScene.Battle
-            ? battleReader.Read(frame, rgba) : new(frame, BountyTerrain.Unconfirmed, null);
+            ? battleReader.Read(frame, rgba, frameGray) : new(frame, BountyTerrain.Unconfirmed, null);
         view = defeat ? View.Defeat : success ? View.Victory :
             screen.Is(GameScene.BountyLeaveRoom) ? View.Leave :
             screen.Is(GameScene.Settlement) || confirm is not null && !battle.Active ? View.Settlement :
@@ -116,8 +128,35 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             joinFeedback = reader.ReadRegionalJoinFeedback(rgba);
         if (view == View.Battle) screen = screen with { Scene = GameScene.Battle };
         if (view is View.Victory or View.Settlement) screen = screen with { Scene = GameScene.Settlement };
+        if (view == View.Defeat) screen = screen with { Scene = GameScene.BountyDefeat };
         if (view is View.Home or View.Chat or View.Room or View.Settlement or View.Defeat)
             battleReader.Reset();
+    }
+
+    private bool ContinueBattle(FrameStamp frame, long lastHud)
+    {
+        // Retain the existing settlement readers, including generic banners. In battle we skip
+        // room, lobby, shop and navigation recognition, not the terminal/interrupt guards.
+        Mat frameGray = reader.PrepareUprightGray(rgba);
+        if (reader.DeclineTeamInvitation() is not null || reader.Match("startup-network") is not null ||
+            reader.ReadBountyDefeat(frame) is not null || reader.IsBountySettlement() ||
+            reader.Match("result-title") is not null && reader.Match("result-confirm") is not null ||
+            results.Defeat(rgba, frameGray) || results.Victory(rgba, frameGray))
+            return false;
+
+        var current = battleReader.Read(frame, rgba, frameGray);
+        long at = clock?.Invoke() ?? frame.CapturedAt;
+        if (!current.Active && at - lastHud >= Qpc.Milliseconds(BattleHudGraceMs))
+            return false;
+
+        // Briefly retain the capture mode, but pass an unconfirmed HUD to combat so it
+        // cancels movement and skills instead of replaying the last frame's actions.
+        if (current.Active) lastBattleHudAt = at;
+        screen = new(frame, GameScene.Battle);
+        view = View.Battle;
+        battle = current;
+        confirm = decline = null;
+        return true;
     }
 
     public void Decide(FrameStamp frame, TouchLoop touch)
@@ -125,7 +164,7 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         if (Completion.IsCompleted || Parked) return;
         long now = clock?.Invoke() ?? Qpc.Now;
         if (sceneSince == 0) sceneSince = now;
-        if (view is View.Victory or View.Settlement && confirm is null)
+        if (view is View.Victory or View.Settlement or View.Defeat && confirm is null)
         {
             if (unconfirmedSettlementSince == 0) unconfirmedSettlementSince = now;
         }
@@ -170,6 +209,8 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             battleId = Guid.NewGuid().ToString("N");
             status?.Invoke($"地区首领已入战，今日成功 {wins}/10。");
         }
+        if (joined && fought && !victory && !leaveRoom && view == View.Battle && decline is null && battle.Active)
+            lastBattleHudAt = clock?.Invoke() ?? frame.CapturedAt;
         if (joined && fought && view == View.Victory) victory = true;
         if (view == View.Defeat) victory = false;
         if (view != previous)
@@ -193,11 +234,11 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             return;
         }
         combat.Update(new(frame, BountyTerrain.Unconfirmed, null), touch);
-        if (squad.Active && squad.Update(screen, touch)) return;
         // Act on the current card without waiting for OCR or the tab-navigation cooldown.
         if (view == View.Chat)
         {
-            if (returning || leaveRoom || wins >= DailyProgress.RegionalBossDailyLimit)
+            if (leaveRoom) ResetRound();
+            if (returning || wins >= DailyProgress.RegionalBossDailyLimit)
             {
                 Tap(new(1210, 450));
                 return;
@@ -220,7 +261,6 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
                     if (pendingRecruitment is null)
                     {
                         joinStartedAt = now;
-                        squad.Reset();
                     }
                     pendingRecruitment = card.Identity;
                     reportedListening = false;
@@ -236,10 +276,10 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         }
         if (now < nextTap) return;
 
+        if (unconfirmedSettlementSince != 0 && now - unconfirmedSettlementSince >= Qpc.Milliseconds(15_000))
+            throw new InvalidOperationException("地区首领结算持续十五秒未找到确认按钮，保留今日已成功结算次数。");
         if (view is View.Victory or View.Settlement)
         {
-            if (confirm is null && now - unconfirmedSettlementSince >= Qpc.Milliseconds(15_000))
-                throw new InvalidOperationException("地区首领结算持续十五秒未找到确认按钮，保留今日已成功结算次数。");
             if (joined && fought && victory && !recorded && battleId is { } id && confirm is not null)
             {
                 // Save at the successful settlement, including if this round crossed 05:00.
@@ -255,7 +295,11 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         }
         if (view == View.Defeat)
         {
-            if (Tap(screen.ConfirmResult ?? reader.Match("bounty-daily/defeat-confirm"), 1100)) leaveRoom = true;
+            if (Tap(confirm, 1100) && !leaveRoom)
+            {
+                leaveRoom = true;
+                status?.Invoke($"地区首领挑战失败，返回后继续监听（今日成功 {wins}/10）。");
+            }
             return;
         }
         if (view == View.Leave)
@@ -271,11 +315,6 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             {
                 leaveRoom = true;
                 Tap(new(65, 50));
-                return;
-            }
-            if (squad.Enabled && !squad.Confirmed)
-            {
-                squad.Begin();
                 return;
             }
             roomWait.TryReady(screen, touch, screen.Ready, now);
@@ -354,11 +393,11 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     {
         ClearAttempt();
         joined = fought = victory = recorded = leaveRoom = false;
+        lastBattleHudAt = null;
         reportedListening = false;
         battleId = null;
         lastJoinTap = 0;
         roomWait.Reset();
-        squad.Reset();
         battleReader.Reset();
     }
 
@@ -366,7 +405,6 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     {
         watch.Dispose();
         results.Dispose();
-        squad.Dispose();
         battleReader.Dispose();
         reader.Dispose();
         rgba.Dispose();
@@ -466,17 +504,17 @@ internal sealed class RegionalBossResultReader : IDisposable
         victory = new[] { 1d, .85, 1.15 }.Select(scale => original.Resize(default, scale, scale)).ToArray();
     }
 
-    public bool Victory(Mat rgba)
+    public bool Victory(Mat rgba, Mat? frameGray = null)
     {
-        Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
-        using var patch = new Mat(gray, new Rect(300, 180, 800, 400));
+        if (frameGray is null) Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
+        using var patch = new Mat(frameGray ?? gray, new Rect(300, 180, 800, 400));
         return victory.Any(template => Matches(patch, template, .90));
     }
 
-    public bool Defeat(Mat rgba)
+    public bool Defeat(Mat rgba, Mat? frameGray = null)
     {
-        Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
-        using var patch = new Mat(gray, new Rect(350, 10, 600, 200));
+        if (frameGray is null) Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
+        using var patch = new Mat(frameGray ?? gray, new Rect(350, 10, 600, 200));
         return Matches(patch, defeat, .94);
     }
 

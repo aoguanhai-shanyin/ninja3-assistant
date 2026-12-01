@@ -41,7 +41,7 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 | `verify-ocr` | 用 `--repository` 和 `--assets` 回放本地 20 组 OCR 证据，核对文字及日期、费用的独立位置；缺少私有证据时报告跳过。 |
 | `verify-regional-boss-progress` | 验证地区首领成功次数跨进程保存、重复结算去重、失败不计、每日10次上限与05:00重置。 |
 | `verify-regional-boss` | 用 `--repository` 和 `--assets` 回放地区聊天加入卡及失效卡，验证真实OCR文字和当前画面复核。 |
-| `verify-regional-boss-policy` | 使用用户招募卡、共用悬赏帧及派生成功页回放加入、配队、战斗和计数边界；不等于真实地区首领实测。 |
+| `verify-regional-boss-policy` | 使用用户招募卡、共用悬赏帧及派生成功页回放加入、配队、战斗和计数边界。加 `--settlement-only` 用 `tests/fixtures/evidence/2026-12-01/regional-settlement/` 下的实机地区战败和悬赏胜利截图回放确认、继续监听和复用小队。 |
 | `verify-regional-boss-scheduling` | 验证地区挂机排在其他任务之后、保留重试顺序、战斗后让出到期任务和日界重排。 |
 | `verify-regional-watch` | 用 `--repository` 和 `--assets` 验证实机双模板匹配、首帧模拟点击、满员重试，以及失败提示后停点。MuMu 原帧保存在本地 `tests/fixtures/experiments/2026-11-30/`，包括 `regional-boss-missed/live-card.png`、`regional-boss-followup/instance1-175617.png`、`regional-boss-followup/room-join-failed.png` 和家族邀请负例 `family-invite-misrecognition/instance1-172911.png`。原图不提交。 |
 | `run --daily-tasks <任务>` | 串行执行指定日常。可传多个任务 ID，例如 `monthly limited house`。 |

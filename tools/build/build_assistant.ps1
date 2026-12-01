@@ -1,4 +1,4 @@
-param([string]$Python = 'python', [string]$DotNet = 'dotnet', [switch]$StageOnly, [string]$Promote)
+param([string]$Python = 'python', [string]$DotNet = 'dotnet', [switch]$StageOnly, [string]$Promote, [switch]$ReuseWorker)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $build = Join-Path $root 'build/ninja3-net11'
@@ -20,10 +20,15 @@ try {
     } else {
         $sourceId = & $Python -m tools.build.frame_release_manifest --source-id
         if ($LASTEXITCODE -or $sourceId -notmatch '^[a-f0-9]{64}$') { throw 'Could not identify the build inputs.' }
-        & "$PSScriptRoot/build_frame_candidate.ps1" -Python $Python -DotNet $DotNet -Destination $stage
-        & cmd /c native_touch\build.cmd
-        if ($LASTEXITCODE) { throw 'Native diagnostic build failed.' }
-        [IO.File]::Copy((Join-Path $root 'build/ninja-touch/NinjaTouch.exe'), (Join-Path $stage 'NinjaTouch.exe'))
+        & "$PSScriptRoot/build_frame_candidate.ps1" -Python $Python -DotNet $DotNet -Destination $stage -UiOnly:$ReuseWorker
+        if ($ReuseWorker) {
+            & $Python -m tools.build.frame_release_manifest --stage-existing-worker $release $stage
+            if ($LASTEXITCODE) { throw 'Installed Worker validation failed.' }
+        } else {
+            & cmd /c native_touch\build.cmd
+            if ($LASTEXITCODE) { throw 'Native diagnostic build failed.' }
+            [IO.File]::Copy((Join-Path $root 'build/ninja-touch/NinjaTouch.exe'), (Join-Path $stage 'NinjaTouch.exe'))
+        }
         foreach ($mode in 'verify','verify-output') {
             & (Join-Path $stage 'worker/Ninja3Worker.exe') --mode $mode
             if ($LASTEXITCODE) { throw "Published Worker $mode failed." }
@@ -40,7 +45,7 @@ try {
     if ((Test-Path -LiteralPath $release) -and ((Get-Item -LiteralPath $release).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw 'The current release is a link. Refusing to replace its target.'
     }
-    if (Get-Process Ninja3Assistant,Ninja3Worker,NinjaTouch -ErrorAction SilentlyContinue | Where-Object {
+    if (Get-Process Ninja3AssistantHost,Ninja3Assistant,Ninja3Worker,NinjaTouch -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -and $_.Path.StartsWith(($release + '\'), [StringComparison]::OrdinalIgnoreCase)
     }) { throw 'Exit the installed assistant before switching the release.' }
 
@@ -58,7 +63,7 @@ try {
     $moves = [Collections.Generic.Stack[object]]::new()
     function Move-ReleaseEntries([string]$from, [string]$to, [bool]$install) {
         $entries = ([IO.DirectoryInfo]$from).GetFileSystemInfos() | Sort-Object {
-            if ($_.Name -eq 'Ninja3Assistant.exe') { if ($install) { 3 } else { -1 } }
+            if ($_.Name -in ('Ninja3Assistant.exe','Ninja3AssistantHost.exe')) { if ($install) { 3 } else { -1 } }
             elseif ($_.Name -eq 'build-manifest.json') { 2 }
             else { 1 }
         }

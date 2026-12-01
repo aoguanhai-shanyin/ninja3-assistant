@@ -61,7 +61,13 @@ internal sealed class RegionalWatch : IDisposable
             bool same = true;
             foreach (Rect region in inspected)
                 if (!SamePixels(messages, region, bottomUp)) { same = false; break; }
-            if (same) return priorRecruitments;
+            if (same)
+            {
+                // Advance the pixel baseline when the cached result is still valid.
+                // The next identical frame now bypasses both the color filter and mask comparison.
+                SaveMessages(messages, bottomUp);
+                return priorRecruitments;
+            }
         }
         else
         {
@@ -69,9 +75,14 @@ internal sealed class RegionalWatch : IDisposable
             Cv2.FindContours(mask, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
             buttons = contours.Select(Cv2.BoundingRect).Where(IsGoldButton).OrderByDescending(box => box.Y).ToArray();
         }
+        SaveMessages(messages, bottomUp);
+        return priorRecruitments = ReadButtons(priorMessages);
+    }
+
+    private void SaveMessages(Mat messages, bool bottomUp)
+    {
         if (bottomUp) Cv2.Flip(messages, priorMessages, FlipMode.X);
         else messages.CopyTo(priorMessages);
-        return priorRecruitments = ReadButtons(priorMessages);
     }
 
     private bool IsGoldButton(Rect box)

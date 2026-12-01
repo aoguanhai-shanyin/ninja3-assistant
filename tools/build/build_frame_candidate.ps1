@@ -1,4 +1,4 @@
-param([string]$DotNet = 'dotnet', [string]$Python = 'python', [string]$Destination)
+param([string]$DotNet = 'dotnet', [string]$Python = 'python', [string]$Destination, [switch]$UiOnly)
 
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -8,6 +8,9 @@ try {
     $worker = Join-Path $destination 'worker'
     & $DotNet publish winui/Ninja3Assistant.csproj -c Release -r win-x64 -p:Platform=x64 -p:PublishAot=true -o $destination
     if ($LASTEXITCODE -ne 0) { throw 'WinUI publish failed.' }
+    & $DotNet publish assistant_host/Ninja3AssistantHost.csproj -c Release -r win-x64 -o $destination
+    if ($LASTEXITCODE -ne 0) { throw 'Tray host publish failed.' }
+    if ($UiOnly) { Write-Output $destination; return }
     # The release must compile every policy, including edits made during a diagnostic build.
     & $DotNet build worker/Ninja3Worker.csproj -c Release -r win-x64 -p:PublishAot=true --no-incremental
     if ($LASTEXITCODE -ne 0) { throw 'Frame Worker build failed.' }

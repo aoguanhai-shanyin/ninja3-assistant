@@ -5,6 +5,7 @@ internal readonly partial record struct GameScreen
     private ScreenPoint? FindNavigation(GameControl control) => control switch
     {
         GameControl.OpenGatheringHall => Is(GameScene.Home) ? new(865, 600) : null,
+        GameControl.OpenSquad => Is(GameScene.Home) ? new(154, 646) : null,
         GameControl.OpenFamilyHall => Is(GameScene.Home) ? new(1010, 450) : null,
         GameControl.OpenMail => Is(GameScene.Home) ? new(1145, 42) : null,
         GameControl.OpenDuelArena => Is(GameScene.Home) && Entry.HasValue ? new(1110, 625) : null,
