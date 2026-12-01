@@ -116,6 +116,151 @@ internal static partial class ActivitySettlementReplay
                     return image.CvtColor(ColorConversionCodes.BGR2RGBA);
                 }
             }
+            case "team-room-handoff":
+            {
+                using var reader = new GameScreenReader(assets, navigation: true);
+                var ready = ReadFooter("ready");
+                var prepared = ReadFooter("prepared");
+                if (ready is not { Ready: { } readyAt } || prepared is not { Scene: GameScene.TeamRoom, Ready: null })
+                    throw new InvalidOperationException("共用模板未区分「准备」和「取消准备」。");
+                var wait = new TeamRoomWait();
+                var mock = new MockTouch();
+                using var touch = new TouchLoop(mock);
+                await touch.Initialized;
+                long now = Qpc.Now;
+                var back = new ScreenPoint(65, 50);
+                if (Tick(ready.Value, now, 1) != GuestRoomHandoff.Waiting)
+                    throw new InvalidOperationException("未确认的队伍不应点击准备。");
+                wait.Enter(now);
+                if (Tick(ready.Value, now, 2) != GuestRoomHandoff.ReadyRequested ||
+                    Tick(ready.Value, now + Qpc.Milliseconds(200), 3) != GuestRoomHandoff.Waiting ||
+                    Tick(prepared.Value, now + Qpc.Milliseconds(800), 4) != GuestRoomHandoff.WaitingForCaptain)
+                    throw new InvalidOperationException("组队交接应点击一次准备，识别已准备后等待队长。");
+                await Task.Delay(130);
+                if (Tick(prepared.Value, now + Qpc.Milliseconds(60_000), 5) != GuestRoomHandoff.ExitRequested)
+                    throw new InvalidOperationException("组队等待 60 秒未开战时应请求退出。");
+                await Task.Delay(130);
+                if (!mock.Presses.SequenceEqual(new[] { readyAt, back }))
+                    throw new InvalidOperationException("组队交接只能发送一次准备和一次退出。");
+                return new { verified = true, presses = mock.Presses.ToArray(), fixture = "shared button templates and mock touch" };
+
+                GuestRoomHandoff Tick(GameScreen room, long at, int sequence) =>
+                    touch.TryStamp(sequence, out var stamp) ? wait.HandoffGuest(room with { Frame = stamp }, touch, at, back) :
+                    throw new InvalidOperationException("无法创建组队交接测试帧。");
+
+                GameScreen? ReadFooter(string name)
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(assets, name + ".png"));
+                    using var button = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+                    using var rgba = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, Scalar.Black);
+                    using var slot = new Mat(rgba, new Rect(1010, 632, button.Width, button.Height));
+                    button.CopyTo(slot);
+                    reader.ReadHall(rgba);
+                    return reader.ReadTeamRoomFooter(default);
+                }
+            }
+            case "ocr-static-workshop":
+            {
+                const string frames = "tests/fixtures/evidence/2026-11-29/ocr-static/";
+                long before = ocr.Submissions;
+                using var workshop = new CreativeWorkshop(assets, ocr, _ => { });
+                var replay = await Run(workshop, workshop.Completion, [
+                    new(frames + "04-home.png", 142, 450, 15),
+                    new(frames + "06-workshop-home.png", 170, 451),
+                    new(frames + "07-workshop-challenge.png", 1066, 52, 12),
+                    new(frames + "08-workshop-tasks.png", 1146, 78),
+                    new(frames + "09-workshop-challenge.png", 57, 45),
+                    new(frames + "05-hall.png", 77, 53),
+                    new(frames + "30-home-again.png")], true);
+                if (ocr.Submissions != before)
+                    throw new InvalidOperationException("工坊导航和已领取任务不应提交 OCR。");
+                return new { verified = true, replay };
+            }
+            case "ocr-static-oni":
+            {
+                const string frames = "tests/fixtures/evidence/2026-11-29/ocr-static/";
+                var sunday = new DateTimeOffset(2026, 11, 29, 17, 0, 0, TimeSpan.FromHours(8));
+                long before = ocr.Submissions;
+                using var oni = new WeekendOni(assets, ocr, 2, _ => { }, clock: () => sunday);
+                var replay = await Run(oni, oni.Completion, [
+                    new(frames + "13-hall-next.png", 1117, 390, 12),
+                    new(frames + "14-oni-intro.png", 1071, 635, 12),
+                    new(frames + "15-oni-levels.png", 62, 48, 10),
+                    new(frames + "17-oni-intro-back.png", 77, 53),
+                    new(frames + "30-home-again.png")], true);
+                if (ocr.Submissions - before != 1)
+                    throw new InvalidOperationException("鬼族往返流程只应识别一次大厅次数和贡献点。");
+                return new { verified = true, replay };
+            }
+            case "ocr-static-recruitment":
+            {
+                const string frames = "tests/fixtures/evidence/2026-11-29/ocr-static/";
+                using var reader = new GameScreenReader(assets, navigation: true, dailyBounty: true);
+                var poster = new RegionRecruitment(teamChannel: true);
+                var touches = new List<ScreenPoint>();
+                long now = Qpc.Now;
+                poster.Begin(now, Tap, new(1196, 59));
+                if (Feed("22-bounty-recruit.png", 1) || !Feed("24-bounty-channel-next.png", 2) ||
+                    !Feed("25-bounty-channel-next.png", 3) || !Feed("26-bounty-channel-wrap.png", 4) ||
+                    Feed("26-bounty-channel-wrap.png", 5) || touches.Count != 4 ||
+                    touches[1].X != 1212 || touches[2].X != 1212 || touches[3] is not { X: >= 1000 and <= 1100, Y: >= 580 and <= 630 })
+                    throw new InvalidOperationException("组队招募应只滚动非目标频道，并在识别到目标频道后只点击发送一次。");
+                return new { verified = true, touches };
+
+                bool Feed(string file, int index)
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(repository, frames + file));
+                    using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+                    reader.DeclineTeamInvitation(rgba);
+                    return poster.SelectTeamByImage(now + Qpc.Milliseconds(index * 350), reader, rgba, Tap);
+                }
+                bool Tap(ScreenPoint point) { touches.Add(point); return true; }
+            }
+            case "family-handoff-from-region-chat":
+            {
+                const string home = "tests/fixtures/evidence/2026-11-29/ocr-static/37-home.png";
+                var transitions = new List<object>();
+                foreach (string label in new[] { "家族首领", "家族战", "地区首领" })
+                {
+                    using var navigation = new TaskMenuNavigation(assets, ocr);
+                    using var sequence = new DailySequence(_ => { }, navigation: navigation);
+                    sequence.Add(label, () =>
+                    {
+                        var done = new CompletedWeekendProbe();
+                        return new(done, done, Task.CompletedTask, () => { });
+                    });
+                    transitions.Add(await Run(sequence, sequence.Completion, label == "地区首领"
+                        ? [new(home, Compose: RegionalChatColors)]
+                        : [new(home, 1210, 450, Compose: RegionalChatColors), new(home)], true));
+                }
+                return new { verified = true, transitions };
+
+                static void RegionalChatColors(Mat bgr)
+                {
+                    // Only paint the fixed color signatures the production chat reader samples.
+                    foreach (int y in new[] { 110, 230, 400, 590 }) bgr.Set(y, 3, new Vec3b(210, 230, 246));
+                    foreach (int x in new[] { 90, 275, 460, 640 }) bgr.Set(20, x, new Vec3b(135, 96, 72));
+                }
+            }
+            case "weekend-rotation-invitation":
+            {
+                const string invite = "tests/fixtures/experiments/2026-11-29/bounty-alt-invite/185-popup.png";
+                const string frames = "tests/fixtures/evidence/2026-11-29/ocr-static/";
+                var choices = new List<(string, string)>();
+                using var rotation = new WeekendRotation(assets, ocr, WeekendRotation.ParseOptions("oni=daily"), (id, mode) =>
+                {
+                    choices.Add((id, mode));
+                    var done = new CompletedWeekendProbe();
+                    return Task.FromResult(new DailySequence.Entry(done, done, Task.CompletedTask, () => { }));
+                }, _ => { });
+                var weekendReplay = await Run(rotation, rotation.Completion,
+                    [new(invite, 463, 525, 12), new(frames + "37-home.png", 865, 600), new(frames + "13-hall-next.png")], true);
+                if (!choices.SequenceEqual([("oni", "daily")]))
+                    throw new InvalidDataException("周末活动处理邀请后未继续识别开放的讨伐鬼族。");
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                var familyReplay = await Run(family, family.Completion, [new(invite, 463, 525, 12), new(frames + "37-home.png")], false);
+                return new { verified = true, weekendReplay, familyReplay };
+            }
             case "weekend-rotation":
             {
                 const string oni = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
@@ -423,6 +568,109 @@ internal static partial class ActivitySettlementReplay
                 }
                 finally { directory.Delete(recursive: true); }
             }
+            case "bounty-alt-pair":
+                return await VerifyBountyAltPair(repository, assets, ocr);
+            case "bounty-alt-four-rounds":
+            {
+                const string session = "tests/fixtures/experiments/2026-11-30/bounty-alt-final-pair/";
+                const string morning = "tests/fixtures/experiments/2026-11-30/bounty-alt-live/";
+                const string dailyBoard = morning + "185-08-06-51.png";
+                const string panel = session + "185-08-18-02.png";
+                const string hub = morning + "185-08-06-45.png";
+                string target = File.ReadLines(Path.Combine(repository,
+                    "tests/fixtures/experiments/2026-11-29/bounty-alt-invite/accounts.txt")).First();
+                var messages = new List<string>();
+                using var flow = new DailyBounty(assets, ocr, 'A', null, activeInvite: true, passiveInvite: true,
+                    status: messages.Add, altName: target);
+                var steps = new List<Step>
+                {
+                    new(hub, 155, 675), new(panel, 1025, 155), new(hub, 360, 400),
+                    new(dailyBoard, 380, 172), new(session + "185-free-already.png", 810, 170)
+                };
+                for (int round = 0; round < 4; round++)
+                {
+                    if (round > 0)
+                    {
+                        steps.Add(new(dailyBoard, 330, 670));
+                        steps.Add(new(panel, 1025, 155));
+                    }
+                    steps.AddRange([
+                        new(dailyBoard, 875, 670),
+                        new(session + "185-08-18-10.png", 640, 338, 20),
+                        new(morning + "185-08-07-03.png", 1211, 133, 16),
+                        new(session + "185-08-18-23.png", 1110, 663, 16),
+                        new(session + "185-08-19-33.png", 649, 677, 20)]);
+                }
+                steps.Add(new(dailyBoard, Compose: image => image.SetTo(Scalar.Black)));
+                var replay = await Run(flow, flow.Completion, steps.ToArray(), false);
+                if (messages.Count(message => message.Contains("已向指定小号发送悬赏组队邀请", StringComparison.Ordinal)) != 4)
+                    throw new InvalidOperationException("每局必须重新邀请指定小号。");
+                return new { verified = true, pairedRounds = 4, replay };
+            }
+            case "family-boss-courtyard-entry":
+            {
+                const string liveCourtyard = "tests/fixtures/experiments/2026-11-29/family-war-live/";
+                foreach (string courtyard in (string[])[liveCourtyard + "152-19-59-52-277.png", liveCourtyard + "152-19-59-56-278.png",
+                    "tests/fixtures/evidence/2026-11-29/ocr-static/03-courtyard.png"])
+                {
+                    using var familyBoss = new FamilyBoss(assets, ocr, false, _ => { });
+                    long before = ocr.Submissions;
+                    await Run(familyBoss, familyBoss.Completion,
+                        [new(courtyard, 230, 162, 15), new(courtyard, Compose: image => image.SetTo(Scalar.Black))], false);
+                    if (ocr.Submissions != before)
+                        throw new InvalidOperationException("家族院子的首领入口不应调用 OCR。");
+                }
+                return new { verified = true, frames = 3 };
+            }
+            case "family-boss-warm-recheck":
+            {
+                const string frames = "tests/fixtures/experiments/2026-11-30/family-boss-recheck/";
+                const string home = frames + "185-current.png";
+                const string board = frames + "before-10-27-34-5800.png";
+                const string exitCourtyard = frames + "before-10-27-30-0900.png";
+                var results = new List<object>();
+                foreach (string lantern in (string[])["before-10-27-32-0700.png", "before-10-27-33-8100.png",
+                    "repeat-1-10-29-31-0100.png"])
+                {
+                    using var familyBoss = new FamilyBoss(assets, ocr, false, _ => { });
+                    long before = ocr.Submissions;
+                    results.Add(await Run(familyBoss, familyBoss.Completion,
+                        [new(home, 1010, 450), new(frames + lantern, 222, 168, 17),
+                            new(board, 65, 40), new(exitCourtyard, 90, 65), new(home)], true));
+                    if (familyBoss.WeeklyRecheckAt is null || ocr.Submissions != before)
+                        throw new InvalidOperationException("185 的已知家族首领入口和复查退出不应依赖 OCR。");
+                }
+                return new { verified = true, results };
+            }
+            case "family-boss-stall-recovery":
+            {
+                const string blocked = "tests/fixtures/experiments/2026-11-30/dual-stall/";
+                const string courtyard = "tests/fixtures/experiments/2026-11-29/family-war-live/152-19-59-56-278.png";
+                const string home = "tests/fixtures/evidence/2026-11-29/ocr-static/37-home.png";
+                using var navigation = new TaskMenuNavigation(assets, ocr);
+                using var daily = new DailySequence(_ => { }, navigation: navigation);
+                daily.Add("A级悬赏", () =>
+                {
+                    var done = new CompletedWeekendProbe();
+                    return new(done, done, Task.CompletedTask, () => { });
+                });
+                var handoff = await Run(daily, daily.Completion,
+                    [new(blocked + "152-initial.png", 649, 677, 10),
+                        new(blocked + "185-initial.png", 65, 40, 10), new(courtyard, 90, 65), new(home)], true);
+                using var boss = new FamilyBoss(assets, ocr, false, _ => { });
+                var weekly = await Run(boss, boss.Completion,
+                    [new(blocked + "185-initial.png", 65, 40, 10), new(courtyard, 90, 65), new(home)], true);
+                if (boss.WeeklyRecheckAt is null)
+                    throw new InvalidDataException("已完成首领击杀的页面必须结束本周检查。");
+                return new { verified = true, handoff, weekly };
+            }
+            case "family-boss-claim":
+            {
+                const string reward = "tests/fixtures/experiments/2026-11-29/family-boss-stall/01-live.png";
+                using var familyBoss = new FamilyBoss(assets, ocr, false, _ => { });
+                return await Run(familyBoss, familyBoss.Completion,
+                    [new(reward, 608, 594, 12), new(reward, Compose: image => image.SetTo(Scalar.Black))], false);
+            }
             case "family-boss-create":
             {
                 const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
@@ -440,7 +688,7 @@ internal static partial class ActivitySettlementReplay
                     new(frames + "081735-nov29-152-family-boss-roster.png", 750, 350, 16),
                     new(frames + "081843-nov29-152-family-boss-roster-closed.png")], false);
                 if (!messages.Any(message => message.Contains("已创建队伍", StringComparison.Ordinal)) ||
-                    messages.Count(message => message.Contains("已向在线族员发送", StringComparison.Ordinal)) != 3 || familyBoss.CompletedForDay)
+                    messages.Count(message => message.Contains("已向在线族员发送", StringComparison.Ordinal)) != 3 || familyBoss.WeeklyRecheckAt is not null)
                     throw new InvalidOperationException("建立房间不能记作成功结算。");
                 using var waiting = new FamilyBoss(assets, ocr, true, _ => { });
                 long before = ocr.Submissions;
@@ -448,6 +696,70 @@ internal static partial class ActivitySettlementReplay
                 if (ocr.Submissions != before)
                     throw new InvalidOperationException("家族首领已知等队画面不应提交 OCR。");
                 return new { verified = true, replay };
+            }
+            case "family-war-empty-formation":
+            {
+                const string battleFrames = "tests/fixtures/experiments/2026-11-29/family-war-live/";
+                (string Name, int Y)[] preparations = [("152-20-07-43-888.png", 338), ("152-20-20-15-119.png", 439)];
+                foreach (var (name, y) in preparations)
+                {
+                    var messages = new List<string>();
+                    using var family = new FamilyWarActivity(assets, ocr, false, true, messages.Add);
+                    string prepared = battleFrames + name;
+                    long before = ocr.Submissions;
+                    await Run(family, family.Completion,
+                        [new(prepared, 640, y, 10), new(prepared, Compose: image => image.SetTo(Scalar.Black))], false);
+                    if (ocr.Submissions != before ||
+                        !messages.Any(message => message.Contains("检查空战场的人选锁定倒计时", StringComparison.Ordinal)))
+                        throw new InvalidOperationException("识别空战场入口不应等待 OCR。");
+                }
+                return new { verified = true, frames = 2 };
+            }
+            case "family-war-last-five-seconds":
+            {
+                const string battle = "tests/fixtures/experiments/2026-11-29/family-war-live/";
+                using var war = new FamilyWarScreen(assets);
+                using var rgba = new Mat();
+                (string Time, bool Eligible)[] clocks =
+                [
+                    ("46-712", false), ("47-651", false), ("48-548", false), ("49-445", false),
+                    ("50-406", false), ("51-323", false), ("52-250", false), ("53-153", false),
+                    ("54-028", false), ("54-899", true), ("55-760", true), ("56-695", true),
+                    ("57-558", true), ("58-423", false), ("59-340", false)
+                ];
+                foreach (var (time, eligible) in clocks)
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(repository, battle + $"152-lock-20-34-{time}.png"));
+                    Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
+                    if (war.ReadList(rgba) || (war.FillVacancy(3) is not null) != eligible)
+                        throw new InvalidOperationException($"Unexpected fill eligibility at {time}.");
+                }
+
+                const string prepare = battle + "152-20-07-43-888.png";
+                const string five = battle + "152-lock-20-34-54-899.png";
+                var messages = new List<string>();
+                using var activityReplay = new FamilyWarActivity(assets, ocr, false, true, messages.Add);
+                long before = ocr.Submissions;
+                await Run(activityReplay, activityReplay.Completion,
+                    [new(prepare, 640, 338, 10), new(five, 113, 440, 8), new(five)], false);
+                if (ocr.Submissions != before ||
+                    messages.Count(message => message.Contains("最后 5 秒检测到我方无人", StringComparison.Ordinal)) != 1)
+                    throw new InvalidOperationException("补位必须在当前帧确认仍然全空且只点击一次。");
+                return new { verified = true, frames = clocks.Length };
+            }
+            case "family-war-resume-team-result":
+            {
+                const string score = "tests/fixtures/experiments/2026-11-29/family-war-live/152-20-47-03-434.png";
+                using var resumed = new FamilyWarActivity(assets, ocr, true, true, _ => { });
+                return await Run(resumed, resumed.Completion,
+                    [new(score, 640, 642, 10), new(score, Compose: image => image.SetTo(Scalar.Black))], false);
+            }
+            case "family-war-resume-chest":
+            {
+                const string chestModal = "tests/fixtures/experiments/2026-11-29/family-war-live/152-20-53-47-346.png";
+                using var resumed = new FamilyWarActivity(assets, ocr, true, true, _ => { });
+                return await Run(resumed, resumed.Completion,
+                    [new(chestModal, 640, 645, 12), new(chestModal, Compose: image => image.SetTo(Scalar.Black))], false);
             }
             case "family-war":
             {
@@ -674,6 +986,8 @@ internal static partial class ActivitySettlementReplay
                 return await VerifyHallInvite(repository, assets, ocr);
             case "friend-invite-152":
                 return await VerifyHomeInvite152(repository, assets, ocr);
+            case "board-invite-152":
+                return await VerifyBoardInvite152(repository, assets, ocr);
             case "navigation-timeout":
                 return await VerifyNavigationTimeout(repository, assets);
             case "intelligence-score-startup":

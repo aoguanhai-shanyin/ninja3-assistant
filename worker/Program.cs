@@ -44,6 +44,8 @@ internal static class Program
             }
             string assets = Option("--assets") ?? Path.Combine(AppContext.BaseDirectory, "assets");
             string mode = Required("--mode");
+            if (mode != "run" && args.Any(arg => arg is "--work-fps" or "--regional-watch-fps" or "--combat-fps"))
+                throw new ArgumentException("采集帧率选项需要 --mode run。");
             // Each worker already runs capture, recognition and OCR concurrently. Don't spin up
             // a second CPU pool for tiny OpenCV regions on every frame of both instances.
             Cv2.SetNumThreads(1);
@@ -294,6 +296,9 @@ internal static class Program
                         args.Contains("--observe-only"), startup!, args.Contains("--debug-hit-log"), args.Contains("--start-training"));
                     break;
                 case "run":
+                    var defaults = CaptureRates.Default;
+                    var captureRates = new CaptureRates(CaptureFps("--work-fps", defaults.Work),
+                        CaptureFps("--regional-watch-fps", defaults.RegionalWatch), CaptureFps("--combat-fps", defaults.Combat));
                     int taskOption = Array.IndexOf(args, "--daily-tasks");
                     string[] tasks = taskOption < 0 ? [] :
                         args.Skip(taskOption + 1).TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal))
@@ -314,12 +319,16 @@ internal static class Program
                     var rotation = autoWeekend is null ? null : WeekendRotation.ParseOptions(autoWeekend);
                     bool weekend = args.Contains("--weekend-enabled") || rotation is not null;
                     bool hidden = args.Contains("--hide-game-window");
-                    if (taskOption < 0 && !intelligence && !abyss && familyAbyss is null && !familyWar && !familyWarFill && !familyBossHelp && !weekend && !xumi)
+                    bool reverseRun = taskOption < 0 && !intelligence && !abyss && familyAbyss is null &&
+                        !familyWar && !familyWarFill && !familyBossHelp && !weekend && !xumi;
+                    int joinInterval = 30;
+                    if ((reverseRun || tasks.Contains("regional_boss", StringComparer.Ordinal)) &&
+                        (!int.TryParse(Option("--join-interval-ms") ?? "30", out joinInterval) ||
+                            joinInterval is < 20 or > 1000))
+                        throw new ArgumentException("加入队伍的间隔必须在 20 到 1000 毫秒之间。");
+                    if (reverseRun)
                     {
-                        if (!int.TryParse(Option("--join-interval-ms") ?? "30", out int joinInterval) ||
-                            joinInterval is < 20 or > 1000)
-                            throw new ArgumentException("加入队伍的间隔必须在 20 到 1000 毫秒之间。");
-                        await RunReverseBounty(Required("--folder"), RequiredIndex(), assets, hidden, joinInterval, startup!, bountySquad);
+                        await RunReverseBounty(Required("--folder"), RequiredIndex(), assets, hidden, joinInterval, startup!, bountySquad, captureRates);
                     }
                     else if (tasks.Length != 0 || intelligence || abyss || familyAbyss is not null || familyWar || familyWarFill || familyBossHelp || weekend || xumi)
                         await RunDaily(Required("--folder"), RequiredIndex(), assets, tasks, Option("--pet-feed-reward") ?? "exp",
@@ -327,7 +336,8 @@ internal static class Program
                             !args.Contains("--no-bounty-passive-invite"), intelligence ? Option("--activity-mode") ?? "daily" : null,
                             abyss, familyAbyss, familyWar, familyWarFill, familyBossHelp, xumi,
                             weekend && rotation is null ? Option("--weekend-mode") ?? "daily" : null,
-                            Option("--weekend-activity") ?? "multiplayer", rotation, hidden, startup!, bountySquad);
+                            Option("--weekend-activity") ?? "multiplayer", rotation, hidden, startup!, bountySquad,
+                            Option("--bounty-alt-name"), joinInterval, captureRates);
                     else
                         throw new ArgumentException("每日任务列表为空。");
                     break;
@@ -469,6 +479,9 @@ internal static class Program
         string Required(string name) => Option(name) ?? throw new ArgumentException($"缺少 {name}。");
         int Number(string name, int fallback) =>
             Option(name) is { } value ? int.Parse(value, CultureInfo.InvariantCulture) : fallback;
+        int CaptureFps(string name, int fallback) => Option(name) is not { } value ? fallback :
+            int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int fps) && fps is >= 1 and <= FrameLoop.FullRate
+                ? fps : throw new ArgumentException($"{name} 必须为 1 到 {FrameLoop.FullRate} 的整数。");
         int RequiredIndex()
         {
             int index = int.Parse(Required("--index"), CultureInfo.InvariantCulture);
@@ -610,7 +623,7 @@ internal static class Program
     }
 
     private static async Task RunReverseBounty(string folder, int index, string assets, bool hidden, int joinInterval,
-        WorkerCommands commands, int bountySquad)
+        WorkerCommands commands, int bountySquad, CaptureRates captureRates)
     {
         commands.ThrowIfStopped();
         using var model = await RankModel.Open(Path.Combine(assets, "rank-s-board.onnx"), useGpu: true, requireGpu: true, batchSize: 6);
@@ -626,15 +639,19 @@ internal static class Program
         commands.ThrowIfStopped();
         using var source = new MuMuCapture(folder, index, commands.Stopping, message => Emit("status", message));
         await Control(preset, source, new NativeTouchDevice(source), periodicMetrics: true, ocr: ocr,
-            startup: commands);
+            startup: commands, captureRates: captureRates);
     }
+
+    internal static bool AcceptsBountyInvitation(char grade, bool enabled, char regularGrade, string[] tasks) =>
+        enabled && (grade == 'S' ? tasks.Contains("bounty_s", StringComparer.Ordinal) :
+            grade == regularGrade && tasks.Contains("bounty", StringComparer.Ordinal));
 
     private static async Task RunDaily(string folder, int index, string assets, string[] tasks, string petReward,
         string bountyGrade, bool bountyActiveInvite, bool bountyPassiveInvite, string? activityMode,
         bool abyssEnabled, FamilyAbyssOptions? familyAbyss, bool familyWar, bool familyWarFill, bool familyBossHelp, bool xumiEnabled,
         string? weekendMode, string weekendActivity,
         IReadOnlyDictionary<string, string>? weekendRotation, bool hidden, WorkerCommands commands,
-        int bountySquad)
+        int bountySquad, string? bountyAltName, int joinInterval, CaptureRates captureRates)
     {
         if (bountyGrade is not ("A" or "B" or "C" or "D"))
             throw new ArgumentException("每日普通悬赏等级必须为 A、B、C 或 D。");
@@ -666,9 +683,11 @@ internal static class Program
         var rewardQuotas = new BountyRewardQuotas();
         var squadMemory = new BountySquadMemory();
         DateOnly? ordersUnavailable = null;
-        using var navigation = new TaskMenuNavigation(assets, ocr, invite => bountyPassiveInvite &&
-            (invite.Grade == 'S' ? tasks.Contains("bounty_s", StringComparer.Ordinal) :
-                invite.Grade == bountyGrade[0] && tasks.Contains("bounty", StringComparer.Ordinal)));
+        bool receiveBounty = bountyPassiveInvite && (tasks.Contains("bounty", StringComparer.Ordinal) ||
+            tasks.Contains("bounty_s", StringComparer.Ordinal));
+        bool AcceptsInvite(BountyInvitation invite) =>
+            AcceptsBountyInvitation(invite.Grade, bountyPassiveInvite, bountyGrade[0], tasks);
+        using var navigation = new TaskMenuNavigation(assets, ocr, AcceptsInvite, message => Emit("status", message));
         using var daily = new DailySequence(message => Emit("status", message), navigation: navigation,
             stayOnline: tasks.Length > 0 || abyssEnabled || familyAbyss is not null || familyWar || familyWarFill || familyBossHelp ||
                 xumiEnabled || activityMode == "daily" ||
@@ -678,13 +697,13 @@ internal static class Program
                 var guest = new FamilyBoss(assets, ocr, true, message => Emit("status", message));
                 return new(guest, guest, guest.Completion, () => { });
             } : null,
-            resumeInvitation: grade =>
+            resumeInvitation: receiveBounty ? grade =>
             {
                 var bounty = new DailyBounty(assets, ocr, grade, rankModel, activeInvite: false,
                     passiveInvite: false, invitedMatch: true, status: message => Emit("status", message),
                     rewardQuotas: rewardQuotas, bountySquad: bountySquad, squadMemory: squadMemory);
                 return new(bounty, bounty, bounty.Completion, () => { });
-            });
+            } : null);
         if (familyAbyss is not null)
         {
             foreach (bool rewards in new[] { false, true })
@@ -823,7 +842,7 @@ internal static class Program
                         ? () => ordersUnavailable != Today() && !rewardQuotas.IsExhausted('S', Today()) : null,
                     regularHandlesSocial: grade == 'S' && tasks.Contains("bounty", StringComparer.Ordinal),
                     status: message => Emit("status", message), rewardQuotas: rewardQuotas, bountySquad: bountySquad,
-                    squadMemory: squadMemory);
+                    squadMemory: squadMemory, altName: bountyAltName);
                 return new(bounty, bounty, bounty.Completion, () => Emit("status", bounty.CompletionMessage));
             }, eligible: grade == 'S' ? () => !waitsForA || rewardQuotas.IsExhausted('A', Today()) : null,
                 highPriority: grade is 'A' or 'S');
@@ -991,7 +1010,7 @@ internal static class Program
                 if (progress.ReadRegionalBossWins(Today()) >= 10)
                     return Checked("今日地区首领已成功结算 10 次。");
                 var regional = new RegionalBoss(assets, ocr, progress, bountySquad,
-                    message => Emit("status", message), squadMemory);
+                    message => Emit("status", message), squadMemory, joinInterval: joinInterval);
                 return new(regional, regional, regional.Completion, () =>
                     Emit("status", "今日地区首领已成功结算 10 次。"));
             }, extras: true, afterOtherTasks: true);
@@ -1001,8 +1020,8 @@ internal static class Program
             daily.Add("家族首领", () =>
             {
                 var boss = new FamilyBoss(assets, ocr, false, message => Emit("status", message));
-                return new(boss, boss, boss.Completion, () => { }, RecheckAt: () => boss.CompletedForDay
-                    ? null : DateTimeOffset.UtcNow + FamilyBoss.RetryInterval);
+                return new(boss, boss, boss.Completion, () => { },
+                    RecheckAt: () => boss.WeeklyRecheckAt ?? DateTimeOffset.UtcNow + FamilyBoss.RetryInterval);
             }, extras: true);
         }
         if (!daily.Empty)
@@ -1013,7 +1032,7 @@ internal static class Program
             commands.ThrowIfStopped();
             using var source = new MuMuCapture(folder, index, commands.Stopping, message => Emit("status", message));
             await Control(preset, source, new NativeTouchDevice(source), completion: daily.Completion,
-                periodicMetrics: true, ocr: ocr, startup: commands);
+                periodicMetrics: true, ocr: ocr, startup: commands, captureRates: captureRates);
         }
         commands.ThrowIfStopped();
         commands.ReportStopped();
@@ -1045,7 +1064,7 @@ internal static class Program
 
     private static async Task Control(IFramePolicy policy, IFrameSource source, ITouchDevice device,
         Func<GameScreen?>? observe = null, Task? completion = null, bool periodicMetrics = false, OcrQueue? ocr = null,
-        WorkerCommands? startup = null, Action? reportActions = null)
+        WorkerCommands? startup = null, Action? reportActions = null, CaptureRates? captureRates = null)
     {
         using var localCommands = startup is null ? new WorkerCommands(Emit) : null;
         var commands = startup ?? localCommands!;
@@ -1054,7 +1073,7 @@ internal static class Program
         await touch.Initialized;
         await touch.Pause();
         if (commands.Stopping.IsCancellationRequested) return;
-        var frames = new FrameLoop(source, policy, touch);
+        var frames = new FrameLoop(source, policy, touch, captureRates);
         using var snapshots = new CancellationTokenSource();
         Task? snapshot = null;
         bool paused = true;

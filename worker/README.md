@@ -10,6 +10,8 @@ build/ninja3-net11/worker/Ninja3Worker.exe --mode verify
 
 使用 `tools/build/build_assistant.ps1 -DotNet <dotnet.exe> -Python <python.exe>` 构建和验证整包。正式 Worker 位于 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。Python 构建环境用于准备本地模型及模板。WinUI 的设置使用 `settings-v2.json`，Worker 按实例保存版本化进度。
 
+正式运行（`--mode run`）可通过 `--work-fps`、`--regional-watch-fps`、`--combat-fps` 指定采集帧率。三者默认分别为 1、20、60，范围为 1–60 的整数。运行指标中的 `targetCaptureHz` 是当前目标，`captureHz` 是统计窗口内实测采集频率。独立调试和离线回放保留各自的采集节奏。
+
 本地素材齐备时，`python -m tools.testing.verify_daily_worker` 使用正式 Worker 和模拟触控回放全部 16 项日常。`tools/testing/verify_worker_identity.ps1 -Release dist/Ninja3Assistant -Image <截图>` 使用同一份 Worker 验证 Windows 包标识和中文 OCR，随后注销临时包。
 
 离线回放用 `--repository <目录>` 指定包含 `tests/fixtures/` 的根目录，识别资源仍由 `--assets` 指定。截图、账号相关样例和录制日志只在本地留存，清理 `data/` 不会移除这些回放输入。
@@ -41,11 +43,12 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 | `verify-regional-boss` | 用 `--repository` 和 `--assets` 回放地区聊天加入卡及失效卡，验证真实OCR文字和当前画面复核。 |
 | `verify-regional-boss-policy` | 使用用户招募卡、共用悬赏帧及派生成功页回放加入、配队、战斗和计数边界；不等于真实地区首领实测。 |
 | `verify-regional-boss-scheduling` | 验证地区挂机排在其他任务之后、保留重试顺序、战斗后让出到期任务和日界重排。 |
+| `verify-regional-watch` | 用 `--repository` 和 `--assets` 验证实机双模板匹配、首帧模拟点击、满员重试，以及失败提示后停点。MuMu 原帧保存在本地 `tests/fixtures/experiments/2026-11-30/`，包括 `regional-boss-missed/live-card.png`、`regional-boss-followup/instance1-175617.png`、`regional-boss-followup/room-join-failed.png` 和家族邀请负例 `family-invite-misrecognition/instance1-172911.png`。原图不提交。 |
 | `run --daily-tasks <任务>` | 串行执行指定日常。可传多个任务 ID，例如 `monthly limited house`。 |
 | `run` | 从游戏主页进入逆袭 S 级悬赏流程。 |
 | `confirm-preset` | 在所选实例仅处理当前的默认悬赏方案确认弹窗。 |
 | `verify-preset` | 用 `--before`、`--after` 回放弹窗出现和消失的证据，断言恰好一次触控。 |
-| `verify-invite` | 用 `--home`、`--invite` 回放安全切换间隙，验证同等级邀请的接受和不匹配等级的拒绝。 |
+| `verify-invite` | 用 `--home`、`--invite` 回放邀请，验证按来源和等级接受或拒绝。 |
 | `training-probe` | 从当前画面进入隼白训练所，提交并撤回一次滑步计划。传入 `--measure-combat` 可单独测量最多 90 秒的战斗采集、识别和即时按下延迟。 |
 | `bounty-board-probe` | 回放列表，输出筛选、队伍按钮和入队提示。可用 `--frames 40` 记录重复识别耗时。 |
 | `verify-activity-settlement` | `--activity` 可选 `bounty`、`intelligence`、`intelligence-match`、`weekend`、`abyss`、`abyss-full`、`abyss-claims`、`xumi`、`task-navigation`，复核活动动作、结算或跨活动返回。 |

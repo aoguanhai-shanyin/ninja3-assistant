@@ -41,6 +41,7 @@ internal enum GameScene
     GoldVault,
     CurseRefinement,
     FamilyHall,
+    FamilyBossBoard,
     FamilyPrayer,
     Guide,
     Anniversary,
@@ -154,14 +155,22 @@ internal readonly partial record struct GameScreen(FrameStamp Frame, GameScene S
     }
 }
 
+internal enum WorkshopPanel { None, Hub, Challenges, Details, Tasks }
+
 internal sealed class GameScreenReader : IDisposable
 {
+    private const string RegionalRoomFailed = "regional-boss/join-room-failed";
+    // Bounds of all the join-feedback template search areas below, including the started tail.
+    private static readonly Rect RegionalFeedbackArea = new(420, 220, 445, 116);
     private sealed record Template(Mat Image, Rect Search, double Threshold, double? MaxError, Mat? Mask);
 
     private readonly Dictionary<string, Template> templates = new(StringComparer.Ordinal);
     private readonly Mat matches = new();
     private readonly Mat difference = new();
     private readonly Mat gray = new();
+    private readonly Mat? regionalFeedbackPrevious, regionalFeedbackUpright, regionalFeedbackGray;
+    private bool regionalFeedbackBottomUp, regionalFeedbackIncludesBounty;
+    private JoinFeedback regionalFeedbackResult;
     private readonly Mat intelligenceEvidence = new();
     private IntelligenceScreen lastIntelligence;
     private readonly bool navigation;
@@ -181,7 +190,8 @@ internal sealed class GameScreenReader : IDisposable
         bool friends = false, bool petPatrol = false, bool village = false, bool shops = false,
         bool arena = false, bool bountyBoard = false, bool reverseBounty = false, bool dailyBounty = false,
         HayabusaObjectModel? attacks = null, bool intelligence = false, bool bossOnly = false, bool systemControlsOnly = false,
-        bool mailbox = false, bool regionalChat = false, bool familyBossRoom = false, bool abyssResult = false)
+        bool mailbox = false, bool regionalChat = false, bool familyBossRoom = false, bool abyssResult = false,
+        bool workshop = false, bool weekendOni = false, bool teamInviteButtons = false)
     {
         this.navigation = navigation;
         this.bossOnly = bossOnly;
@@ -204,8 +214,7 @@ internal sealed class GameScreenReader : IDisposable
                     Add("intelligence/navigation-home", new(730, 570, 270, 135), .94, 28);
                     Add("intelligence/navigation-home-summon", new(180, 600, 590, 120), .94, 28);
                     Add("invite-family-boss-title", new(495, 182, 307, 64), .94, 25);
-                    Add("invite-accept", new(680, 475, 260, 110), .92);
-                    Add("invite-decline", new(340, 475, 270, 110), .92);
+                    AddInvitationButtons();
                     return;
                 }
             }
@@ -213,15 +222,50 @@ internal sealed class GameScreenReader : IDisposable
             Add("training-parameters", new(1130, 0, 150, 125), .95, 25);
             Add("startup-home", new(700, 540, 300, 150), .92, 25);
             if (regionalChat)
+            {
                 Add("regional-boss/home-chat", new(16, 387, 78, 131), .94, 29);
+                Add(RegionalRoomFailed, new(495, 229, 290, 61), .92, 28);
+                regionalFeedbackPrevious = new();
+                regionalFeedbackUpright = new();
+                regionalFeedbackGray = new();
+            }
             if (familyBossRoom)
             {
+                Add("family-boss/board-title", new(98, 0, 313, 85), .93, 23);
+                Add("family-boss/courtyard-entry", new(132, 103, 198, 127), .83, 21);
+                Add("family-boss/courtyard-entry-warm", new(132, 103, 198, 127), .81, 21);
                 Add("family-boss/room-title", new(99, 10, 199, 75), .94, 21);
                 Add("family-boss/room-wait", new(1040, 614, 178, 64), .94, 20);
                 Add("family-boss/invite-slot", new(345, 299, 85, 78), .95, 16);
+                Add("family-boss/victory", new(438, 0, 411, 166), .91, 25);
+                Add("family-boss/weekly-complete", new(298, 554, 368, 82), .93, 23);
             }
             if (abyssResult)
                 Add("abyss/result-continue", new(511, 607, 260, 55), .93, 25);
+            if (workshop)
+            {
+                Add("workshop/home-entry", new(101, 450, 93, 48), .94, 23);
+                Add("workshop/hall-card", new(224, 120, 1056, 114), .90, 24);
+                Add("workshop/title", new(99, 15, 226, 70), .95, 21);
+                Add("workshop/tab", new(40, 428, 148, 55), .95, 22);
+                Add("workshop/challenges", new(299, 101, 449, 106), .93, 26);
+                Add("workshop/task-icon", new(1021, 4, 86, 92), .94, 23);
+                Add("workshop/challenge", new(377, 637, 75, 45), .95, 20);
+                Add("workshop/tasks", new(566, 70, 166, 54), .95, 22);
+                Add("workshop/ten-games", new(350, 147, 400, 445), .93);
+                Add("workshop/claimed", new(929, 470, 110, 49), .94, 22);
+                Add("workshop/detail", new(1058, 421, 141, 46), .94, 21);
+                Add("workshop/solo", new(1112, 656, 133, 53), .95, 22);
+            }
+            if (weekendOni)
+            {
+                Add("weekend-oni/hall-card", new(224, 120, 1056, 113), .93, 25);
+                Add("weekend-oni/hall-open", new(1164, 633, 84, 48), .92, 24);
+                Add("weekend-oni/intro", new(315, 120, 411, 169), .94, 24);
+                Add("weekend-oni/enter", new(1000, 609, 142, 55), .95, 21);
+                Add("weekend-oni/lobby-title", new(88, 5, 321, 115), .94, 24);
+                Add("weekend-oni/lobby-ranks", new(1108, 113, 140, 48), .95, 23);
+            }
             if (mailbox)
             {
                 Add("daily-cleanup/mail-title", new(584, 65, 117, 60), .94, 26);
@@ -344,7 +388,7 @@ internal sealed class GameScreenReader : IDisposable
                 Add("daily-cleanup/house", new(1170, 76, 98, 40), .94, 22,
                     alias: "house-shop", crop: new(100, 22, 70, 21), foreground: true);
                 if (house)
-                    Add("daily-cleanup/house-complete", new(270, 670, 110, 41), .94, 15, foreground: true);
+                    Add("daily-cleanup/house-complete", new(270, 590, 150, 125), .94, 15, foreground: true);
             }
             if (navigation || dailyBounty)
                 Add("hayabusa-defeat", new(508, 36, 256, 136), .95, 28);
@@ -352,9 +396,6 @@ internal sealed class GameScreenReader : IDisposable
             {
                 Add("startup-network", new(480, 240, 320, 100), .92, 25);
                 Add("startup-hall-title", new(80, 0, 300, 110), .93, 30);
-                // The invite dims the hall header with a gradient. Its central title strokes remain intact.
-                Add("startup-hall-title", new(142, 26, 182, 44), .98,
-                    alias: "invite-over-hall", crop: new(24, 10, 178, 40));
                 Add("startup-hall-bounty", new(910, 100, 330, 120), .92, 30);
                 Add("board-title", new(80, 0, 340, 120), .95, 30);
                 Add("refresh", new(1040, 120, 210, 100), .92);
@@ -386,11 +427,11 @@ internal sealed class GameScreenReader : IDisposable
                 Add("bounty-daily/order-join-started", new(558, 310, 164, 26), .80, alias: "order-join-started-tail",
                     crop: words, scale: .365);
             }
+            if (teamInviteButtons || reverseBounty || dailyBounty)
+                AddInvitationButtons();
             if (reverseBounty || dailyBounty)
             {
                 Add("result-boss", new(460, 20, 140, 110), .92);
-                Add("invite-accept", new(680, 475, 260, 110), .92);
-                Add("invite-decline", new(340, 475, 270, 110), .92);
                 Add("invite-label", new(80, 198, 126, 48), .95, 25);
             }
             if (reverseBounty)
@@ -415,6 +456,10 @@ internal sealed class GameScreenReader : IDisposable
                 Add("bounty-daily/invite-slot", new(595, 300, 90, 76), .96, 28);
                 Add("bounty-daily/recruit-invite", new(1140, 90, 140, 585), .91, 24);
                 Add("bounty-daily/recruit-offline", new(1180, 88, 68, 587), .91, 17);
+                Add("bounty-daily/channel-selector", new(817, 422, 113, 47), .94, 21);
+                foreach (string channel in new[] { "team", "race", "family" })
+                    Add("bounty-daily/channel-" + channel, new(1026, 415, 135, 48), .94, 18);
+                Add("bounty-daily/channel-send", new(983, 578, 130, 51), .95, 21);
                 Add("bounty-daily/order-locked", new(440, 330, 435, 70), .92, 28);
                 Add("bounty-daily/daily-result-title", new(600, 50, 250, 80), .92, 28);
                 Add("bounty-daily/defeat-confirm", new(575, 513, 132, 60), .94, 24);
@@ -486,6 +531,16 @@ internal sealed class GameScreenReader : IDisposable
             throw;
         }
 
+        void AddInvitationButtons()
+        {
+            Rect accept = new(680, 475, 260, 110), decline = new(340, 475, 270, 110);
+            Add("invite-accept", accept, .92);
+            Add("invite-decline", decline, .92);
+            // The expanded game popup on some instances draws both buttons at 105%.
+            Add("invite-accept", accept, .96, alias: "invite-accept-large", scale: 1.05);
+            Add("invite-decline", decline, .96, alias: "invite-decline-large", scale: 1.05);
+        }
+
         void Add(string name, Rect area, double threshold, double? maxError = null, string? alias = null,
             Rect? crop = null, bool foreground = false, double scale = 1, double? foregroundCutoff = null, int dilation = 3)
         {
@@ -534,14 +589,7 @@ internal sealed class GameScreenReader : IDisposable
             Match("bounty-daily/order-title") is null && Match("bounty-daily/order-locked-title") is null)
             return null;
         GradeFilter a = Filter(766), s = Filter(876), ss = Filter(978);
-        JoinFeedback feedback = Match("bounty-daily/order-join-success") is not null ||
-            Match("order-join-success-early") is not null ? JoinFeedback.Joined : JoinFeedback.None;
-        if (feedback == JoinFeedback.None && (Match("join-disbanded") is not null || Match("join-closed") is not null ||
-            Match("battle-word") is not null || Match("order-join-started-tail") is not null))
-            feedback = JoinFeedback.Unavailable;
-        for (int i = 0; feedback == JoinFeedback.None && i < 6; i++)
-            if (Match($"order-join-started-{i}") is not null)
-                feedback = JoinFeedback.Unavailable;
+        JoinFeedback feedback = ReadJoinFeedback(gray, default);
         var board = new BountyBoard(frame, a, s, ss, Match("refresh"), null, feedback);
         if (feedback != JoinFeedback.None || !board.ShowsOnlyS(reverse))
             return board;
@@ -573,6 +621,67 @@ internal sealed class GameScreenReader : IDisposable
                 return GradeFilter.Off;
             return GradeFilter.Unconfirmed;
         }
+    }
+
+    internal JoinFeedback ReadRegionalJoinFeedback(Mat capture, bool includeBountyFeedback = true, bool bottomUp = false)
+    {
+        Rect search = includeBountyFeedback ? RegionalFeedbackArea : templates[RegionalRoomFailed].Search;
+        Rect captured = bottomUp ? new(search.X, capture.Rows - search.Bottom, search.Width, search.Height) : search;
+        Mat previous = regionalFeedbackPrevious!, localGray = regionalFeedbackGray!;
+        // A first-card scan does not inspect the bounty notices, even if its image matches the next frame.
+        if (regionalFeedbackBottomUp == bottomUp && regionalFeedbackIncludesBounty == includeBountyFeedback &&
+            SameFeedbackPixels(capture, captured, previous))
+            return regionalFeedbackResult;
+
+        using var crop = new Mat(capture, captured);
+        if (bottomUp)
+        {
+            Cv2.Flip(crop, regionalFeedbackUpright!, FlipMode.X);
+            Cv2.CvtColor(regionalFeedbackUpright!, localGray, ColorConversionCodes.RGBA2GRAY);
+        }
+        else Cv2.CvtColor(crop, localGray, ColorConversionCodes.RGBA2GRAY);
+        Point origin = search.Location;
+        JoinFeedback feedback = HasJoinFeedback(RegionalRoomFailed, localGray, origin) ? JoinFeedback.RoomFailed :
+            includeBountyFeedback ? ReadJoinFeedback(localGray, origin) : JoinFeedback.None;
+        crop.CopyTo(previous);
+        regionalFeedbackBottomUp = bottomUp;
+        regionalFeedbackIncludesBounty = includeBountyFeedback;
+        return regionalFeedbackResult = feedback;
+    }
+
+    private static unsafe bool SameFeedbackPixels(Mat capture, Rect area, Mat previous)
+    {
+        if (previous.Empty()) return false;
+        long stride = capture.Step(), priorStride = previous.Step();
+        int width = area.Width * 4;
+        byte* current = (byte*)capture.Data + area.Y * stride + area.X * 4, prior = (byte*)previous.Data;
+        for (int y = 0; y < area.Height; y++)
+            if (!new ReadOnlySpan<byte>(current + y * stride, width).SequenceEqual(new ReadOnlySpan<byte>(prior + y * priorStride, width)))
+                return false;
+        return true;
+    }
+
+    private JoinFeedback ReadJoinFeedback(Mat source, Point origin)
+    {
+        if (HasJoinFeedback("bounty-daily/order-join-success", source, origin) ||
+            HasJoinFeedback("order-join-success-early", source, origin))
+            return JoinFeedback.Joined;
+        if (HasJoinFeedback("join-disbanded", source, origin) || HasJoinFeedback("join-closed", source, origin) ||
+            HasJoinFeedback("battle-word", source, origin) || HasJoinFeedback("order-join-started-tail", source, origin))
+            return JoinFeedback.Unavailable;
+        for (int i = 0; i < 6; i++)
+            if (HasJoinFeedback($"order-join-started-{i}", source, origin))
+                return JoinFeedback.Unavailable;
+        return JoinFeedback.None;
+    }
+
+    private bool HasJoinFeedback(string name, Mat source, Point origin)
+    {
+        Template template = templates[name];
+        Rect area = template.Search;
+        area.X -= origin.X;
+        area.Y -= origin.Y;
+        return Match(source, template, area) is not null;
     }
 
     public IntelligenceScreen ReadIntelligence(FrameStamp frame, Mat upright, IntelligencePortraits portraits, bool rgba)
@@ -834,13 +943,8 @@ internal sealed class GameScreenReader : IDisposable
         ScreenPoint? jump = Match("battle-jump");
         if (slide is not null && jump is not null)
             return new(frame, GameScene.Battle, Jump: jump, Slide: slide);
-        if (navigation)
-        {
-            if (Match("prepared") is not null)
-                return new(frame, GameScene.TeamRoom);
-            if (Match("ready") is { } ready)
-                return new(frame, GameScene.TeamRoom, Ready: ready);
-        }
+        if (navigation && ReadTeamRoomFooter(frame) is { } room)
+            return room;
         return new(frame, GameScene.Unknown);
     }
 
@@ -1004,7 +1108,9 @@ internal sealed class GameScreenReader : IDisposable
         Match("daily-cleanup/arena-previous-coins-label") is not null
         ? Match("daily-cleanup/confirm", new(525, 604, 231, 78)) : null;
 
-    public ScreenPoint? DeclineTeamInvitation() => Match("invite-accept") is not null ? Match("invite-decline") : null;
+    public ScreenPoint? DeclineTeamInvitation() =>
+        Match("invite-accept") is not null && Match("invite-decline") is { } normal ? normal :
+        Match("invite-accept-large") is not null ? Match("invite-decline-large") : null;
     public ScreenPoint? DeclineTeamInvitation(Mat upright)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
@@ -1017,17 +1123,8 @@ internal sealed class GameScreenReader : IDisposable
         Match("daily-cleanup/reward-banner") is not null && Match("daily-cleanup/confirm") is not null;
     private bool IsBountySettlement() => BountyMatches("daily-result-title") || BountyMatches("order-result-title") ||
         Match("hayabusa-defeat") is not null;
-    public ScreenPoint? AcceptTeamInvitation() => Match("invite-accept");
+    public ScreenPoint? AcceptTeamInvitation() => Match("invite-accept") ?? Match("invite-accept-large");
     public bool IsFriendInvitation() => Match("invite-label") is not null;
-    public bool InvitationOverSafeMenu() =>
-        Match("invite-over-hall") is not null ||
-        Match("intelligence/navigation-home", threshold: .97, dimmed: true) is not null &&
-        (Match("intelligence/navigation-home-summon", threshold: .97, dimmed: true) is not null ||
-         Match("daily-cleanup/home", threshold: .94, dimmed: true) is not null) ||
-        Match("bounty-daily/hub-title", dimmed: true) is not null ||
-        Match("bounty-daily/daily-title", dimmed: true) is not null ||
-        Match("bounty-daily/order-title", dimmed: true) is not null ||
-        Match("bounty-daily/order-locked-title", dimmed: true) is not null;
 
     public ScreenPoint? OpenReverseBounty() => Match("menu-title") is not null ? Match("menu-reverse") : null;
 
@@ -1041,25 +1138,55 @@ internal sealed class GameScreenReader : IDisposable
     public bool ReadLoginHome(Mat upright, bool allowDailyVariant = false)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
-        return Match("intelligence/navigation-home") is not null &&
-            (Match("intelligence/navigation-home-summon") is not null ||
-                allowDailyVariant && Match("daily-cleanup/home") is not null);
+        return IsLoginHome(allowDailyVariant);
     }
+    internal bool IsLoginHome(bool allowDailyVariant = false) => Match("intelligence/navigation-home") is not null &&
+        (Match("intelligence/navigation-home-summon") is not null ||
+            allowDailyVariant && Match("daily-cleanup/home") is not null);
     public ScreenPoint? ReadFamilyBossDecline(Mat upright)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
         return Match("invite-family-boss-title") is not null ? DeclineTeamInvitation() : null;
     }
-    public bool ReadFamilyBossWaitingRoom(Mat upright)
+    internal GameScreen? ReadFamilyBossPage(FrameStamp frame, Mat? upright = null)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
-        return Match("family-boss/room-title") is not null && Match("family-boss/room-wait") is not null;
+        if (upright is not null) Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        if (Match("result-confirm") is { } confirm && Match("family-boss/victory") is not null)
+            return new(frame, GameScene.Settlement, Back: confirm, ConfirmResult: confirm);
+        return Match("family-boss/board-title") is not null
+            ? new(frame, GameScene.FamilyBossBoard, Back: new(65, 40)) : null;
     }
+    internal bool FamilyBossWeekDone() => Match("family-boss/weekly-complete") is not null;
+    internal bool ReadFamilyBossWaitingRoom() =>
+        Match("family-boss/room-title") is not null && Match("family-boss/room-wait") is not null;
+    internal ScreenPoint? FamilyBossCourtyardEntry() =>
+        IsFamilyHall() ? Match("family-boss/courtyard-entry") ?? Match("family-boss/courtyard-entry-warm") : null;
+
     public ScreenPoint? ReadAbyssResultContinue(Mat upright)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
         return Match("abyss/result-continue");
     }
+    internal WorkshopPanel ReadWorkshop(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        if (Match("workshop/tasks") is not null) return WorkshopPanel.Tasks;
+        if (Match("workshop/detail") is not null && Match("workshop/solo") is not null) return WorkshopPanel.Details;
+        if (Match("workshop/title") is null) return WorkshopPanel.None;
+        if (Match("workshop/challenges") is not null) return WorkshopPanel.Challenges;
+        return Match("workshop/tab") is not null ? WorkshopPanel.Hub : WorkshopPanel.None;
+    }
+    internal ScreenPoint? OpenOniHallCard()
+    {
+        if (Match("weekend-oni/hall-card") is not { } title) return null;
+        Rect end = new(Math.Clamp(title.X + 39, 0, 1196), 633, 84, 48);
+        return Match("weekend-oni/hall-open", end) is not null ? new(title.X, 390) : null;
+    }
+    internal bool ReadOniLobby() => Match("weekend-oni/lobby-title") is not null &&
+        Match("weekend-oni/lobby-ranks") is not null;
+    internal GameScreen? ReadTeamRoomFooter(FrameStamp frame) =>
+        Match("prepared") is not null ? new(frame, GameScene.TeamRoom) :
+        Match("ready") is { } ready ? new(frame, GameScene.TeamRoom, Ready: ready) : null;
     public bool IsReverseSettlement() => Match("result-boss") is not null;
     public void AcceptHayabusaAdvice(GameScreen screen, HayabusaAdvice action, Task<bool>? pressed = null) =>
         guidance?.Accepted(action, screen.Frame, pressed);
@@ -1096,7 +1223,7 @@ internal sealed class GameScreenReader : IDisposable
         return page switch
         {
             GameScene.Unknown => ReadGray(frame, upright, rgba: true),
-            GameScene.TeamRoom => new(frame, page, Ready: Match("prepared") is null ? Match("ready") : null),
+            GameScene.TeamRoom => ReadTeamRoomFooter(frame) ?? new(frame, page),
             GameScene.Settlement => new(frame, page, ConfirmResult: Match("result-confirm")),
             _ => new(frame, page)
         };
@@ -1193,8 +1320,12 @@ internal sealed class GameScreenReader : IDisposable
     internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false)
     {
         Template template = templates[name];
-        Rect area = searchArea ?? template.Search;
-        using var search = new Mat(gray, area);
+        return Match(gray, template, searchArea ?? template.Search, threshold, dimmed);
+    }
+
+    private ScreenPoint? Match(Mat source, Template template, Rect area, double? threshold = null, bool dimmed = false)
+    {
+        using var search = new Mat(source, area);
         int width = template.Image.Width;
         int height = template.Image.Height;
         if (search.Width < width || search.Height < height)
@@ -1242,6 +1373,9 @@ internal sealed class GameScreenReader : IDisposable
             template.Image.Dispose();
         }
         gray.Dispose();
+        regionalFeedbackPrevious?.Dispose();
+        regionalFeedbackUpright?.Dispose();
+        regionalFeedbackGray?.Dispose();
         intelligenceEvidence.Dispose();
         guidance?.Dispose();
         difference.Dispose();

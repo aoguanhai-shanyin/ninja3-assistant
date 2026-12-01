@@ -13,12 +13,14 @@ internal sealed partial class WeekendOni
     private readonly TeamRoomWait roomWait = new();
     private bool lookingForRegionTeam, checkedRegion, joiningRegionTeam, regionQuota;
     private long searchUntil, guestAdmissionUntil;
+    private static readonly Rect GuestHeader = new(428, 18, 151, 110);
+    private readonly Mat guestRoomHeader = new();
 
     internal static bool CanStart(int selectedStar, int targetStar, bool invited, bool readyGuest) =>
         targetStar is >= 1 and <= 3 && selectedStar == targetStar &&
         (targetStar < 3 || invited && readyGuest);
 
-    private bool ActOnOniPage(FrameStamp frame, TouchLoop touch)
+    private bool ActOnOniPage(FrameStamp frame, TouchLoop touch, bool lobby)
     {
         var controls = new Rect(942, 597, 322, 118);
         bool won = Find("^挑战成功$", new(455, 8, 370, 128)) is not null &&
@@ -70,7 +72,7 @@ internal sealed partial class WeekendOni
             else roster.Close(touch);
             return true;
         }
-        if (Find(Name, Title) is null) return false;
+        if (!lobby && Find(Name, Title) is null) return false;
 
         bool captainRoom = IsCaptainRoom(rgba);
         var button = captainRoom ? Find("出发", controls) : null;
@@ -127,8 +129,8 @@ internal sealed partial class WeekendOni
             return true;
         }
 
-        if (Find("全国排名", new(1040, 113, 240, 60)) is null ||
-            Find("个人贡献点", new(0, 615, 175, 84)) is null) return false;
+        if (!lobby && (Find("全国排名", new(1040, 113, 240, 60)) is null ||
+            Find("个人贡献点", new(0, 615, 175, 84)) is null)) return false;
         if (recheckQuota && roomWait.Entered) ResetInvites();
         recheckQuota = false;
         if (returning || lookingForRegionTeam)
@@ -212,6 +214,7 @@ internal sealed partial class WeekendOni
         checkedRegion = joiningRegionTeam = lookingForRegionTeam = false;
         nextInvite = searchUntil = guestAdmissionUntil = 0;
         roomWait.Reset();
+        guestRoomHeader.Release();
     }
 
     private bool ReadRegionTeam(FrameStamp frame, TouchLoop touch)
@@ -223,6 +226,8 @@ internal sealed partial class WeekendOni
             var chat = RegionalBossChat.Read(words, evidence, bgra, oni: true);
             if (regionQuota && chat.RegionSelected && Tap(frame, touch, chat.Join, 900))
             {
+                roomWait.Reset();
+                guestRoomHeader.Release();
                 lookingForRegionTeam = false;
                 checkedRegion = joiningRegionTeam = true;
                 guestAdmissionUntil = now + Qpc.Milliseconds(12_000);
@@ -266,33 +271,55 @@ internal sealed partial class WeekendOni
             ClearGuest();
             return false;
         }
-        if (Find("[3三]星", new(431, 74, 142, 57)) is null || roomWait.Expired(waiting) || returning)
+        if (Find("[3三]星", new(431, 74, 142, 57)) is null)
         {
             if (Tap(frame, touch, new(55, 50))) ClearGuest();
             return true;
         }
         if (!roomWait.Entered) lastProgress = waiting;
         roomWait.Enter(waiting);
-        // The wider footer also contains the right half of the 秘卷 label after squad selection.
-        var footer = new Rect(970, 620, 294, 78);
-        if (Find("^准备$|^取消准备$|^已准备$", footer) is not { } ready) return true;
-        if (squad.Enabled && !squad.Confirmed)
+        using var header = new Mat(rgba, GuestHeader);
+        header.CopyTo(guestRoomHeader);
+        var room = navigation.ReadTeamRoomFooter(frame);
+        if (room.HasValue || roomWait.Expired(waiting) || returning)
+            UpdateGuestRoom(room ?? new(frame, GameScene.TeamRoom), touch, waiting);
+        return true;
+    }
+
+    private bool GuestRoomHeaderMatches()
+    {
+        if (guestRoomHeader.Empty()) return false;
+        using var current = new Mat(rgba, GuestHeader);
+        return Cv2.Norm(guestRoomHeader, current, NormTypes.L1) <= 8d * GuestHeader.Width * GuestHeader.Height * 4;
+    }
+
+    private void UpdateGuestRoom(GameScreen room, TouchLoop touch, long now)
+    {
+        if (!returning && !roomWait.Expired(now) && squad.Enabled && !squad.Confirmed)
         {
-            squad.Observe(frame, rgba);
+            squad.Observe(room.Frame, rgba);
             squad.Begin();
-            return true;
+            return;
         }
-        if (ready.Text == "准备" && !roomWait.TryReady(new(frame, GameScene.TeamRoom), touch, ready.Center, waiting))
-            return true;
+        nextRead = now + Qpc.Milliseconds(260);
+        var state = roomWait.HandoffGuest(room, touch, now, new(55, 50), leave: returning);
+        if (state == GuestRoomHandoff.ExitRequested)
+        {
+            nextTap = now + Qpc.Milliseconds(700);
+            lastProgress = now;
+            ClearGuest();
+            return;
+        }
+        if (state == GuestRoomHandoff.Waiting) return;
         battleArmed = true;
         Report("已进入地区频道鬼族 3 星队伍，等待队长开战。");
-        return true;
+    }
 
-        void ClearGuest()
-        {
-            joiningRegionTeam = battleArmed = false;
-            roomWait.Reset();
-            squad.Reset();
-        }
+    private void ClearGuest()
+    {
+        joiningRegionTeam = battleArmed = false;
+        guestRoomHeader.Release();
+        roomWait.Reset();
+        squad.Reset();
     }
 }

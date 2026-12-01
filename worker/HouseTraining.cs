@@ -158,15 +158,7 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IFram
             }
             return false;
         }
-        if (!screen.Is(GameScene.House) || collected)
-            return false;
-        var completionLabel = OcrLabels.Find(result.Words, "修炼完成", new(270, 590, 150, 125));
-        if (completionLabel.Length != 1 || !OcrLabels.SameGlyphs(evidence, bgra, completionLabel[0].Bounds) ||
-            !screen.TapAt(new(320, 650), touch, holdMs: 70))
-            return false;
-        collected = true;
-        Defer(now);
-        return true;
+        return false;
     }
 
     internal static int? PositiveCountdown(OcrQueue.Word[] words)

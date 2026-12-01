@@ -35,6 +35,13 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
     private bool attempted;
     private bool fought;
 
+    public CaptureContext CaptureMode => screen.Scene switch
+    {
+        GameScene.BountyBoard => CaptureContext.Responsive,
+        GameScene.Battle => CaptureContext.Combat,
+        _ => CaptureContext.Work
+    };
+
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
         screen = reader.ReadMuMu(stamp, pixels, rgba);

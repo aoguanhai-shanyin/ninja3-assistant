@@ -16,7 +16,7 @@ internal sealed partial class DeadlineWait : IDisposable
     private readonly EventWaitHandle timer = new(false, EventResetMode.AutoReset);
     private readonly WaitHandle[] handles;
 
-    public DeadlineWait(WaitHandle interrupt)
+    public DeadlineWait(WaitHandle interrupt, WaitHandle? rescheduled = null)
     {
         const uint highResolution = 2;
         const uint synchronizeAndModify = 0x100002;
@@ -28,7 +28,7 @@ internal sealed partial class DeadlineWait : IDisposable
             throw new Win32Exception(Marshal.GetLastWin32Error());
         }
         timer.SafeWaitHandle = handle;
-        handles = [interrupt, timer];
+        handles = rescheduled is null ? [interrupt, timer] : [interrupt, rescheduled, timer];
     }
 
     public void Until(long deadline)

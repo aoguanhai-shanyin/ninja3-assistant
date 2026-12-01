@@ -7,13 +7,13 @@ namespace Ninja3Worker;
 internal static class RegionalBossListeningReplay
 {
     private static readonly Rect RegionTab = new(550, 8, 183, 61);
-    private static readonly Rect JoinButton = new(390, 545, 200, 65);
+    private static readonly Rect JoinButton = new(409, 533, 187, 50);
 
     public static async Task<object> Verify(string repository, string assets)
     {
         const string expiredFile = "tests/fixtures/experiments/2026-11-27/regional-boss/current-screen.png";
         const string familyFile = "tests/fixtures/experiments/2026-11-27/regional-boss-listening/current.png";
-        const string availableFile = "tests/fixtures/experiments/2026-11-27/regional-boss/user-card-full.png";
+        const string availableFile = "tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png";
         using var expired = Read(expiredFile);
         using var family = Read(familyFile);
         using var available = Read(availableFile);

@@ -3,7 +3,7 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal enum GradeFilter { Unconfirmed, Off, On }
-internal enum JoinFeedback { None, Joined, Unavailable }
+internal enum JoinFeedback { None, Joined, Unavailable, RoomFailed }
 
 internal readonly record struct BountyBoard(FrameStamp Frame, GradeFilter A, GradeFilter S, GradeFilter SS,
     ScreenPoint? Refresh, ScreenPoint? JoinS, JoinFeedback Feedback)

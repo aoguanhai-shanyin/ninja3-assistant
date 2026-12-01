@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -65,29 +63,11 @@ public sealed partial class MainWindow
         _loadingCloseBehavior = false;
     }
 
-    private bool SaveCloseBehavior()
-    {
-        try
+    private bool SaveCloseBehavior() => UpdateSettingsDocument((_, settings) =>
         {
-            var document = File.Exists(_settingsPath)
-                ? JsonNode.Parse(File.ReadAllText(_settingsPath)) as JsonObject
-                    ?? throw new JsonException("设置内容不是对象。")
-                : new JsonObject { ["Version"] = 2, ["Settings"] = new JsonObject() };
-            var settings = document["Settings"] as JsonObject ?? throw new JsonException("缺少设置内容。");
             settings[nameof(Settings.CloseToTray)] = _closeToTray;
             settings[nameof(Settings.RememberCloseAction)] = _rememberCloseAction;
-            Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-            string temp = _settingsPath + ".tmp";
-            File.WriteAllText(temp, document.ToJsonString(AssistantJson.Indented.Options));
-            File.Move(temp, _settingsPath, true);
-            return true;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        {
-            ShowMessage("保存关闭偏好失败：" + error.Message);
-            return false;
-        }
-    }
+        }, "保存关闭偏好失败");
 
     private void CloseBehavior_Changed(object sender, RoutedEventArgs e)
     {

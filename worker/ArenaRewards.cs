@@ -61,6 +61,8 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IFramePolicy, 
             completion.TrySetResult();
             return;
         }
+        if (screen.Find(GameControl.OpenDuelArena) is { } arenaEntrance && Tap(arenaEntrance))
+            return;
         if (reader.ArenaPreviousCoins() is { } coins && Tap(coins))
             return;
         if (screen.Is(GameScene.Reward) && screen.ConfirmResult is { } reward && Tap(reward))
@@ -95,11 +97,6 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IFramePolicy, 
 
         bool Act(OcrQueue.Word[] words)
         {
-            if (screen.Find(GameControl.OpenDuelArena) is { } arenaEntrance)
-            {
-                var link = Find(ArenaTitle + "|决[斗鬥]场", new(970, 525, 310, 175));
-                return Tap(link?.Center ?? arenaEntrance);
-            }
             if (Find("奖杯结算", new(580, 208, 172, 67)) is not null &&
                 Find(@"[\u3400-\u9fff]{2,4}[组組]", new(540, 399, 140, 55)) is not null &&
                 Find("第[0-9]{1,3}名", new(690, 399, 137, 55)) is not null)

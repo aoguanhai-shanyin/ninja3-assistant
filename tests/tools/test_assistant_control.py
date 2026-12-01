@@ -246,6 +246,21 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertIn('--family-boss-help', args)
         self.assertNotIn('--daily-tasks', args)
 
+    def test_bounty_alt_name_reaches_worker_as_one_argument(self):
+        self.worker.write_text("import json,sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
+                               encoding='utf-8')
+        with patch.object(self.controller, '_prepare'):
+            self.controller.command({'command': 'start', 'mode': 'run', 'daily_tasks': ['bounty'],
+                                     'bounty_alt_name': '  测试小号 A  '})
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        state = self.controller.status()
+        args = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+        self.assertEqual(args[args.index('--bounty-alt-name') + 1], '测试小号 A')
+        self.assertEqual(state['bounty_alt_name'], '测试小号 A')
+        self.assertNotIn('--no-bounty-passive-invite', args)
+        self.assertIs(state['bounty_passive_invite'], True)
+
     def test_invalid_bounty_squad_never_prepares_or_starts_a_worker(self):
         with patch.object(self.controller, '_prepare') as prepare, \
                 patch('tools.diagnostics.assistant_control.subprocess.Popen') as launch:
@@ -257,6 +272,42 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertEqual(self.controller.status()['bounty_squad'], 0)
         self.assertEqual(self.controller.status()['state'], 'idle')
         self.assertIsNone(self.controller.thread)
+
+    def test_capture_fps_cli_values_reach_worker_and_reset_on_next_start(self):
+        defaults = dict(work_fps=1, regional_watch_fps=20, combat_fps=60)
+        overrides = dict(work_fps=5, regional_watch_fps=60, combat_fps=1)
+        options = ['--work-fps', '5', '--regional-watch-fps', '60', '--combat-fps', '1']
+        with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run', *options]), \
+                patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
+                redirect_stdout(StringIO()):
+            self.assertEqual(main(), 0)
+        self.worker.write_text("import json,sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}))\n",
+                               encoding='utf-8')
+        with patch.object(self.controller, '_prepare'):
+            for message, expected, flags in (
+                (json.loads(request.call_args.args[0].data), overrides, options),
+                ({'command': 'start', 'mode': 'run'}, defaults, []),
+            ):
+                self.controller.command(message)
+                self.wait_state('stopped')
+                self.controller.thread.join(timeout=3)
+                state = self.controller.status()
+                args = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
+                self.assertEqual(args, ['--mode', 'run', '--folder', str(self.root.resolve()), '--index', '1', *flags])
+                self.assertEqual({key: state[key] for key in defaults}, expected)
+
+    def test_capture_fps_rejects_invalid_values_and_non_run_overrides_before_launch(self):
+        with patch.object(self.controller, '_prepare') as prepare, \
+                patch('tools.diagnostics.assistant_control.subprocess.Popen') as launch:
+            for key in ('work_fps', 'regional_watch_fps', 'combat_fps'):
+                for value in (0, 61, True, 1.0, '1', None):
+                    with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                        self.controller.command({'command': 'start', 'mode': 'run', key: value})
+            with self.assertRaisesRegex(ValueError, 'capture FPS options require run mode'):
+                self.controller.command({'command': 'start', 'mode': 'capture', 'combat_fps': 24})
+            prepare.assert_not_called()
+            launch.assert_not_called()
+        self.assertEqual(self.controller.status()['state'], 'idle')
 
     def test_family_abyss_cli_values_reach_worker_without_enabling_other_tasks(self):
         options = ['--family-abyss-enabled', '--abyss-squad', '17', '--abyss-first-relay', '3',

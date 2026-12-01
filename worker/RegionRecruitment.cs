@@ -71,4 +71,31 @@ internal sealed class RegionRecruitment(bool teamChannel = false)
             return true;
         }
     }
+
+    internal bool SelectTeamByImage(long now, GameScreenReader reader, Mat rgba, Func<ScreenPoint, bool> tap)
+    {
+        if (!teamChannel || !opened || sent || now - openedAt > Qpc.Milliseconds(6500) ||
+            reader.Match("bounty-daily/channel-selector") is not { } row) return false;
+        if (reader.Match("bounty-daily/channel-team") is not null)
+        {
+            if (reader.Match("bounty-daily/channel-send") is not { } button ||
+                WeekendVision.Share(rgba, new(952, 586, 37, 29), BattlePassPage.IsGold, step: 2) <= .5)
+                return false;
+            if (tap(button))
+            {
+                sent = true;
+                nextRoom = now + Qpc.Milliseconds(60_000);
+            }
+            return true;
+        }
+        string? channel = reader.Match("bounty-daily/channel-race") is not null ? "竞赛频道" :
+            reader.Match("bounty-daily/channel-family") is not null ? "家族频道" : null;
+        if (channel is null || selections >= 6 || selections > 0 && channel == firstChannel) return false;
+        if (tap(new(1212, row.Y)))
+        {
+            firstChannel ??= channel;
+            selections++;
+        }
+        return true;
+    }
 }

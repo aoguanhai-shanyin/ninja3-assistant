@@ -705,6 +705,12 @@
       "source": "data/evidence/2026-11-28/daily-exploration/200142-family-war-152-field.png crop (581, 477, 699, 509)"
     },
     {
+      "path": "family-war/join-slot.png",
+      "bytes": 3140,
+      "sha256": "91850f70564f530180c98e57b35db075162ccc204bd3e1e66f97b17d54137d5e",
+      "source": "tests/fixtures/experiments/2026-11-29/family-war-live/152-lock-20-34-54-899.png crop (74, 431, 153, 449)"
+    },
+    {
       "path": "family-war/list-back.png",
       "bytes": 1547,
       "sha256": "a211b40b5482a1e48798cc33f8898e1a42421f3c97894c220e161ba191df5c84",
@@ -717,10 +723,34 @@
       "source": "data/evidence/2026-11-28/daily-exploration/200142-family-war-152-field.png crop (1163, 636, 1231, 664)"
     },
     {
+      "path": "family-war/lock-title.png",
+      "bytes": 6903,
+      "sha256": "97c495dbd63a170bcb63ffd1d471ad0df51b55e7daf3915bfa5701ff9cb0032b",
+      "source": "tests/fixtures/experiments/2026-11-29/family-war-live/152-lock-20-34-54-899.png crop (451, 178, 611, 195)"
+    },
+    {
+      "path": "family-war/lock-window.png",
+      "bytes": 14314,
+      "sha256": "07bac59aa200de1d4da223dcf1b468fe55cc7cf40d1e7b8877e8cb4f83b0d7d9",
+      "source": "tests/fixtures/experiments/2026-11-29/family-war-live/152-lock-20-34-{54-899,55-760,56-695,57-558,58-423}.png crops (695, 168, 772, 206), concatenated"
+    },
+    {
+      "path": "family-war/preparation.png",
+      "bytes": 6127,
+      "sha256": "611ef4aa0862b6696fc537968145337203db6d40b0435c1b8d249ad5989f3d5d",
+      "source": "tests/fixtures/experiments/2026-11-29/family-war-live/152-20-07-43-888.png crop (455, 102, 562, 133)"
+    },
+    {
       "path": "family-war/remaining.png",
       "bytes": 2287,
       "sha256": "7e945bb6f334a1809e6215eaca3306cb6a104d99827a1048437257544e8151ac",
       "source": "data/evidence/2026-11-28/daily-exploration/201033-family-war-152-field-after-team.png crop (288, 449, 401, 475)"
+    },
+    {
+      "path": "family-war/single-format.png",
+      "bytes": 7728,
+      "sha256": "05678464f6569d526c00180a9afea28c08a340a1d24be5d4a31a6a7789d8ea84",
+      "source": "tests/fixtures/experiments/2026-11-29/family-war-live/152-20-20-45-959.png crop (574, 167, 717, 237)"
     },
     {
       "path": "hayabusa-boards.json",
@@ -2102,16 +2132,22 @@
       "sha256": "7dd51c7e2cdcaa7fe3f8683c8b003b8c9455928cd89004895b057f01d2c1a37f"
     },
     {
-      "path": "regional-boss/join-team.png",
-      "bytes": 4730,
-      "sha256": "a30fecd591dc5a9a1aeb431556a2baa75e1fa3f058d71b1f42d0a422576be453",
-      "source": "data/experiments/2026-11-27/regional-boss/user-card-full.png; OCR bbox crop x=434 y=561 width=94 height=29; source_sha256=a57d4ab86138c7dbe554a9724d6a5df2aa0843d2e756cddaf3b387f348a74cbb"
+      "path": "regional-boss/join-button.png",
+      "bytes": 7596,
+      "sha256": "f2c57ed24c92e1120795690811e10db3a12f31115ba87cce09fc72507ccb8449",
+      "source": "tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png; original 1280x720 MuMu frame crop x=409 y=533 width=187 height=50; source_sha256=75ac7e3676449a484ad10dc58f610fb05d3cf34e11e2943961278b37e5db69fb"
+    },
+    {
+      "path": "regional-boss/join-room-failed.png",
+      "bytes": 11765,
+      "sha256": "f12a01a64c6103748408a5e6ad6164b3b5e6c4be508742bbe137cd618a275938",
+      "source": "tests/fixtures/experiments/2026-11-30/regional-boss-followup/room-join-failed.png; original 1280x720 MuMu frame crop x=512 y=243 width=255 height=33; source_sha256=7355ded8499a627af8a76e4a764bd6f20e96448d3e2cdbfd8a99a41efd987ad5"
     },
     {
       "path": "regional-boss/leader-stage.png",
-      "bytes": 4589,
-      "sha256": "4d30191142ba177b90e63951fdda2de006d6d59201efd3ca6920676f261eb097",
-      "source": "data/experiments/2026-11-27/regional-boss/user-card-full.png; OCR bbox crop x=266 y=415 width=94 height=32; source_sha256=a57d4ab86138c7dbe554a9724d6a5df2aa0843d2e756cddaf3b387f348a74cbb"
+      "bytes": 4081,
+      "sha256": "5744a34b7ef0a6437ff5222c6a2d767c08f781646c8502873a9b4a6aafec554f",
+      "source": "tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png; original 1280x720 MuMu frame crop x=287 y=397 width=94 height=32; source_sha256=75ac7e3676449a484ad10dc58f610fb05d3cf34e11e2943961278b37e5db69fb"
     },
     {
       "path": "daily-cleanup/mail-title.png",
@@ -2168,6 +2204,24 @@
       "source": "data/evidence/2026-11-29/daily-exploration/083808-nov29-185-inbox-claimed.png crop (1023, 578, 1104, 611)"
     },
     {
+      "path": "family-boss/board-title.png",
+      "bytes": 23210,
+      "sha256": "e09eb512bb497c32693a9183fc9892d50498eb294790fe684df6a5b5520c0c8b",
+      "source": "tests/fixtures/experiments/2026-11-30/dual-stall/185-initial.png crop (119, 5, 381, 62)"
+    },
+    {
+      "path": "family-boss/courtyard-entry.png",
+      "bytes": 18089,
+      "sha256": "91e7c31fc32ad596ed1b4ea1fb3919d101673086410f885831aa2e20fd70eaff",
+      "source": "tests/fixtures/experiments/2026-11-29/family-war-live/152-19-59-56-278.png crop (168, 119, 289, 210)"
+    },
+    {
+      "path": "family-boss/courtyard-entry-warm.png",
+      "bytes": 17680,
+      "sha256": "a09216315d45497b5941460321d0b485a89d3a598bb681d28be425c0a87c5321",
+      "source": "tests/fixtures/experiments/2026-11-30/family-boss-recheck/before-10-27-30-0900.png crop (166, 123, 287, 214)"
+    },
+    {
       "path": "family-boss/room-title.png",
       "bytes": 14106,
       "sha256": "9c7f21484dc064bfc5d91e8d0de2a62f55e6522b9abb00e9873bbe0f5503e1f9",
@@ -2186,10 +2240,160 @@
       "source": "data/evidence/2026-11-29/daily-exploration/081653-nov29-152-family-boss-room.png crop (356, 306, 420, 368)"
     },
     {
+      "path": "family-boss/victory.png",
+      "bytes": 48441,
+      "sha256": "bcc4991be8ec962219159e41d79f0d2eb613b52a121e40bf9bcf72ea668a4a19",
+      "source": "tests/fixtures/experiments/2026-11-30/dual-stall/152-initial.png crop (468, 18, 817, 130)"
+    },
+    {
+      "path": "family-boss/weekly-complete.png",
+      "bytes": 19474,
+      "sha256": "b49c3ad0dac072c26c91c7b4ebd69cd946e06622c492ea6159aa44283b638d9c",
+      "source": "tests/fixtures/experiments/2026-11-30/dual-stall/185-initial.png crop (319, 573, 642, 621)"
+    },
+    {
       "path": "abyss/result-continue.png",
       "bytes": 10689,
       "sha256": "ff03b6263f629d4747bb5bfa1c7bafd510e39400ff31be90f75a5781bf569046",
       "source": "data/experiments/abyss/2026-11-20/worker-first.png crop (533, 619, 748, 649)"
+    },
+    {
+      "path": "workshop/home-entry.png",
+      "bytes": 4563,
+      "sha256": "647adb9e685a6ab4f792d75caedff711a19543f7d8c0bdac8cdd24218b1c6fff",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/04-home.png crop (106, 463, 179, 486)"
+    },
+    {
+      "path": "workshop/hall-card.png",
+      "bytes": 34145,
+      "sha256": "ed65394cce319d6a1536362e5fb063f6506f1c7d3b19fc0981cba54ac193fec6",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/05-hall.png crop (973, 139, 1197, 222)"
+    },
+    {
+      "path": "workshop/title.png",
+      "bytes": 10417,
+      "sha256": "e9442df5cb8e51357fe593ff858968e3ea7b0e02a3e19ef16201335ac5109f0e",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/06-workshop-home.png crop (114, 23, 316, 73)"
+    },
+    {
+      "path": "workshop/tab.png",
+      "bytes": 5685,
+      "sha256": "551370b063163b18f3391f4870706960114b0ba6f629deff1d23d15452446ba0",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/06-workshop-home.png crop (51, 440, 175, 471)"
+    },
+    {
+      "path": "workshop/challenges.png",
+      "bytes": 52987,
+      "sha256": "aa02188261de4b392ca4b40ab8bad454c8662e8506315b1d36c30817b4cdb812",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/07-workshop-challenge.png crop (310, 112, 732, 198)"
+    },
+    {
+      "path": "workshop/task-icon.png",
+      "bytes": 10048,
+      "sha256": "1b8d892e893424b642dce576d9cedfb2d3706a7ba5fcbd294cea45b02e92aca7",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/07-workshop-challenge.png crop (1035, 14, 1097, 89)"
+    },
+    {
+      "path": "workshop/challenge.png",
+      "bytes": 2661,
+      "sha256": "8efc6dd682c9e90df13b2dad5cdab0f42b081d4cee7d61121d0538179986f1ac",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/07-workshop-challenge.png crop (389, 645, 438, 673)"
+    },
+    {
+      "path": "workshop/tasks.png",
+      "bytes": 8267,
+      "sha256": "a2dfeff366fe271dd324acb21dcabc90510865aec925b46c1b8a253d1ba45d74",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/08-workshop-tasks.png crop (579, 78, 721, 116)"
+    },
+    {
+      "path": "workshop/ten-games.png",
+      "bytes": 14896,
+      "sha256": "ba605317b6d73ce0c9bdec0a191c9b2e3e6b9a0d5d99d900fb9ac30783c4b002",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/08-workshop-tasks.png crop (366, 480, 726, 515)"
+    },
+    {
+      "path": "workshop/claimed.png",
+      "bytes": 3723,
+      "sha256": "318642fb12a9e1c776a7a2328d4a6fb2600c2351d01c8ad1e4c84d7a3646e605",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/08-workshop-tasks.png crop (941, 477, 1027, 511)"
+    },
+    {
+      "path": "workshop/detail.png",
+      "bytes": 4351,
+      "sha256": "8f5c47f645e08738fa3caaf68f1b4f02d20543027f7f689f13b30a4e6130f5af",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/10-workshop-detail.png crop (1070, 430, 1187, 459)"
+    },
+    {
+      "path": "workshop/solo.png",
+      "bytes": 5151,
+      "sha256": "48c8b0cabc8456c4bc8d2a2ee41465cac717c1002d6b1cceae7d9cfb59a5acd8",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/10-workshop-detail.png crop (1124, 665, 1233, 700)"
+    },
+    {
+      "path": "weekend-oni/hall-card.png",
+      "bytes": 31412,
+      "sha256": "893613d6d21328f4d79129e06e05811dd41b7f5b7ac9783386df01a529fc3f4d",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/13-hall-next.png crop (999, 134, 1235, 220)"
+    },
+    {
+      "path": "weekend-oni/hall-open.png",
+      "bytes": 3876,
+      "sha256": "a809275ba6e3b13e74fd745b8895d62aa7d6dbb2ad2fff4c9829ab3db5ae0522",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/13-hall-next.png crop (1174, 640, 1240, 671)"
+    },
+    {
+      "path": "weekend-oni/intro.png",
+      "bytes": 80033,
+      "sha256": "2c403ab0a548c9c40d16753ada41f305cf0466f9ddf22237802f2a3003182b28",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/14-oni-intro.png crop (329, 131, 713, 278)"
+    },
+    {
+      "path": "weekend-oni/enter.png",
+      "bytes": 6844,
+      "sha256": "12436d07e1e18e239e8d8c827d8599e81c9d7c3f2c65ebf26831c3b52441479a",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/14-oni-intro.png crop (1012, 617, 1130, 653)"
+    },
+    {
+      "path": "weekend-oni/lobby-title.png",
+      "bytes": 37395,
+      "sha256": "6f50b407509f689984064a8643d695a42758333c8f8b1c225086973c19af530a",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/15-oni-levels.png crop (103, 15, 390, 111)"
+    },
+    {
+      "path": "weekend-oni/lobby-ranks.png",
+      "bytes": 4309,
+      "sha256": "0ce0b0654feda1ba729a2af7174347f8e8502453b553f352cc35b8492ac831a2",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/15-oni-levels.png crop (1120, 121, 1235, 151)"
+    },
+    {
+      "path": "bounty-daily/channel-selector.png",
+      "bytes": 4302,
+      "sha256": "b2333becbbf2f06e6120b379bdbcf0453fcf8140989687b31c008d923cf9c839",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/23-bounty-channel.png crop (824, 429, 922, 459)"
+    },
+    {
+      "path": "bounty-daily/channel-team.png",
+      "bytes": 5675,
+      "sha256": "64950568d2b018fa45eb0c059a4c86b616a1afc7ce992e65d84011602c99325c",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/23-bounty-channel.png crop (1037, 421, 1152, 455)"
+    },
+    {
+      "path": "bounty-daily/channel-race.png",
+      "bytes": 5470,
+      "sha256": "461a44d616f6006f5dc44000ec22c3624917333efeb306dfbbf809269a9bd701",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/24-bounty-channel-next.png crop (1037, 421, 1152, 455)"
+    },
+    {
+      "path": "bounty-daily/channel-family.png",
+      "bytes": 5720,
+      "sha256": "72d5a22c9c50411e77bfc05d71c9d59ae191867713beeac3ea9d0b47240101e3",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/25-bounty-channel-next.png crop (1037, 421, 1152, 455)"
+    },
+    {
+      "path": "bounty-daily/channel-send.png",
+      "bytes": 6357,
+      "sha256": "840b8e558be1bc0b7e644c0a30ca590ef62857b4768e5b9725b8ee297a2a7d70",
+      "source": "tests/fixtures/evidence/2026-11-29/ocr-static/23-bounty-channel.png crop (992, 586, 1104, 620)"
     }
   ]
 }

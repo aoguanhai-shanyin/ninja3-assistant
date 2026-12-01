@@ -31,6 +31,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
 
     public Task<bool> Completion => completion.Task;
     public int CaptureRate => current == Modal.None ? downstream?.CaptureRate ?? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => current == Modal.None ? downstream?.CaptureMode ?? CaptureContext.Work : CaptureContext.Work;
 
     public unsafe void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
@@ -267,9 +268,13 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     internal static bool TeamInviteButtonsVisible(ReadOnlySpan<byte> pixels)
     {
         const int row = (FrameLoop.Height - 1 - 523) * FrameLoop.Width;
-        int left = (row + 401) * 4, right = (row + 747) * 4;
-        return pixels[left + 2] > pixels[left] + 60 && pixels[left + 1] > pixels[left] + 35 &&
-            pixels[right] > 195 && pixels[right + 1] > pixels[right + 2] + 65;
+        return (Blue(pixels, (row + 401) * 4) || Blue(pixels, (row + 529) * 4)) &&
+            (Yellow(pixels, (row + 747) * 4) || Yellow(pixels, (row + 867) * 4));
+
+        static bool Blue(ReadOnlySpan<byte> value, int at) =>
+            value[at + 2] > value[at] + 60 && value[at + 1] > value[at] + 35;
+        static bool Yellow(ReadOnlySpan<byte> value, int at) =>
+            value[at] > 195 && value[at + 1] > value[at + 2] + 65;
     }
 
     public void Dispose()

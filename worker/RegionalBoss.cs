@@ -4,10 +4,20 @@ namespace Ninja3Worker;
 
 // This policy is scheduled only after the other selected activities have finished.
 internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress progress, int bountySquad = 0,
-    Action<string>? status = null, BountySquadMemory? squadMemory = null, Func<long>? clock = null)
+    Action<string>? status = null, BountySquadMemory? squadMemory = null, Func<long>? clock = null,
+    int joinInterval = 30)
     : IFramePolicy, IActivityCheckpoint, IDisposable
 {
+    private const int JoinTransitionMs = 5000;
+    private const int JoinFinger = 3;
+    private const int IdleWatchRate = 30;
     private enum View { Unknown, Home, Chat, Room, Battle, Victory, Settlement, Defeat, Leave }
+    private readonly record struct Recruitment(ScreenPoint Point, RecruitmentIdentity Identity);
+    private readonly record struct RecruitmentIdentity(int Content, int? Time)
+    {
+        public bool Matches(RecruitmentIdentity other) =>
+            Content == other.Content && (Time is null || other.Time is null || Time == other.Time);
+    }
     private readonly GameScreenReader reader = new(assets, navigation: true, bountyBoard: true, dailyBounty: true, regionalChat: true);
     private readonly RegionalBossResultReader results = new(assets);
     private readonly RegionalWatch watch = new(assets);
@@ -21,20 +31,37 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     private BountyBattleScreen battle;
     private View view, previous;
     private ScreenPoint? confirm, decline;
-    private ScreenPoint? recruitment;
+    private Recruitment? recruitment;
+    private RecruitmentIdentity? pendingRecruitment;
+    private readonly List<RecruitmentIdentity> unavailableRecruitments = [];
+    private JoinFeedback joinFeedback;
     private bool regionSelected;
-    private long nextTap, sceneSince, joinedAt, unconfirmedSettlementSince;
-    private bool joined, fought, victory, recorded, leaveRoom, returning, reportedListening;
+    private long nextTap, sceneSince, joinStartedAt, lastJoinTap, unconfirmedSettlementSince;
+    private bool awaitingRoom, joined, fought, victory, recorded, leaveRoom, returning, reportedListening;
     private string? battleId;
     private DateOnly day;
     private int wins;
 
     public Task Completion => completion.Task;
-    public int CaptureRate => view is View.Battle or View.Chat ? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => view switch
+    {
+        View.Chat when regionSelected && recruitment is null && pendingRecruitment is null &&
+            joinFeedback == JoinFeedback.None => CaptureContext.RegionalWatch,
+        View.Chat => CaptureContext.Responsive,
+        View.Battle => CaptureContext.Combat,
+        _ => CaptureContext.Work
+    };
+    public int CaptureRate => CaptureMode switch
+    {
+        CaptureContext.RegionalWatch => IdleWatchRate,
+        CaptureContext.Work => FrameLoop.MenuRate,
+        _ => FrameLoop.FullRate
+    };
     public bool IsExtra => true;
     public bool CanYield => !returning && !fought && !leaveRoom && !squad.Active &&
-        (view == View.Room || !joined && view is View.Home or View.Chat);
-    public bool CanReceiveBountyInvite => CanYield && !joined && view is View.Home or View.Chat;
+        (view == View.Room || !joined && view is View.Home or View.Chat &&
+            (pendingRecruitment is null || (clock?.Invoke() ?? Qpc.Now) - joinStartedAt >= Qpc.Milliseconds(JoinTransitionMs)));
+    public bool CanReceiveBountyInvite => CanYield && !joined && pendingRecruitment is null && view is View.Home or View.Chat;
     public bool Parked { get; private set; }
     internal int Wins => wins;
     internal GameScene Scene => screen.Scene;
@@ -45,6 +72,8 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
     {
         recruitment = null;
         regionSelected = false;
+        bool checkFeedback = pendingRecruitment is not null || joinFeedback != JoinFeedback.None;
+        joinFeedback = JoinFeedback.None;
         fixed (byte* address = pixels)
         {
             using var raw = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, (nint)address);
@@ -54,7 +83,15 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
                 screen = new(frame, GameScene.Unknown);
                 battle = new(frame, BountyTerrain.Unconfirmed, null);
                 confirm = decline = null;
-                recruitment = watch.Find(raw, out regionSelected, bottomUp: true);
+                foreach (var hit in watch.FindRecruitments(raw, out regionSelected, bottomUp: true))
+                {
+                    var card = new Recruitment(hit.Button, ReadRecruitmentIdentity(raw, hit.Title));
+                    if (WasUnavailable(card.Identity)) continue;
+                    recruitment = card;
+                    break;
+                }
+                if (checkFeedback || recruitment is not null)
+                    joinFeedback = reader.ReadRegionalJoinFeedback(raw, includeBountyFeedback: checkFeedback, bottomUp: true);
                 view = View.Chat;
                 battleReader.Reset();
                 return;
@@ -75,6 +112,8 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             screen.Is(GameScene.Settlement) || confirm is not null && !battle.Active ? View.Settlement :
             screen.Is(GameScene.TeamRoom) ? View.Room : battle.Active ? View.Battle :
             screen.Is(GameScene.Home) ? View.Home : View.Unknown;
+        if (checkFeedback && view == View.Unknown)
+            joinFeedback = reader.ReadRegionalJoinFeedback(rgba);
         if (view == View.Battle) screen = screen with { Scene = GameScene.Battle };
         if (view is View.Victory or View.Settlement) screen = screen with { Scene = GameScene.Settlement };
         if (view is View.Home or View.Chat or View.Room or View.Settlement or View.Defeat)
@@ -96,6 +135,34 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         {
             day = today;
             wins = progress.ReadRegionalBossWins(today);
+        }
+        if (pendingRecruitment is { } attempted)
+        {
+            if (view is View.Room or View.Battle)
+            {
+                joined = true;
+                ClearAttempt();
+            }
+            else if (joinFeedback is JoinFeedback.Unavailable or JoinFeedback.RoomFailed)
+            {
+                touch.Revoke(frame, JoinFinger);
+                unavailableRecruitments.Add(attempted);
+                ClearAttempt();
+                status?.Invoke(joinFeedback == JoinFeedback.RoomFailed
+                    ? "加入多人战房间失败，停止尝试该条地区首领招募。"
+                    : "地区首领招募已解散或开战，等待下一条招募。");
+            }
+            else
+            {
+                if (joinFeedback == JoinFeedback.Joined && !awaitingRoom)
+                {
+                    touch.Revoke(frame, JoinFinger);
+                    awaitingRoom = true;
+                }
+                if (view == View.Chat && (awaitingRoom || recruitment?.Identity.Matches(attempted) != true) &&
+                    now - lastJoinTap >= Qpc.Milliseconds(JoinTransitionMs))
+                    ClearAttempt();
+            }
         }
         if (joined && view == View.Battle && !fought)
         {
@@ -127,8 +194,7 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         }
         combat.Update(new(frame, BountyTerrain.Unconfirmed, null), touch);
         if (squad.Active && squad.Update(screen, touch)) return;
-        // Regional watching never queues OCR or scans unrelated menus/battle objects.
-        // A new recruitment is acted on in the same frame, without the tab-navigation cooldown.
+        // Act on the current card without waiting for OCR or the tab-navigation cooldown.
         if (view == View.Chat)
         {
             if (returning || leaveRoom || wins >= DailyProgress.RegionalBossDailyLimit)
@@ -138,20 +204,30 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             }
             if (joined)
             {
-                if (now - joinedAt >= Qpc.Milliseconds(6000)) ResetRound();
+                if (now - lastJoinTap >= Qpc.Milliseconds(6000)) ResetRound();
                 return;
             }
             if (!regionSelected)
                 Tap(RegionalWatch.RegionTab, 900);
-            else if (recruitment is { } join && screen.TapAt(join, touch, holdMs: 65))
+            else if (joinFeedback == JoinFeedback.None && !awaitingRoom && recruitment is { } card &&
+                !WasUnavailable(card.Identity) &&
+                (lastJoinTap == 0 || now - lastJoinTap >= Qpc.Milliseconds(joinInterval)) &&
+                screen.TapAt(card.Point, touch, finger: JoinFinger, holdMs: 15))
             {
-                joined = true;
-                joinedAt = now;
-                squad.Reset();
-                reportedListening = false;
-                status?.Invoke($"已点击地区首领队伍，等待房间确认（今日 {wins}/10）。");
+                lastJoinTap = now;
+                if (pendingRecruitment?.Matches(card.Identity) != true)
+                {
+                    if (pendingRecruitment is null)
+                    {
+                        joinStartedAt = now;
+                        squad.Reset();
+                    }
+                    pendingRecruitment = card.Identity;
+                    reportedListening = false;
+                    status?.Invoke($"已点击地区首领队伍，等待房间确认（今日 {wins}/10）。");
+                }
             }
-            else if (!reportedListening)
+            else if (pendingRecruitment is null && !reportedListening)
             {
                 status?.Invoke($"正在地区频道持续监听首领招募，出现可加入队伍即尝试加入（今日成功 {wins}/10）。");
                 reportedListening = true;
@@ -207,7 +283,7 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         }
         if (view == View.Home)
         {
-            if (joined || leaveRoom) ResetRound();
+            if (joined || pendingRecruitment is not null || leaveRoom) ResetRound();
             if (returning) { Parked = true; return; }
             if (wins >= DailyProgress.RegionalBossDailyLimit) { completion.TrySetResult(); return; }
             Tap(reader.Match("regional-boss/home-chat"), 1000);
@@ -218,7 +294,7 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
             Tap(new(65, 50));
             return;
         }
-        if (sceneSince != 0 && now - sceneSince > Qpc.Milliseconds(joined ? 90_000 : 30_000))
+        if (sceneSince != 0 && now - sceneSince > Qpc.Milliseconds(joined || pendingRecruitment is not null ? 90_000 : 30_000))
             throw new InvalidOperationException("地区首领未能确认下一画面，保留今日已成功结算次数。");
 
         bool Tap(ScreenPoint? point, int wait = 700)
@@ -229,12 +305,58 @@ internal sealed class RegionalBoss(string assets, OcrQueue ocr, DailyProgress pr
         }
     }
 
+    private static unsafe RecruitmentIdentity ReadRecruitmentIdentity(Mat raw, ScreenPoint title)
+    {
+        // The sender and boss portrait travel with the card. Ignore player count, the button and
+        // toast area, which can all change while attempting to join the same team.
+        var hash = new HashCode();
+        byte* pixels = (byte*)raw.Data;
+        long stride = raw.Step();
+        Add(ref hash, 96, 206, -62, -38);
+        Add(ref hash, 138, 232, -15, 70);
+        // A centered toast can cover the timestamp. When obscured, compare the sender and boss only.
+        var time = new HashCode();
+        bool timeVisible = title.Y >= 132 && Cream(641, -51) && Cream(698, -51);
+        if (timeVisible) Add(ref time, 645, 694, -62, -38);
+        return new(hash.ToHashCode(), timeVisible ? time.ToHashCode() : null);
+
+        bool Cream(int x, int offset)
+        {
+            var pixel = ((Vec4b*)(pixels + (FrameLoop.Height - 1 - title.Y - offset) * stride))[x];
+            return pixel.Item0 > 210 && pixel.Item1 > 200 && pixel.Item2 > 160;
+        }
+
+        void Add(ref HashCode key, int left, int right, int top, int bottom)
+        {
+            for (int offset = top; offset < bottom; offset += 2)
+            {
+                int y = title.Y + offset;
+                if (y < 70 || y >= 645) continue;
+                var row = (Vec4b*)(pixels + (FrameLoop.Height - 1 - y) * stride);
+                for (int x = left; x < right; x += 2)
+                {
+                    var pixel = row[x];
+                    key.Add(pixel.Item0 | pixel.Item1 << 8 | pixel.Item2 << 16);
+                }
+            }
+        }
+    }
+
+    private void ClearAttempt()
+    {
+        pendingRecruitment = null;
+        awaitingRoom = false;
+    }
+
+    private bool WasUnavailable(RecruitmentIdentity identity) => unavailableRecruitments.Any(identity.Matches);
+
     private void ResetRound()
     {
+        ClearAttempt();
         joined = fought = victory = recorded = leaveRoom = false;
         reportedListening = false;
         battleId = null;
-        joinedAt = 0;
+        lastJoinTap = 0;
         roomWait.Reset();
         squad.Reset();
         battleReader.Reset();

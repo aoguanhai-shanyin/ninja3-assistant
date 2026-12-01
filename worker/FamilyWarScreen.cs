@@ -7,8 +7,11 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
     private readonly Mat back = Load(assets, "list-back"), flag = Load(assets, "list-flag"),
         group = Load(assets, "all-join"), enter = Load(assets, "enter"),
         chest = Load(assets, "battle-chest"), remaining = Load(assets, "remaining"),
-        empty = Load(assets, "empty-slot"), gray = new(), matches = new();
+        empty = Load(assets, "empty-slot"), preparation = Load(assets, "preparation"),
+        singleFormat = Load(assets, "single-format"), lockTitle = Load(assets, "lock-title"),
+        lockWindow = Load(assets, "lock-window"), joinSlot = Load(assets, "join-slot"), gray = new(), matches = new();
     private Mat current = null!;
+    private static readonly Rect LockSeconds = new(695, 168, 77, 38);
 
     internal static bool Yellow(Mat rgba, int x, int y)
     {
@@ -22,9 +25,11 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         current = rgba;
         Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
         return WeekendVision.Share(rgba, new(1163, 640, 67, 32), static p => p.Item0 > 170, step: 2) > .28 &&
-            Find(back, new(22, 18, 97, 83), .84) is not null &&
-            Find(flag, new(1146, 618, 104, 68), .84) is not null;
+            HasListChrome();
     }
+
+    internal bool HasListChrome() => Find(back, new(22, 18, 97, 83), .84) is not null &&
+        Find(flag, new(1146, 618, 104, 68), .84) is not null;
 
     internal ScreenPoint? GroupEntry()
     {
@@ -35,12 +40,50 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         return button is { } at && Yellow(current, at.X + 82, at.Y) ? at : null;
     }
 
-    internal ScreenPoint? PreparationEntry(int phaseY, bool single)
+    internal (ScreenPoint Button, int Slots)? VacantPreparation()
+    {
+        // A frame can show the preparation label of two adjacent rows.
+        return InSection(new(438, 20, 134, 235)) ?? InSection(new(438, 230, 134, 260));
+
+        (ScreenPoint Button, int Slots)? InSection(Rect area)
+        {
+            if (Find(preparation, area, .88) is not { } label) return null;
+            bool single = Find(singleFormat, new(560, label.Y + 37, 167, 93), .88) is not null;
+            return PreparationEntry(label.Y, single) is { } button ? (button, single ? 1 : 3) : null;
+        }
+    }
+
+    private ScreenPoint? PreparationEntry(int phaseY, bool single)
     {
         if (!AllSlotsVacant(phaseY + 83, single ? [385] : [304, 384, 464])) return null;
         int top = phaseY + 185;
         var button = Find(enter, new(567, top, 146, Math.Min(682 - top, 66)), .81);
         return button is { } at && Yellow(current, at.X + 82, at.Y) ? at : null;
+    }
+
+    internal ScreenPoint? FillVacancy(int slots)
+    {
+        if (slots is not (1 or 3) || lockWindow.Empty() ||
+            Find(lockTitle, new(440, 159, 188, 60), .95) is null) return null;
+        using var digits = new Mat(gray, LockSeconds);
+        Cv2.MatchTemplate(lockWindow, digits, matches, TemplateMatchModes.CCoeffNormed);
+        bool inWindow = false;
+        for (int x = 0, width = matches.Width; x < width; x += LockSeconds.Width)
+            inWindow |= matches.At<float>(0, x) >= .97f;
+        if (!inWindow) return null;
+
+        if (slots == 1) return EmptyCard(new(25, 275, 550, 290));
+        return EmptyCard(new(60, 420, 108, 44)) is { } left &&
+            EmptyCard(new(250, 440, 111, 54)) is not null &&
+            EmptyCard(new(440, 460, 112, 55)) is not null ? left : null;
+
+        ScreenPoint? EmptyCard(Rect area)
+        {
+            if (Find(joinSlot, area, .87) is not { } at) return null;
+            var background = current.At<Vec4b>(at.Y + 16, at.X);
+            return background.Item2 - background.Item0 > 30 &&
+                background.Item2 - background.Item1 > 18 ? at : null;
+        }
     }
 
     internal ScreenPoint? BattlefieldChest()
@@ -54,7 +97,7 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
 
     internal bool AllSlotsVacant(int centerY, params int[] centers) => centers.All(x =>
     {
-        if (Find(empty, new(x - 19, centerY - 24, 38, 48), .92) is not { } at) return false;
+        if (Find(empty, new(x - 30, centerY - 24, 60, 48), .92) is not { } at) return false;
         return WeekendVision.Share(current, new(at.X - 9, at.Y - 14, 18, 28),
             static p => WeekendVision.Minimum(p) > 225) > .16;
     });
@@ -74,6 +117,8 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
 
     public void Dispose()
     {
-        foreach (var mat in new[] { back, flag, group, enter, chest, remaining, empty, gray, matches }) mat.Dispose();
+        foreach (var mat in new[] { back, flag, group, enter, chest, remaining, empty, preparation, singleFormat,
+                     lockTitle, lockWindow, joinSlot, gray, matches })
+            mat.Dispose();
     }
 }

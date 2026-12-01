@@ -5,7 +5,7 @@ namespace Ninja3Worker;
 internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAndCollect, bool autoFill,
     Action<string> status) : IFramePolicy, IDisposable
 {
-    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true);
+    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, teamInviteButtons: true);
     private readonly FamilyWarScreen war = new(assets);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -18,6 +18,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
     private static readonly Rect GroupTitle = new(565, 98, 165, 57), Footer = new(520, 601, 525, 118);
 
     public Task Completion => completion.Task;
+    public CaptureContext CaptureMode => groupInProgress ? CaptureContext.Combat : CaptureContext.Work;
     public string CompletionStatus { get; private set; } = "";
 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels) => GameScreenReader.CopyUpright(pixels, rgba);
@@ -36,6 +37,19 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if (now - progressAt >= Qpc.Milliseconds(45_000))
             throw new TimeoutException("未确认家族战入口或当前阶段，稍后重新检查，不记录为已完成。");
 
+        if (navigation.DeclineTeamInvitation(rgba) is { } decline)
+        {
+            request = null;
+            Tap(decline);
+            return;
+        }
+        if (navigation.ReadLoginHome(rgba, allowDailyVariant: true))
+        {
+            request = null;
+            if (returning) completion.TrySetResult();
+            else Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenFamilyHall));
+            return;
+        }
         inList = war.ReadList(rgba);
         if (inList)
         {
@@ -52,6 +66,22 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 submittedAt = now;
                 return;
             }
+            if (autoFill && pendingChest is null && now >= nextRoom &&
+                war.VacantPreparation() is { } room && Tap(room.Button, 400))
+            {
+                request = null;
+                watchingRoom = true;
+                expectedSlots = room.Slots;
+                fillSent = false;
+                status("家族战 · 正在检查空战场的人选锁定倒计时。");
+                return;
+            }
+        }
+        else if (autoFill && watchingRoom && !fillSent && Tap(war.FillVacancy(expectedSlots), 430))
+        {
+            fillSent = true;
+            status("家族战 · 最后 5 秒检测到我方无人，已点击空位，等待游戏确认。");
+            return;
         }
         if (pendingChest is not null && now - submittedAt > Qpc.Milliseconds(3_000)) pendingChest = null;
 
@@ -61,7 +91,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         {
             request = null;
             if (result.Error is { } error) throw new InvalidOperationException("读取家族战失败。", error);
-            if (Act(result.Words, result.Frame.CapturedAt)) return;
+            if (Act(result.Words)) return;
         }
         if (request is { } sent && ocr.RequestExpired(sent, now, 1250)) request = null;
         if (request is null)
@@ -71,13 +101,11 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             request = frame;
         }
 
-        bool Act(OcrQueue.Word[] words, long observedAt)
+        bool Act(OcrQueue.Word[] words)
         {
             OcrLabels.Hit? Find(string pattern, Rect area) => OcrLabels.FindStable(words, evidence, bgra, pattern, area);
-            if (Find("同意", new(670, 480, 315, 101)) is not null &&
-                Tap(Find("^拒绝$", new(320, 482, 304, 100))?.Center)) return true;
-            if (ActInWar(words, frame, touch, now, observedAt, Tap)) return true;
-            if (navigation.ReadLoginHome(rgba) || WeekendRotation.IsHome(words, evidence, bgra))
+            if (ActInWar(words, frame, touch, now, Tap)) return true;
+            if (WeekendRotation.IsHome(words, evidence, bgra))
             {
                 if (returning) { completion.TrySetResult(); return true; }
                 return Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenFamilyHall));
@@ -110,32 +138,36 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         }
     }
 
-    private bool ActInWar(OcrQueue.Word[] words, FrameStamp frame, TouchLoop touch, long now, long observedAt,
+    private bool ActInWar(OcrQueue.Word[] words, FrameStamp frame, TouchLoop touch, long now,
         Func<ScreenPoint?, int, bool> tap)
     {
         OcrLabels.Hit? Find(string pattern, Rect area) => OcrLabels.FindStable(words, evidence, bgra, pattern, area);
         bool YellowTap(OcrLabels.Hit? hit, int wait = 480) => hit is { } h &&
             FamilyWarScreen.Yellow(rgba, h.Bounds.Right + 20, h.Center.Y) && tap(h.Center, wait);
 
-        if (pendingChest is { } kind &&
-            Find("胜利奖励|失败奖励|战败奖励|参与奖励|家族战奖励|恭喜获得|获得奖励", new(460, 52, 360, 136)) is not null &&
+        Rect rewardTitle = new(460, 52, 360, 136);
+        bool knownReward = playAndCollect &&
+            Find("胜利奖励|失败奖励|战败奖励|参与奖励|家族战奖励", rewardTitle) is not null;
+        string? kind = pendingChest;
+        if ((kind is not null ? knownReward || Find("恭喜获得|获得奖励", rewardTitle) is not null :
+                !inList && knownReward && war.HasListChrome()) &&
             YellowTap(Find("确定|领取", new(580, 606, 143, 82))))
         {
             if (kind == "战场") chestCount++;
             if (kind == "参与") participationClaimed = true;
             if (kind == "结束") endClaimed = true;
             pendingChest = null;
-            status($"家族战 · 已确认领取{kind}箱子。");
+            status(kind is null ? "家族战 · 已确认遗留的奖励弹窗，继续检查。" : $"家族战 · 已确认领取{kind}箱子。");
             return true;
         }
-        if (groupInProgress && Find("挑战结束", new(495, 57, 302, 100)) is not null &&
+        if (Find("挑战结束", new(495, 57, 302, 100)) is not null &&
             Find("本局贡献", new(512, 233, 255, 91)) is not null &&
             Find("点击任意位置继续", new(500, 605, 283, 91)) is not null)
         {
             if (!tap(new(640, 642), 800)) return false;
             return true;
         }
-        if (groupInProgress && Find("收集金币|切西瓜", new(523, 7, 233, 82)) is not null)
+        if (groupInProgress && Find("收集金币|切西瓜|消灭河豚", new(523, 7, 233, 82)) is not null)
         {
             progressAt = now;
             return true;
@@ -188,22 +220,6 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 progressAt = now;
                 if (Find("终极头目战|王牌对战", new(510, 99, 247, 55)) is not null) expectedSlots = 1;
                 else if (Find("先锋战|副将战|主将战", new(510, 99, 247, 55)) is not null) expectedSlots = 3;
-                var timer = Find(@"(?:[0-9]{1,2}(?:分钟?|[:：]))?[0-9]{1,2}秒", new(654, 160, 172, 54));
-                var vacancy = OcrLabels.Find(words, "点击加入", new(68, 232, 493, 370))
-                    .Where(hit => OcrLabels.SameGlyphs(evidence, bgra, hit.Bounds))
-                    .Where(hit =>
-                    {
-                        var p = rgba.At<Vec4b>(hit.Center.Y + 16, hit.Center.X);
-                        return p.Item2 - p.Item0 > 30 && p.Item2 - p.Item1 > 18;
-                    }).ToArray();
-                if (now - observedAt < Qpc.Milliseconds(850) && timer is { } reading && FamilyWarSchedule.CanFill(autoFill,
-                        FamilyWarSchedule.ReadCountdown(reading.Text),
-                        expectedSlots > 0 && vacancy.Length == expectedSlots, fillSent) &&
-                    tap(vacancy[0].Center, 430))
-                {
-                    fillSent = true;
-                    status("家族战 · 最后 5 秒检测到我方无人，已点击空位，等待游戏确认。");
-                }
                 return true;
             }
             if (watchingRoom && Find("人选锁定|距离战斗开始还有", new(418, 157, 436, 250)) is not null)
@@ -258,23 +274,6 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             Find("查看战报", new(520, last.Center.Y + 123, 237, Math.Min(201, 704 - last.Center.Y - 123))) is not null)
             return Finish();
 
-        if (autoFill && now >= nextRoom)
-        {
-            foreach (var phase in OcrLabels.Find(words, "准备阶段", new(417, 21, 166, 468)))
-            {
-                int y = phase.Center.Y;
-                if (!OcrLabels.SameGlyphs(evidence, bgra, phase.Bounds, dark: true)) continue;
-                var format = Find("([13])[VvＶ]\\1", new(528, y + 30, 240, 104));
-                if (format is null) continue;
-                bool single = format.Value.Text[0] == '1';
-                if (!tap(war.PreparationEntry(y, single), 400)) continue;
-                watchingRoom = true;
-                expectedSlots = single ? 1 : 3;
-                fillSent = false;
-                status("家族战 · 正在检查空战场的人选锁定倒计时。");
-                return true;
-            }
-        }
         if (pendingChest is not null) return true;
 
         var upHint = Find("上方有战场正在进行", new(805, 10, 320, 110));

@@ -4,10 +4,11 @@ using System.Globalization;
 using System.Text.Json.Serialization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Ninja3.MuMu;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -19,6 +20,7 @@ public sealed partial class MainWindow : Window
     private static readonly string[] BountyGrades = ["D", "C", "B", "A"];
     private static readonly string[] DailyTasksAddedInV1 = ["pet_feed", "arena_reward", "landlady_quiz"];
     private const int DailyTasksVersion = 4;
+    private const int DefaultWorkFps = 1, DefaultRegionalWatchFps = 20, DefaultCombatFps = 60;
     private static string WorkerExecutable => Path.Combine(AppContext.BaseDirectory, "worker", "Ninja3Worker.exe");
     private readonly string _settingsPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -29,6 +31,9 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<string, WorkerSession> _sessions = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Settings> _profiles = new(StringComparer.OrdinalIgnoreCase);
     private Settings _defaults = new();
+    private AssistantPanel? _activePanel;
+    private int _nextPanelNumber = 1;
+    private bool _restoringPanelLayout;
     private InstanceOption? _selectedInstance;
     private WorkerSession? SelectedSession => _selectedInstance?.Session;
     private bool AnyWorker => _sessions.Values.Any(session => session.Process is not null);
@@ -37,9 +42,6 @@ public sealed partial class MainWindow : Window
     private bool _updatingInstances;
     private bool? _compactLayout;
     private int _restoredCount;
-    private int? _savedIndex;
-    private string? _savedName;
-    private string? _savedFolder;
     private string? _scannedFolder;
 
     private sealed record Settings
@@ -48,6 +50,9 @@ public sealed partial class MainWindow : Window
         public int? Index { get; set; }
         public string? InstanceName { get; set; }
         public int JoinIntervalMs { get; set; } = 30;
+        public int WorkFps { get; set; } = DefaultWorkFps;
+        public int RegionalWatchFps { get; set; } = DefaultRegionalWatchFps;
+        public int CombatFps { get; set; } = DefaultCombatFps;
         public bool ActivityEnabled { get; set; }
         public string ActivityMode { get; set; } = "daily";
         public bool WeekendEnabled { get; set; }
@@ -77,6 +82,7 @@ public sealed partial class MainWindow : Window
         public string BountyGrade { get; set; } = "D";
         public int BountySquad { get; set; }
         public bool BountyActiveInvite { get; set; } = true;
+        public string BountyAltName { get; set; } = "";
         public bool BountyPassiveInvite { get; set; } = true;
         public string PetFeedReward { get; set; } = "exp";
         public bool CloseToTray { get; set; } = true;
@@ -85,10 +91,16 @@ public sealed partial class MainWindow : Window
         public Dictionary<string, Settings>? InstanceProfiles { get; set; }
     }
 
-    private sealed record SettingsDocument(int Version, Settings Settings);
+    private sealed record SettingsDocument(int Version, Settings Settings)
+    {
+        public PanelLayout? PanelLayout { get; init; }
+    }
+    private sealed record PanelLayout(PanelDefinition[] Panels, int? ActivePanel);
+    private sealed record PanelDefinition(int Number, string Title, string? InstanceKey);
     private sealed record ControlCommand(string command);
 
     [JsonSerializable(typeof(SettingsDocument))]
+    [JsonSerializable(typeof(PanelLayout))]
     [JsonSerializable(typeof(ControlCommand))]
     private partial class AssistantJson : JsonSerializerContext
     {
@@ -124,6 +136,14 @@ public sealed partial class MainWindow : Window
         public required WorkerSession Session { get; init; }
         public void Refresh() => Content = $"{InstanceName}  ·  #{Index}  ·  {(Session.Process is not null
             ? Session.State : Started ? "模拟器已启动" : "模拟器未启动")}";
+    }
+
+    private sealed partial class AssistantPanel : ListViewItem
+    {
+        public required int Number { get; init; }
+        public required string Title { get; set; }
+        public TextBlock Label { get; } = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+        public string? InstanceKey { get; set; }
     }
 
     public MainWindow()
@@ -169,6 +189,7 @@ public sealed partial class MainWindow : Window
     private void LoadSettings()
     {
         var settings = new Settings();
+        PanelLayout? panelLayout = null;
         try
         {
             if (File.Exists(_settingsPath))
@@ -178,27 +199,33 @@ public sealed partial class MainWindow : Window
                 if (saved is not { Version: 2, Settings: { } profile })
                     throw new JsonException("无法读取当前设置版本。");
                 settings = profile;
+                panelLayout = saved.PanelLayout;
             }
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
         {
             AddLog("设置读取失败，已使用默认值：" + error.Message);
         }
-        _defaults = settings with { InstanceProfiles = null, AbyssPaidRelayDate = null };
+        _defaults = settings with
+        {
+            InstanceProfiles = null, AbyssPaidRelayDate = null,
+            WorkFps = DefaultWorkFps, RegionalWatchFps = DefaultRegionalWatchFps, CombatFps = DefaultCombatFps
+        };
         if (settings.InstanceProfiles is not null)
             foreach (var (key, profile) in settings.InstanceProfiles)
                 _profiles[key] = profile;
         FolderBox.Text = settings.Folder;
         LoadCloseBehaviorSettings(settings);
-        _savedIndex = settings.Index;
-        _savedName = settings.InstanceName;
-        _savedFolder = settings.Folder;
         ApplyOptions(settings);
+        RestorePanelLayout(panelLayout);
     }
 
     private void ApplyOptions(Settings settings)
     {
         JoinIntervalBox.Value = settings.JoinIntervalMs is >= 20 and <= 1000 ? settings.JoinIntervalMs : 30;
+        WorkFpsBox.Value = CaptureFpsOrDefault(settings.WorkFps, DefaultWorkFps);
+        RegionalWatchFpsBox.Value = CaptureFpsOrDefault(settings.RegionalWatchFps, DefaultRegionalWatchFps);
+        CombatFpsBox.Value = CaptureFpsOrDefault(settings.CombatFps, DefaultCombatFps);
         ActivityEnabledSwitch.IsOn = settings.ActivityEnabled;
         ActivityModeBox.SelectedIndex = settings.ActivityMode == "continuous" ? 1 : 0;
         ActivityModeBox.IsEnabled = settings.ActivityEnabled;
@@ -247,6 +274,7 @@ public sealed partial class MainWindow : Window
         BountyGradeSlider.Value = Math.Max(0, Array.IndexOf(BountyGrades, settings.BountyGrade));
         BountySquadBox.SelectedIndex = settings.BountySquad is >= 0 and <= 20 ? settings.BountySquad : 0;
         BountyActiveInviteOption.IsChecked = settings.BountyActiveInvite;
+        BountyAltNameBox.Text = settings.BountyAltName ?? "";
         BountyPassiveInviteOption.IsChecked = settings.BountyPassiveInvite;
         UpdateBountyOptions();
         PetFeedRewardBox.SelectedItem = PetFeedRewardBox.Items.OfType<ComboBoxItem>()
@@ -262,7 +290,7 @@ public sealed partial class MainWindow : Window
             ShowMessage("MuMu 目录不存在，请先在设备设置中选择正确目录。");
             return false;
         }
-        if (InstanceBox.SelectedItem is not InstanceOption instance)
+        if (_selectedInstance is not { } instance)
         {
             ScanText.Text = "请先选择一个 MuMu 实例。";
             ShowMessage(ScanText.Text);
@@ -279,6 +307,12 @@ public sealed partial class MainWindow : Window
             ShowMessage("抢队连点间隔请输入 20 到 1000 之间的整数毫秒。");
             return false;
         }
+        if (!ValidCaptureFps(WorkFpsBox.Value) || !ValidCaptureFps(RegionalWatchFpsBox.Value) ||
+            !ValidCaptureFps(CombatFpsBox.Value))
+        {
+            ShowMessage("采集帧率请输入 1 到 60 之间的整数。");
+            return false;
+        }
         if (FamilyAbyssEnabledSwitch.IsOn && (!ValidAbyssValue(AbyssCardFloorBox) || !ValidAbyssValue(AbyssPercentValueBox)))
         {
             ShowMessage("请在家族深渊中输入大于零的整数层数或次数。");
@@ -290,6 +324,9 @@ public sealed partial class MainWindow : Window
 
     private bool ValidJoinInterval() => JoinIntervalBox.Value is >= 20 and <= 1000 &&
         JoinIntervalBox.Value == Math.Truncate(JoinIntervalBox.Value);
+
+    private static bool ValidCaptureFps(double value) => value is >= 1 and <= 60 && value == Math.Truncate(value);
+    private static int CaptureFpsOrDefault(double value, int fallback) => ValidCaptureFps(value) ? (int)value : fallback;
 
     private static bool ValidAbyssValue(NumberBox box) =>
         box.Value is >= 1 and <= int.MaxValue && box.Value == Math.Truncate(box.Value);
@@ -325,6 +362,9 @@ public sealed partial class MainWindow : Window
         ApplyAbyssPaidRelayDate(SelectedAbyssPaidRelayDate());
         settings.AbyssPaidRelayDate = SelectedAbyssPaidRelayDate();
         var prior = _profiles.GetValueOrDefault(instance.Key, _defaults);
+        settings.WorkFps = CaptureFpsOrDefault(WorkFpsBox.Value, prior.WorkFps);
+        settings.RegionalWatchFps = CaptureFpsOrDefault(RegionalWatchFpsBox.Value, prior.RegionalWatchFps);
+        settings.CombatFps = CaptureFpsOrDefault(CombatFpsBox.Value, prior.CombatFps);
         settings.AbyssCardFloor = ValidAbyssValue(AbyssCardFloorBox) ? (int)AbyssCardFloorBox.Value : prior.AbyssCardFloor;
         settings.AbyssPercentMode = (AbyssPercentModeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "remaining";
         settings.AbyssPercentValue = ValidAbyssValue(AbyssPercentValueBox) ? (int)AbyssPercentValueBox.Value : prior.AbyssPercentValue;
@@ -336,6 +376,7 @@ public sealed partial class MainWindow : Window
         settings.BountyGrade = BountyGrades[(int)Math.Round(BountyGradeSlider.Value)];
         settings.BountySquad = Math.Max(0, BountySquadBox.SelectedIndex);
         settings.BountyActiveInvite = BountyActiveInviteOption.IsChecked == true;
+        settings.BountyAltName = BountyAltNameBox.Text.Trim();
         settings.BountyPassiveInvite = BountyPassiveInviteOption.IsChecked == true;
         settings.PetFeedReward = (PetFeedRewardBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "exp";
         settings.CloseToTray = _closeToTray;
@@ -347,20 +388,45 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
-            string temp = _settingsPath + ".tmp";
             if (_selectedInstance is not null) _profiles[_selectedInstance.Key] = settings;
             Settings profile = settings with { InstanceProfiles = _profiles, AbyssPaidRelayDate = null };
-            File.WriteAllText(temp, JsonSerializer.Serialize(new SettingsDocument(2, profile), AssistantJson.Indented.SettingsDocument));
-            File.Move(temp, _settingsPath, true);
-            _savedIndex = settings.Index;
-            _savedName = settings.InstanceName;
-            _savedFolder = settings.Folder;
+            var document = new SettingsDocument(2, profile) { PanelLayout = ReadPanelLayout() };
+            WriteSettingsDocument(JsonSerializer.Serialize(document, AssistantJson.Indented.SettingsDocument));
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             ShowMessage("保存设置失败：" + error.Message);
+            return false;
+        }
+    }
+
+    private void WriteSettingsDocument(string document)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_settingsPath)!);
+        string temp = _settingsPath + ".tmp";
+        File.WriteAllText(temp, document);
+        File.Move(temp, _settingsPath, true);
+    }
+
+    private bool UpdateSettingsDocument(Action<JsonObject, JsonObject> update, string failure)
+    {
+        try
+        {
+            var document = File.Exists(_settingsPath)
+                ? JsonNode.Parse(File.ReadAllText(_settingsPath)) as JsonObject
+                    ?? throw new JsonException("设置内容不是对象。")
+                : new JsonObject { ["Version"] = 2, ["Settings"] = new JsonObject() };
+            if (document["Settings"] is not JsonObject settings || document["Version"] is not JsonValue version ||
+                !version.TryGetValue<int>(out int value) || value != 2)
+                throw new JsonException("无法读取当前设置版本。");
+            update(document, settings);
+            WriteSettingsDocument(document.ToJsonString(AssistantJson.Indented.Options));
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            ShowMessage(failure + "：" + error.Message);
             return false;
         }
     }
@@ -386,8 +452,8 @@ public sealed partial class MainWindow : Window
         Sidebar.Padding = compact ? new Thickness(10, 18, 10, 18) : new Thickness(20, 26, 20, 26);
         var visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         BrandText.Visibility = NavHeading.Visibility = SidebarFooter.Visibility = visibility;
-        TaskNavLabel.Visibility = SettingsNavLabel.Visibility = SquadNavLabel.Visibility = visibility;
-        foreach (var button in new[] { TaskNav, SettingsNav, SquadNav })
+        AddPanelLabel.Visibility = SettingsNavLabel.Visibility = visibility;
+        foreach (var button in new ContentControl[] { AddPanelButton, SettingsNav })
         {
             button.Padding = new Thickness(compact ? 0 : 14, 10, compact ? 0 : 14, 10);
             button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
@@ -396,18 +462,55 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(GameWindowActions, compact ? 0 : 1);
         Grid.SetRow(GameWindowActions, compact ? 1 : 0);
         GameWindowActions.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
-        TaskContent.Padding = SettingsContent.Padding = SquadContent.Padding = compact
+        TaskContent.Padding = SettingsContent.Padding = compact
             ? new Thickness(16, 18, 16, 18) : new Thickness(34, 30, 34, 30);
+        RefreshPanelLabels();
     }
 
     private void Instance_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_updatingInstances) SelectInstance(InstanceBox.SelectedItem as InstanceOption);
+        if (_updatingInstances || _activePanel is null) return;
+        string? folder = null;
+        if (InstanceBox.SelectedItem is InstanceOption { IsEnabled: true } instance &&
+            !StringComparer.OrdinalIgnoreCase.Equals(_activePanel.InstanceKey, instance.Key))
+        {
+            _activePanel.InstanceKey = instance.Key;
+            folder = instance.Folder;
+        }
+        RefreshPanelBinding();
+        if (folder is not null) SavePanelLayout(folder);
+    }
+
+    private void RefreshPanelBinding()
+    {
+        var panels = AssistantPanels.Items.OfType<AssistantPanel>();
+        var instances = InstanceBox.Items.OfType<InstanceOption>();
+        _updatingInstances = true;
+        foreach (var instance in instances)
+            instance.IsEnabled = !panels.Any(panel => panel != _activePanel &&
+                StringComparer.OrdinalIgnoreCase.Equals(panel.InstanceKey, instance.Key));
+        InstanceBox.SelectedItem = instances.FirstOrDefault(instance =>
+            StringComparer.OrdinalIgnoreCase.Equals(instance.Key, _activePanel?.InstanceKey));
+        _updatingInstances = false;
+        RefreshPanelLabels();
+        SelectInstance(InstanceBox.SelectedItem as InstanceOption);
+    }
+
+    private void RefreshPanelLabels()
+    {
+        foreach (var panel in AssistantPanels.Items.OfType<AssistantPanel>())
+        {
+            var instance = InstanceBox.Items.OfType<InstanceOption>().FirstOrDefault(item =>
+                StringComparer.OrdinalIgnoreCase.Equals(item.Key, panel.InstanceKey));
+            string label = instance is null ? panel.Title : $"{panel.Title} · #{instance.Index}";
+            panel.Label.Text = _compactLayout == true ? panel.Number.ToString() : label;
+            ToolTipService.SetToolTip(panel, instance is null ? panel.Title : $"{label} {instance.InstanceName}");
+        }
     }
 
     private void SelectInstance(InstanceOption? instance)
     {
-        if (_selectedInstance?.Key != instance?.Key)
+        if (!StringComparer.OrdinalIgnoreCase.Equals(_selectedInstance?.Key, instance?.Key))
         {
             if (_selectedInstance is { } previous)
                 _profiles[previous.Key] = ReadOptions(previous);
@@ -424,7 +527,7 @@ public sealed partial class MainWindow : Window
             instance.Session.Completed = _restoredCount;
             _restoredCount = 0;
         }
-        SettingsInstanceText.Text = SquadInstanceText.Text = instance is null ? "尚未选择实例" : $"{instance.InstanceName}（#{instance.Index}）";
+        SettingsInstanceText.Text = instance is null ? "尚未选择实例" : $"{instance.InstanceName}（#{instance.Index}）";
         RenderSelectedSession();
         UpdateControls();
     }
@@ -435,12 +538,7 @@ public sealed partial class MainWindow : Window
     {
         if (_exiting || _scanning) return;
         string folder = FolderBox.Text.Trim();
-        var previous = InstanceBox.SelectedItem as InstanceOption;
         bool sameFolder = string.Equals(folder, _scannedFolder, StringComparison.OrdinalIgnoreCase);
-        int? preferredIndex = sameFolder ? previous?.Index ?? _savedIndex :
-            string.Equals(folder, _savedFolder, StringComparison.OrdinalIgnoreCase) ? _savedIndex : null;
-        string? preferredName = sameFolder ? previous?.InstanceName ?? _savedName :
-            string.Equals(folder, _savedFolder, StringComparison.OrdinalIgnoreCase) ? _savedName : null;
         _scanning = true;
         UpdateControls();
         ScanText.Text = "正在扫描 MuMu 多开实例…";
@@ -464,6 +562,12 @@ public sealed partial class MainWindow : Window
                     Folder = folder, Key = key, Index = index, InstanceName = name, Started = started, Session = session
                 });
             }
+            int detectedCount = instances.Count;
+            int runningCount = instances.Count(item => item.Started);
+            // A running session must remain reachable even if MuMu temporarily omits its instance.
+            instances.AddRange(InstanceBox.Items.OfType<InstanceOption>().Where(item =>
+                item.Session.Process is not null && !instances.Any(found =>
+                    StringComparer.OrdinalIgnoreCase.Equals(found.Key, item.Key))));
             instances.Sort((a, b) => a.Index.CompareTo(b.Index));
             _scannedFolder = folder;
             _updatingInstances = true;
@@ -473,15 +577,9 @@ public sealed partial class MainWindow : Window
                 instance.Refresh();
                 InstanceBox.Items.Add(instance);
             }
-            InstanceBox.SelectedItem = instances.FirstOrDefault(item => item.Index == preferredIndex &&
-                (sameFolder || preferredName is null || item.InstanceName == preferredName)) ??
-                instances.FirstOrDefault(item => item.Started) ?? instances.FirstOrDefault();
-            _updatingInstances = false;
-            SelectInstance(InstanceBox.SelectedItem as InstanceOption);
-            int runningCount = instances.Count(item => item.Started);
-            ScanText.Text = instances.Count == 0 ? "未发现模拟器实例，请先在 MuMu 多开器中创建。" :
-                $"已发现 {instances.Count} 个实例，其中 {runningCount} 个运行中。" +
-                (InstanceBox.SelectedItem is null ? "请选择要控制的实例。" : "");
+            RefreshPanelBinding();
+            ScanText.Text = detectedCount == 0 ? "未发现模拟器实例，请先在 MuMu 多开器中创建。" :
+                $"已发现 {detectedCount} 个实例，其中 {runningCount} 个运行中。";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or
                                       InvalidOperationException or OperationCanceledException or TimeoutException or Win32Exception)
@@ -489,7 +587,9 @@ public sealed partial class MainWindow : Window
             if (!sameFolder && !AnyWorker)
             {
                 _scannedFolder = null;
+                _updatingInstances = true;
                 InstanceBox.Items.Clear();
+                RefreshPanelBinding();
             }
             ScanText.Text = "扫描失败：" + error.Message;
             AddLog(ScanText.Text);
@@ -587,6 +687,15 @@ public sealed partial class MainWindow : Window
             info.ArgumentList.Add(settings.Index!.Value.ToString());
             info.ArgumentList.Add("--join-interval-ms");
             info.ArgumentList.Add(settings.JoinIntervalMs.ToString());
+            if (mode == "run")
+            {
+                info.ArgumentList.Add("--work-fps");
+                info.ArgumentList.Add(settings.WorkFps.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--regional-watch-fps");
+                info.ArgumentList.Add(settings.RegionalWatchFps.ToString(CultureInfo.InvariantCulture));
+                info.ArgumentList.Add("--combat-fps");
+                info.ArgumentList.Add(settings.CombatFps.ToString(CultureInfo.InvariantCulture));
+            }
             if (mode == "run" && settings.BountySquad > 0)
             {
                 info.ArgumentList.Add("--bounty-squad");
@@ -648,6 +757,11 @@ public sealed partial class MainWindow : Window
                 if (regularBounty || settings.DailyTasks.Contains("bounty_s"))
                 {
                     if (!settings.BountyActiveInvite) info.ArgumentList.Add("--no-bounty-active-invite");
+                    else if (!string.IsNullOrWhiteSpace(settings.BountyAltName))
+                    {
+                        info.ArgumentList.Add("--bounty-alt-name");
+                        info.ArgumentList.Add(settings.BountyAltName);
+                    }
                     if (!settings.BountyPassiveInvite) info.ArgumentList.Add("--no-bounty-passive-invite");
                 }
                 if (settings.DailyTasks.Contains("pet_feed"))
@@ -871,8 +985,9 @@ public sealed partial class MainWindow : Window
     {
         var session = SelectedSession;
         bool debug = session?.Mode == "hayabusa-debug";
-        StatusText.Text = debug && session!.Process is not null
-            ? "当前实例正在使用场景调试。" : session?.Status ?? "请先选择一个 MuMu 实例。";
+        StatusText.Text = debug && session!.Process is not null ? "当前实例正在使用场景调试。" :
+            session?.Status ?? (_activePanel?.InstanceKey is null ? "请先选择一个 MuMu 实例。" :
+                "已绑定的 MuMu 实例暂未找到，可刷新或重新选择。");
         DebugStatusText.Text = debug ? session!.Status : "调试只观察当前场景，最长 10 分钟。";
         StatusBadge.Text = "●  " + (session?.State ?? "未运行");
         DeviceText.Text = session?.Device ?? "识别设备：尚未检测";
@@ -889,15 +1004,21 @@ public sealed partial class MainWindow : Window
         bool available = !_exiting && !_scanning && !_changingGameWindow;
         bool editable = available && session is { Process: null };
         bool controllable = !_exiting && session is { Process: not null, Stopping: false, CommandPending: false };
-        StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = SaveButton.IsEnabled = editable;
+        StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = editable;
+        SaveButton.IsEnabled = editable || (available && session is null);
         BountySquadBox.IsEnabled = SquadSaveButton.IsEnabled = editable;
         PauseButton.IsEnabled = StopButton.IsEnabled = controllable && session?.Mode == "run";
         DebugPauseButton.IsEnabled = DebugStopButton.IsEnabled = controllable && session?.Mode == "hayabusa-debug";
         FolderButton.IsEnabled = FolderBox.IsEnabled = available && !AnyWorker;
-        InstanceBox.IsEnabled = ScanButton.IsEnabled = RefreshInstancesButton.IsEnabled = available;
+        AssistantPanels.IsEnabled = AddPanelButton.IsEnabled = SettingsNav.IsEnabled = available;
+        RenamePanelButton.IsEnabled = !_exiting;
+        RemovePanelButton.IsEnabled = InstanceBox.IsEnabled = available && session?.Process is null;
+        ScanButton.IsEnabled = RefreshInstancesButton.IsEnabled = available;
         HideGameWindowButton.IsEnabled = RestoreGameWindowButton.IsEnabled =
             available && session is { WaitingForGameWindow: false };
         JoinIntervalBox.IsEnabled = editable;
+        WorkFpsBox.IsEnabled = RegionalWatchFpsBox.IsEnabled = CombatFpsBox.IsEnabled =
+            CaptureFpsSaveButton.IsEnabled = editable;
         ActivityEnabledSwitch.IsEnabled = WeekendEnabledSwitch.IsEnabled = SameScreenEnabledSwitch.IsEnabled =
             OniEnabledSwitch.IsEnabled = editable;
         XumiEnabledSwitch.IsEnabled = AbyssEnabledSwitch.IsEnabled = DailyEnabledSwitch.IsEnabled = editable;
@@ -907,11 +1028,6 @@ public sealed partial class MainWindow : Window
         UpdateWeekendGoalAvailability(editable);
         ActivityModeBox.IsEnabled = editable && ActivityEnabledSwitch.IsOn;
         DailyOptionsControl.IsEnabled = editable && DailyEnabledSwitch.IsOn;
-
-        int count = _sessions.Values.Count(item => item.Process is not null);
-        int paused = _sessions.Values.Count(item => item.Process is not null && item.Paused);
-        FleetText.Text = count == 0 ? "MuMu 多开" : paused == 0
-            ? $"MuMu 多开 · {count} 个活跃" : $"MuMu 多开 · {count} 个活跃 · {paused} 个已暂停";
     }
 
     private void DailyEnabled_Toggled(object sender, RoutedEventArgs e)
@@ -1087,24 +1203,149 @@ public sealed partial class MainWindow : Window
             await ScanInstancesAsync();
             if (!string.Equals(FolderBox.Text.Trim(), _scannedFolder, StringComparison.OrdinalIgnoreCase)) return;
         }
+        if (ReferenceEquals(sender, SaveButton) && _selectedInstance is null)
+        {
+            var deviceSettings = _defaults with
+            {
+                Folder = FolderBox.Text.Trim(), Index = null, InstanceName = null,
+                CloseToTray = _closeToTray, RememberCloseAction = _rememberCloseAction
+            };
+            if (PersistSettings(deviceSettings)) ScanText.Text = "设备设置已保存。";
+            return;
+        }
         if (TrySettings(out var settings, requireRunning: false) && PersistSettings(settings))
             ShowMessage(ReferenceEquals(sender, AbyssSaveButton) ? "家族深渊设置已保存。" :
-                ReferenceEquals(sender, SquadSaveButton) ? "小队设置已保存。" : "设备设置已保存。");
+                ReferenceEquals(sender, SquadSaveButton) ? "小队设置已保存。" :
+                ReferenceEquals(sender, CaptureFpsSaveButton) ? "采集帧率已保存。" : "设备设置已保存。");
     }
 
-    private void TaskNav_Click(object sender, RoutedEventArgs e) => ShowPage(true);
-    private void SettingsNav_Click(object sender, RoutedEventArgs e) => ShowPage(false);
-    private void SquadNav_Click(object sender, RoutedEventArgs e) => ShowPage(false, squads: true);
-
-    private void ShowPage(bool task, bool squads = false)
+    private void AddPanel_Click(object sender, RoutedEventArgs e)
     {
+        int number = _nextPanelNumber++;
+        var panel = AddPanel(new PanelDefinition(number, $"助手 {number}", null));
+        AssistantPanels.SelectedItem = panel;
+        AssistantPanels.ScrollIntoView(panel);
+    }
+
+    private AssistantPanel AddPanel(PanelDefinition definition)
+    {
+        var panel = new AssistantPanel
+        {
+            Number = definition.Number, Title = definition.Title, InstanceKey = definition.InstanceKey
+        };
+        panel.Content = panel.Label;
+        AutomationProperties.SetName(panel, panel.Title);
+        AutomationProperties.SetAutomationId(panel, $"AssistantPanel{panel.Number}");
+        AssistantPanels.Items.Add(panel);
+        return panel;
+    }
+
+    private void RestorePanelLayout(PanelLayout? layout)
+    {
+        if (layout?.Panels is not { Length: > 0 } panels) return;
+        var usedNumbers = new HashSet<int>();
+        var usedInstances = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _restoringPanelLayout = true;
+        foreach (var definition in panels)
+        {
+            if (definition is not { Number: > 0 and < int.MaxValue } || !usedNumbers.Add(definition.Number)) continue;
+            string title = string.IsNullOrWhiteSpace(definition.Title) ? $"助手 {definition.Number}" : definition.Title;
+            string? key = definition.InstanceKey is { Length: > 0 } instanceKey && usedInstances.Add(instanceKey)
+                ? instanceKey : null;
+            AddPanel(definition with { Title = title, InstanceKey = key });
+            _nextPanelNumber = Math.Max(_nextPanelNumber, definition.Number + 1);
+        }
+        var restored = AssistantPanels.Items.OfType<AssistantPanel>();
+        AssistantPanels.SelectedItem = restored.FirstOrDefault(panel => panel.Number == layout.ActivePanel) ??
+            restored.FirstOrDefault();
+        _restoringPanelLayout = false;
+    }
+
+    private PanelLayout ReadPanelLayout() => new(
+        AssistantPanels.Items.OfType<AssistantPanel>()
+            .Select(panel => new PanelDefinition(panel.Number, panel.Title, panel.InstanceKey)).ToArray(),
+        _activePanel?.Number);
+
+    private void SavePanelLayout(string? folder = null)
+    {
+        if (_restoringPanelLayout) return;
+        UpdateSettingsDocument((document, settings) =>
+        {
+            document[nameof(SettingsDocument.PanelLayout)] = JsonSerializer.SerializeToNode(ReadPanelLayout(), AssistantJson.Indented.PanelLayout);
+            if (folder is not null) settings[nameof(Settings.Folder)] = folder;
+        }, "保存多开面板失败");
+    }
+
+    private async void RenamePanel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_exiting || _activePanel is not { } panel ||
+            Content is not FrameworkElement { XamlRoot: { } root } content) return;
+        var nameBox = new TextBox { Header = "面板名称", Text = panel.Title };
+        AutomationProperties.SetAutomationId(nameBox, "PanelNameBox");
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            RequestedTheme = content.ActualTheme,
+            Title = "重命名面板",
+            Content = nameBox,
+            PrimaryButtonText = "保存",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary
+        };
+        nameBox.Loaded += (_, _) => nameBox.SelectAll();
+        nameBox.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(nameBox.Text);
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary || _exiting) return;
+        panel.Title = nameBox.Text.Trim();
+        AutomationProperties.SetName(panel, panel.Title);
+        PanelTitle.Text = panel.Title;
+        RefreshPanelLabels();
+        SavePanelLayout();
+    }
+
+    private void RemovePanel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activePanel is not { } panel || SelectedSession?.Process is not null) return;
+        int index = AssistantPanels.SelectedIndex;
+        AssistantPanels.Items.Remove(panel);
+        if (AssistantPanels.Items.Count > 0)
+        {
+            AssistantPanels.SelectedIndex = Math.Min(index, AssistantPanels.Items.Count - 1);
+        }
+        else
+        {
+            _activePanel = null;
+            RefreshPanelBinding();
+            ShowPage();
+            SavePanelLayout();
+        }
+    }
+
+    private void Panel_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (AssistantPanels.SelectedItem is not AssistantPanel panel) return;
+        bool changed = !ReferenceEquals(_activePanel, panel);
+        _activePanel = panel;
+        PanelTitle.Text = panel.Title;
+        RefreshPanelBinding();
+        ShowPage();
+        if (changed) SavePanelLayout();
+    }
+
+    private void SettingsNav_Click(object sender, RoutedEventArgs e)
+    {
+        AssistantPanels.SelectedItem = null;
+        ShowPage(settings: true);
+    }
+
+    private void ShowPage(bool settings = false)
+    {
+        bool task = !settings && _activePanel is not null;
+        EmptyPage.Visibility = !settings && !task ? Visibility.Visible : Visibility.Collapsed;
         TaskPage.Visibility = task ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPage.Visibility = !task && !squads ? Visibility.Visible : Visibility.Collapsed;
-        SquadPage.Visibility = squads ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        SettingsNav.IsChecked = settings;
+        RemovePanelButton.Visibility = task ? Visibility.Visible : Visibility.Collapsed;
         if (task) RenderLog(SelectedSession);
-        TaskNav.Background = new SolidColorBrush(task ? Windows.UI.Color.FromArgb(255, 38, 52, 81) : Windows.UI.Color.FromArgb(0, 0, 0, 0));
-        SettingsNav.Background = new SolidColorBrush(!task && !squads ? Windows.UI.Color.FromArgb(255, 38, 52, 81) : Windows.UI.Color.FromArgb(0, 0, 0, 0));
-        SquadNav.Background = new SolidColorBrush(squads ? Windows.UI.Color.FromArgb(255, 38, 52, 81) : Windows.UI.Color.FromArgb(0, 0, 0, 0));
     }
 
     private void ShowMessage(string message, WorkerSession? session = null)

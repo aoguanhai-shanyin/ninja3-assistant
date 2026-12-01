@@ -104,7 +104,10 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
     public static void EnlargeNames(Mat bgra, Mat destination)
     {
         using var names = new Mat(bgra, Names);
-        Cv2.Resize(names, destination, default, NameScale, NameScale, InterpolationFlags.Cubic);
+        // The colored friend-row background made the OCR confuse 黑 with 黒.
+        using var gray = names.CvtColor(ColorConversionCodes.BGRA2GRAY);
+        Cv2.Resize(gray, destination, default, NameScale, NameScale, InterpolationFlags.Cubic);
+        Cv2.CvtColor(destination, destination, ColorConversionCodes.GRAY2BGRA);
     }
 
     public static OcrQueue.Word[] PlaceNames(OcrQueue.Word[] words) => words.Select(w =>
@@ -226,7 +229,7 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
     }
 
     public IEnumerable<Candidate> OnlinePlayers(OcrQueue.Word[] words, Mat evidence,
-        Mat current, GameScreenReader reader, int? firstOfflineRow)
+        Mat current, GameScreenReader reader, int? firstOfflineRow, string? exactName = null)
     {
         if (Tab == BountyRecruitTab.Chat) yield break;
         Rect column = new(1140, 90, 140, 585);
@@ -249,6 +252,7 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
                 center.Y is >= 219 and <= 303 && ToastCoversRoster(current)) continue;
             Rect name = new(910, center.Y - 17, 166, 37);
             string text = string.Concat(words.Where(w => name.Contains(new Point(w.Center.X, w.Center.Y))).Select(w => w.Text));
+            if (exactName is not null && !MatchesExactName(exactName, text)) continue;
             using var crop = new Mat(current, name);
             using var gray = crop.CvtColor(ColorConversionCodes.BGRA2GRAY);
             using var ink = gray.Threshold(160, 255, ThresholdTypes.Binary);
@@ -263,6 +267,9 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
             yield return new(OcrLabels.Compact(text), center, bounds.Width, Thumbnail(glyphs, 64, 16), Thumbnail(portrait, 16, 14), originalGlyphs);
         }
     }
+
+    internal static bool MatchesExactName(string requested, string recognized) =>
+        string.Equals(requested, recognized.Trim().Normalize(), StringComparison.Ordinal);
 }
 
 internal sealed class BountyRoomInvitations

@@ -2,14 +2,18 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss, LandladyQuiz, BattlePass, RegionalBoss, WeekendActivity, CreativeWorkshop, FamilyWar, Mailbox }
+internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss, LandladyQuiz, BattlePass, RegionalBoss, WeekendActivity, CreativeWorkshop, FamilyBoss, FamilyWar, Mailbox }
 internal readonly record struct BountyInvitation(char Grade, BountySocialGoal Source);
 
-internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Func<BountyInvitation, bool>? accepts = null) : IDisposable
+internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Func<BountyInvitation, bool>? accepts = null,
+    Action<string>? invitationStatus = null) : IDisposable
 {
+    internal static readonly Rect InvitationText = new(75, 170, 775, 115);
+    private static readonly Rect InvitationTitle = new(450, 185, 380, 52);
+    private static readonly Rect AbyssInviteTitle = new(430, 170, 415, 70);
     private readonly GameScreenReader reader = new(assets, navigation: true, monthly: true, freeAttempts: true,
         limited: true, friends: true, petPatrol: true, village: true, shops: true, arena: true,
-        bountyBoard: true, reverseBounty: true, dailyBounty: true, intelligence: true);
+        bountyBoard: true, reverseBounty: true, dailyBounty: true, intelligence: true, familyBossRoom: true, workshop: true, weekendOni: true);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
     private readonly Mat evidence = new();
@@ -22,14 +26,16 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private ScreenPoint? back;
     private ScreenPoint? reject;
     private FrameStamp? invitation;
-    private bool invitationSafe;
     private bool chatPanel;
-    private long lastSafeMenu;
+    private bool familyAbyss;
+    private Rect? familyAbyssTitle;
     private long inviteSince;
+    private bool reportedInvite;
     private (BountyInvitation Invite, Task<bool> Pressed, long At)? accepting;
     private GameScene previous;
     private long nextTap;
     public BountyInvitation? AcceptedInvite { get; private set; }
+    public bool HasIncomingInvitation => reject.HasValue || accepting is not null;
     public bool AwaitingKnownPage => back is null && screen.Scene is GameScene.Unknown or GameScene.Battle;
     public bool HasEnteredGame => chatPanel || reject.HasValue || screen.Scene is not (GameScene.Unknown or GameScene.Login or GameScene.NetworkError);
     public bool AtTaskMenu => screen.Is(GameScene.Home) || back.HasValue &&
@@ -46,12 +52,13 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         }
     }
 
-    public bool RecognizeActiveInvitation(FrameStamp frame, ReadOnlySpan<byte> pixels, bool safe)
+    public bool RecognizeActiveInvitation(FrameStamp frame, ReadOnlySpan<byte> pixels, bool familyAbyss = false,
+        bool confirmedButtons = false)
     {
         if (accepts is null) return false;
-        if (safe) lastSafeMenu = frame.CapturedAt;
+        this.familyAbyss = familyAbyss;
         reject = null;
-        if (PresetConfirmation.TeamInviteButtonsVisible(pixels))
+        if (confirmedButtons || PresetConfirmation.TeamInviteButtonsVisible(pixels))
         {
             GameScreenReader.CopyUpright(pixels, rgba);
             reject = reader.DeclineTeamInvitation(rgba);
@@ -61,11 +68,12 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             ResetInvitation();
             return false;
         }
-        // The overlay can hide the active task's menu before its buttons finish sliding in.
-        // Require that menu again on the expanded invitation instead of trusting an old frame alone.
-        invitationSafe = reject is not null &&
-            (safe || frame.CapturedAt - lastSafeMenu <= Qpc.Milliseconds(2000) || inviteSince != 0 && invitationSafe) &&
-            reader.InvitationOverSafeMenu();
+        if (familyAbyss && reject is not null && familyAbyssTitle is { } title)
+        {
+            Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+            if (OcrLabels.SameGlyphs(evidence, bgra, title, 6)) return false;
+            ResetInvitation();
+        }
         screen = new(frame, GameScene.TeamInvitation);
         return true;
     }
@@ -73,6 +81,14 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
+        familyAbyss = false;
+        bool hall = reader.ReadHall(rgba);
+        reject = reader.DeclineTeamInvitation();
+        if (reject is not null)
+        {
+            screen = new(frame, GameScene.TeamInvitation);
+            return;
+        }
         chatPanel = RegionalBossChat.Visible(rgba, rgba: true);
         if (chatPanel)
         {
@@ -81,12 +97,10 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             back = screen.Back;
             return;
         }
-        bool hall = reader.ReadHall(rgba);
-        reject = reader.DeclineTeamInvitation();
-        if (reject is not null)
+        if (reader.ReadFamilyBossPage(frame) is { } boss)
         {
-            invitationSafe = reader.InvitationOverSafeMenu();
-            screen = new(frame, GameScene.Unknown);
+            screen = boss;
+            back = boss.Back;
             return;
         }
         if ((reader.ReadIntelligenceScore(frame) ?? reader.ReadDrawReward(frame)) is { } result)
@@ -207,6 +221,16 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             return new(frame, GameScene.DuelArena, Back: new(75, 55));
         if (reader.Match("daily-cleanup/friend-list") is not null)
             return new(frame, GameScene.Friends, Back: new(55, 46));
+        var workshop = reader.ReadWorkshop(rgba);
+        if (workshop != WorkshopPanel.None)
+            return new(frame, GameScene.CreativeWorkshop, Back: workshop switch
+            {
+                WorkshopPanel.Tasks => new(1146, 78),
+                WorkshopPanel.Details => new(660, 600),
+                _ => new(57, 45)
+            });
+        if (reader.ReadOniLobby())
+            return new(frame, GameScene.OniActivity, Back: new(55, 52));
         bool workshopDetail = WeekendVision.Share(rgba, new(711, 7, 28, 47),
                 static p => p.Item2 > p.Item1 + 55 && p.Item1 > p.Item0 + 30, step: 2) > .85 &&
             WeekendVision.Share(rgba, new(1154, 653, 40, 21), BattlePassPage.IsGold, step: 2) > .75;
@@ -276,21 +300,23 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         if (screen.Is(GameScene.Unknown) && back is null && titleRequest is { } reading &&
             reading.Generation == frame.Generation)
             return true;
-        if (screen.Is(GameScene.Home) || destination switch
+        bool atDestination = chatPanel ? destination == TaskMenuDestination.RegionalBoss :
+            screen.Is(GameScene.Home) || destination switch
         {
             TaskMenuDestination.Intelligence => screen.Scene is GameScene.IntelligenceTasks or GameScene.IntelligenceLobby,
             TaskMenuDestination.Xumi => screen.Scene is GameScene.XumiTasks or GameScene.XumiLobby or GameScene.XumiSetup,
             TaskMenuDestination.Abyss => screen.Scene is GameScene.AbyssAdventure or GameScene.AbyssPreparation or GameScene.AbyssRewards or GameScene.FamilyHall,
             TaskMenuDestination.FamilyAbyss => screen.Scene is GameScene.AbyssAdventure or GameScene.FamilyHall or GameScene.Unknown or GameScene.Battle,
+            TaskMenuDestination.FamilyBoss => screen.Scene is GameScene.FamilyHall or GameScene.FamilyBossBoard or GameScene.Unknown,
             TaskMenuDestination.FamilyWar => screen.Scene is GameScene.FamilyHall or GameScene.Unknown,
             TaskMenuDestination.Mailbox => screen.Is(GameScene.Mailbox),
             TaskMenuDestination.WeekendActivity => screen.Scene is GameScene.Hall or GameScene.Unknown,
             TaskMenuDestination.CreativeWorkshop => screen.Scene is GameScene.Hall or GameScene.CreativeWorkshop or GameScene.Unknown,
             TaskMenuDestination.LandladyQuiz => screen.Is(GameScene.LandladyQuiz),
             TaskMenuDestination.BattlePass => screen.Is(GameScene.BattlePass),
-            TaskMenuDestination.RegionalBoss => chatPanel,
             _ => false
-        })
+        };
+        if (atDestination)
         {
             nextTap = 0;
             previous = GameScene.Unknown;
@@ -338,7 +364,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             return true;
         }
         if (now < nextTap) return true;
-        if (ocr is null || !invitationSafe) { Tap(decline); return true; }
+        if (ocr is null || accepts is null) { Tap(decline); return true; }
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
         var result = ocr.TakeConfirmed(frame, item => item.Frame == invitation);
         if (result is not null)
@@ -346,22 +372,38 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             invitation = null;
             if (result.Error is null && ReadInvitation(result.Words, evidence, bgra, reader.IsFriendInvitation()) is { } invite)
             {
-                if (accepts?.Invoke(invite) == true && reader.AcceptTeamInvitation() is { } accept)
+                string source = invite.Source == BountySocialGoal.Friend ? "好友" : "族员";
+                if (!accepts(invite))
+                {
+                    if (Tap(decline)) Report($"按悬赏配置拒绝{source}的{invite.Grade}级邀请。");
+                }
+                else if (reader.AcceptTeamInvitation() is { } accept)
                 {
                     var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     if (screen.TapAt(accept, touch, holdMs: 70, pressed: receipt))
                         accepting = (invite, receipt.Task, now);
                 }
-                else Tap(decline);
+            }
+            else if (familyAbyss && result.Error is null && OcrLabels.Find(result.Words,
+                "^家族深[渊淵]组队邀请$", AbyssInviteTitle).FirstOrDefault(hit =>
+                    OcrLabels.SameGlyphs(evidence, bgra, hit.Bounds, 6)) is { Bounds.Width: > 0 } abyss)
+            {
+                familyAbyssTitle = abyss.Bounds;
+            }
+            else if (result.Error is null && OcrLabels.Find(result.Words,
+                "^(?:家族(?:首领|BOSS|深[渊淵])(?:组队邀请)?|多人竞速|同屏竞速|讨伐鬼族|情报模拟战|悬赏反打)$",
+                InvitationTitle).Any(hit => OcrLabels.SameGlyphs(evidence, bgra, hit.Bounds, 6)))
+            {
+                if (Tap(decline)) Report("已识别为非所选悬赏邀请，按配置拒绝。");
             }
             else if (now - inviteSince >= Qpc.Milliseconds(1800))
-                Tap(decline);
+                Report("尚未确认悬赏邀请的来源或等级，继续识别，未拒绝。");
             return true;
         }
-        if (invitation is null || now - invitation.Value.CapturedAt > Qpc.Milliseconds(1200))
+        if (invitation is not { } sent || ocr.RequestExpired(sent, now, 1200))
         {
             bgra.CopyTo(evidence);
-            ocr.Submit(frame, "bounty-invitation", bgra);
+            ocr.Submit(frame, "bounty-invitation", bgra, InvitationText);
             invitation = frame;
         }
         return true;
@@ -373,6 +415,13 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             nextTap = now + Qpc.Milliseconds(750);
             return true;
         }
+
+        void Report(string message)
+        {
+            if (reportedInvite) return;
+            reportedInvite = true;
+            invitationStatus?.Invoke(message);
+        }
     }
 
     private void ResetInvitation()
@@ -380,6 +429,8 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         accepting = null;
         inviteSince = 0;
         invitation = null;
+        familyAbyssTitle = null;
+        reportedInvite = false;
     }
 
     internal static BountyInvitation? ReadInvitation(OcrQueue.Word[] words, Mat evidence, Mat current, bool friend)
@@ -389,7 +440,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         foreach (var sender in OcrLabels.Find(words, "来自(?:好友|族[员員])", new(85, 195, 255, 50)).Where(Fresh))
             source |= sender.Text.EndsWith("好友", StringComparison.Ordinal) ? BountySocialGoal.Friend : BountySocialGoal.Family;
         if (source is not (BountySocialGoal.Friend or BountySocialGoal.Family)) return null;
-        var titles = OcrLabels.Find(words, "^(?:[ABCD]级每日|S级召令)悬?赏$", new(450, 185, 380, 52));
+        var titles = OcrLabels.Find(words, "^(?:[ABCD]级每日|S级召令)悬?赏$", InvitationTitle);
         return titles.Length == 1 && Fresh(titles[0]) ? new(titles[0].Text[0], source) : null;
     }
 

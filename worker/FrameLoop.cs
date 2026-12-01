@@ -5,6 +5,21 @@ namespace Ninja3Worker;
 internal readonly record struct FrameStamp(long Sequence, long Generation, long CapturedAt);
 internal sealed class FrameCaptureUnavailableException(string message) : Exception(message);
 
+internal enum CaptureContext { Work, RegionalWatch, Combat, Responsive }
+
+internal readonly record struct CaptureRates(int Work, int RegionalWatch, int Combat)
+{
+    public static CaptureRates Default => new(1, 20, FrameLoop.FullRate);
+
+    public int For(CaptureContext mode) => mode switch
+    {
+        CaptureContext.RegionalWatch => RegionalWatch,
+        CaptureContext.Combat => Combat,
+        CaptureContext.Responsive => FrameLoop.FullRate,
+        _ => Work
+    };
+}
+
 internal interface IFrameSource
 {
     // The MuMu SDK supplies bottom-up RGBA.
@@ -14,6 +29,7 @@ internal interface IFrameSource
 internal interface IFramePolicy
 {
     int CaptureRate => FrameLoop.FullRate;
+    CaptureContext CaptureMode => CaptureContext.Work;
     bool CanReceiveBountyInvite => false;
     void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels);
     void Decide(FrameStamp stamp, TouchLoop touch);
@@ -37,9 +53,11 @@ internal sealed class FrameLoop : IDisposable
     private readonly object gate = new();
     private readonly Stack<Frame> free = new([new Frame(), new Frame(), new Frame()]);
     private readonly AutoResetEvent available = new(false);
+    private readonly AutoResetEvent rateChanged = new(false);
     private readonly ManualResetEvent stopping = new(false);
     private readonly IFrameSource source;
     private readonly IFramePolicy policy;
+    private readonly CaptureRates? captureRates;
     private readonly TouchLoop touch;
     private readonly Thread capture;
     private readonly Thread recognition;
@@ -53,17 +71,19 @@ internal sealed class FrameLoop : IDisposable
     private long replaced;
     private long discarded;
     private long captureFailures;
-    private int captureRate = FullRate;
+    private int captureRate;
     private readonly Timing captureTiming = new();
     private readonly Timing waitTiming = new();
     private readonly Timing inferenceTiming = new();
     private readonly Timing decisionTiming = new();
 
-    public FrameLoop(IFrameSource source, IFramePolicy policy, TouchLoop touch)
+    public FrameLoop(IFrameSource source, IFramePolicy policy, TouchLoop touch, CaptureRates? captureRates = null)
     {
         this.source = source;
         this.policy = policy;
         this.touch = touch;
+        this.captureRates = captureRates;
+        captureRate = Math.Clamp(captureRates?.For(policy.CaptureMode) ?? FullRate, 1, FullRate);
         capture = new Thread(() => Run(Capture)) { Name = "MuMu capture", IsBackground = true };
         recognition = new Thread(() => Run(Recognize)) { Name = "Frame recognition", IsBackground = true };
         recognition.Start();
@@ -71,6 +91,7 @@ internal sealed class FrameLoop : IDisposable
     }
 
     public Exception? Fault => Volatile.Read(ref fault);
+    public int TargetCaptureRate => Volatile.Read(ref captureRate);
 
     public async Task<byte[]> Snapshot(CancellationToken cancellation)
     {
@@ -98,7 +119,7 @@ internal sealed class FrameLoop : IDisposable
             captured = received, recognized = processed, replaced = overwritten,
             discarded = Interlocked.Read(ref discarded),
             captureFailures = Interlocked.Read(ref captureFailures),
-            targetCaptureHz = Volatile.Read(ref captureRate), captureHz = received / seconds, recognitionHz = processed / seconds,
+            targetCaptureHz = TargetCaptureRate, captureHz = received / seconds, recognitionHz = processed / seconds,
             dropRate = received == 0 ? 0 : (double)overwritten / received,
             capture = captureTiming.Snapshot(), inferenceWait = waitTiming.Snapshot(),
             inference = inferenceTiming.Snapshot(), decision = decisionTiming.Snapshot(),
@@ -123,7 +144,7 @@ internal sealed class FrameLoop : IDisposable
 
     private void Capture()
     {
-        using var timer = new DeadlineWait(stopping);
+        using var timer = new DeadlineWait(stopping, rateChanged);
         long next = Qpc.Now;
         long unavailableSince = 0;
         while (!stopping.WaitOne(0))
@@ -180,8 +201,18 @@ internal sealed class FrameLoop : IDisposable
             }
             else
                 unavailableSince = 0;
-            next = Math.Max(next + Stopwatch.Frequency / Volatile.Read(ref captureRate), Qpc.Now);
-            timer.Until(next);
+            // A newly recognized battle must not wait out the previous work-frame period.
+            long earliest = Qpc.Now;
+            while (!stopping.WaitOne(0))
+            {
+                long due = Math.Max(next + Stopwatch.Frequency / Volatile.Read(ref captureRate), earliest);
+                if (Qpc.Now >= due)
+                {
+                    next = due;
+                    break;
+                }
+                timer.Until(due);
+            }
         }
     }
 
@@ -217,7 +248,9 @@ internal sealed class FrameLoop : IDisposable
                     policy.Decide(frame.Stamp, touch);
                 else
                     Interlocked.Increment(ref discarded);
-                Volatile.Write(ref captureRate, Math.Clamp(policy.CaptureRate, 1, FullRate));
+                int rate = Math.Clamp(captureRates?.For(policy.CaptureMode) ?? policy.CaptureRate, 1, FullRate);
+                if (Interlocked.Exchange(ref captureRate, rate) != rate)
+                    rateChanged.Set();
                 decisionTiming.Record(inferenceEnd, Qpc.Now);
             }
             finally
@@ -236,6 +269,7 @@ internal sealed class FrameLoop : IDisposable
         recognition.Join();
         Interlocked.Exchange(ref screenshot, null)?.TrySetCanceled();
         available.Dispose();
+        rateChanged.Dispose();
         stopping.Dispose();
     }
 }

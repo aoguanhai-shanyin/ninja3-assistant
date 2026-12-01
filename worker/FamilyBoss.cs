@@ -10,19 +10,20 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
     private readonly BountyBattle combat = new();
     private readonly TeamRoomWait roomWait = new();
-    private readonly BountyRoomInvitations invitations = new();
+    private BountyRoomInvitations invitations = new();
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private FrameStamp? request;
     private long generation, nextTap, lastKnown;
-    private bool createSent, roomKnown, fought, leaving, settled;
+    private bool createSent, roomKnown, fought, leaving, settled, won;
     private bool rosterSeen, invitedThisRoom;
-    private bool rewardPending;
+    private bool rewardPending, switchedAfterReward;
     private int pages;
 
     public Task Completion => completion.Task;
-    public int CaptureRate => fought && !settled ? FrameLoop.FullRate : FrameLoop.MenuRate;
-    public bool CompletedForDay { get; private set; }
+    public CaptureContext CaptureMode => fought && !settled ? CaptureContext.Combat : CaptureContext.Work;
+    public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public DateTimeOffset? WeeklyRecheckAt { get; private set; }
 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels) => GameScreenReader.CopyUpright(pixels, rgba);
 
@@ -56,7 +57,34 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             return;
         }
         rosterSeen = false;
-        if (!fought && navigation.ReadFamilyBossWaitingRoom(rgba))
+        var page = navigation.ReadFamilyBossPage(frame, rgba);
+        if (navigation.IsLoginHome(allowDailyVariant: true))
+        {
+            request = null;
+            Home();
+            return;
+        }
+        if (fought && !settled && page is { Scene: GameScene.Settlement } victory && Tap(victory.ConfirmResult, 1000))
+        {
+            request = null;
+            leaving = settled = won = true;
+            status("家族首领成功结算，返回检查奖励。");
+            return;
+        }
+        if (!guest && page is { Scene: GameScene.FamilyBossBoard } board &&
+            navigation.FamilyBossWeekDone() && Tap(board.Back))
+        {
+            request = null;
+            if (WeeklyRecheckAt is null) FinishWeek();
+            return;
+        }
+        if (leaving && navigation.ReadFamilyCourtyard(frame, rgba, rgba: true) is { } courtyard)
+        {
+            request = null;
+            Tap(courtyard.Is(GameScene.Guide) ? courtyard.Entry : courtyard.Back);
+            return;
+        }
+        if (!fought && navigation.ReadFamilyBossWaitingRoom())
         {
             request = null;
             roomKnown = true;
@@ -73,6 +101,14 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                     if (navigation.Match("family-boss/invite-slot", new(x, 299, 85, 78)) is { } slot && Tap(slot))
                         break;
             }
+            return;
+        }
+        // ReadFamilyBossPage has prepared this frame for template matching.
+        if (!fought && !guest && !roomKnown && !leaving &&
+            navigation.FamilyBossCourtyardEntry() is { } entry && Tap(entry, 1050))
+        {
+            request = null;
+            lastKnown = now;
             return;
         }
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
@@ -95,18 +131,22 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                 Tap(Find("确定|确认", new(400, 460, 480, 240))?.Center ??
                     navigation.ReadUpright(frame, rgba).ConfirmResult, 1000))
             {
-                rewardPending = false;
-                CompletedForDay = leaving = true;
-                status("家族首领奖励已领取。");
+                RewardCollected();
                 return true;
+            }
+            if (!guest && createSent && !roomKnown && WeeklyRecheckAt is null && FindWeeklyLimit(words, evidence, bgra))
+            {
+                FinishWeek();
+                if (Tap(Find("^(?:确定|确认)$", new(430, 410, 540, 210))?.Center)) return true;
             }
             if (Find("确定离开队伍", new(495, 317, 301, 100)) is not null &&
                 Tap(Find("^确定$", new(702, 466, 217, 116))?.Center)) return true;
-            if (fought && Find("挑战成功|挑战失败|战斗胜利|本次对(?i:boss)造成伤害|家族首领", new(275, 5, 720, 357)) is { } result &&
-                Tap(Find("^确定$", new(455, 505, 714, 207))?.Center, 1000))
+            if (fought && !settled && Find("挑战成功|挑战失败|战斗胜利|本次对(?i:boss)造成伤害|家族首领", new(275, 5, 720, 357)) is { } result &&
+                Tap(Find("^确定$", new(455, 630, 714, 82))?.Center, 1000))
             {
                 leaving = settled = true;
-                status(result.Text is "挑战成功" or "战斗胜利" ? "家族首领成功结算，返回检查奖励。" : "家族首领已确认本局结算。");
+                won |= result.Text is "挑战成功" or "战斗胜利";
+                status(won ? "家族首领成功结算，返回检查奖励。" : "家族首领已确认本局结算。");
                 return true;
             }
             if (Find("家族(?i:boss)|家族首领", new(100, 6, 211, 78)) is not null &&
@@ -134,14 +174,8 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             }
             if (Find("家族首领", new(100, 4, 300, 80)) is not null)
             {
-                if (Find("奖励已领取|已领取奖励|今日已领取", new(105, 275, 1090, 430)) is not null)
-                {
-                    if (rewardPending) status("家族首领奖励已领取。");
-                    rewardPending = false;
-                    CompletedForDay = leaving = true;
-                    return Tap(new(65, 40));
-                }
                 Rect rewardStatus = new(105, 120, 1090, 530);
+                bool claimed = Find("奖励已领取|已领取奖励|今日已领取", new(105, 275, 1090, 430)) is not null;
                 bool canClaim = Find("可以领取奖励", rewardStatus) is not null;
                 if ((canClaim || Find("(?:已打败|已击败)(?i:boss)", rewardStatus) is not null) &&
                     FindRewardButton(words, evidence, bgra, rgba) is { } claim)
@@ -150,39 +184,55 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                     return true;
                 }
                 if (canClaim) return false; // A label or color miss must not leave a claimable page.
-                if (Find("切换|创建队伍|打败这个", new(18, 346, 852, 358)) is null) return false;
+                if (claimed && (rewardPending || won && !guest)) RewardCollected();
+                if (!guest && WeeklyRecheckAt is null && FindWeeklyLimit(words, evidence, bgra)) FinishWeek();
+                if (WeeklyRecheckAt is not null) return Tap(new(65, 40));
+                var switchBoss = Find("^切换$", new(0, 346, 145, 358));
+                var create = !guest ? FindCreateButton(words, evidence, bgra, rgba) : null;
+                if (!claimed && switchBoss is null && create is null &&
+                    Find("创建队伍|打败这个", new(18, 346, 852, 358)) is null) return false;
+                if (!guest && won && !rewardPending && create is not null) ResetRound();
                 if (guest || leaving || createSent)
                 {
                     leaving = true;
                     return Tap(new(65, 40));
                 }
-                if (Find("已召唤|打败这个", new(532, 349, 326, 89)) is not null &&
-                    Find("^创建队伍$", new(342, 558, 263, 83)) is { } create &&
-                    FamilyWarScreen.Yellow(rgba, create.Bounds.Left - 29, create.Center.Y) && Tap(create.Center, 970))
+                if (create is { } button && Tap(button, 970))
                 {
                     createSent = true;
                     status("家族首领已创建队伍，准备邀请在线族员。");
                     return true;
                 }
-                return false;
-            }
-            if (navigation.ReadLoginHome(rgba) || WeekendRotation.IsHome(words, evidence, bgra))
-            {
-                if (leaving || guest)
+                if (claimed && switchBoss is { } next && !switchedAfterReward && Tap(next.Center, 1050))
                 {
-                    if (!guest && !settled && !CompletedForDay) status("家族首领本轮未凑齐队伍，15 分钟后复查。");
-                    else if (!guest && !CompletedForDay) status("家族首领奖励尚未确认领取，15 分钟后复查。");
-                    completion.TrySetResult();
+                    switchedAfterReward = true;
                     return true;
                 }
-                return Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenFamilyHall), 970);
+                if (claimed)
+                {
+                    leaving = true;
+                    return Tap(new(65, 40));
+                }
+                return false;
             }
+            if (WeekendRotation.IsHome(words, evidence, bgra)) return Home();
             if (navigation.ReadFamilyCourtyard(frame, rgba, rgba: true) is not { } family) return false;
             if (family.Is(GameScene.Guide)) return Tap(family.Entry);
             if (leaving || guest) return Tap(family.Back);
             if (Find("首领", new(145, 117, 160, 89)) is { } door) return Tap(door.Center, 1050);
             if (pages >= 2 || !Tap(new(1175, 365), 1450)) return false;
             pages++;
+            return true;
+        }
+
+        bool Home()
+        {
+            if (!leaving && !guest)
+                return Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenFamilyHall), 970);
+            if (!guest && WeeklyRecheckAt is null)
+                status(roomKnown && !settled ? "家族首领本轮未凑齐队伍，15 分钟后复查。" :
+                    "家族首领暂未确认可继续建队，15 分钟后复查。");
+            completion.TrySetResult();
             return true;
         }
 
@@ -216,6 +266,55 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             lastKnown = now;
             return true;
         }
+    }
+
+    private void RewardCollected()
+    {
+        rewardPending = false;
+        status(guest ? "家族首领奖励已领取。" : "家族首领奖励已领取，继续检查能否建队。");
+        if (guest)
+        {
+            leaving = true;
+            return;
+        }
+        ResetRound();
+    }
+
+    private void ResetRound()
+    {
+        createSent = roomKnown = fought = leaving = settled = won = rosterSeen = invitedThisRoom = switchedAfterReward = false;
+        pages = 0;
+        roomWait.Reset();
+        battleReader.Reset();
+        invitations = new();
+    }
+
+    private void FinishWeek()
+    {
+        WeeklyRecheckAt = NextWeek(DateTimeOffset.UtcNow);
+        leaving = true;
+        status("已确认本周家族首领无法继续建队，下周再检查。");
+    }
+
+    internal static DateTimeOffset NextWeek(DateTimeOffset now)
+    {
+        var local = now.ToOffset(TimeSpan.FromHours(8));
+        var reset = new DateTimeOffset(local.Date.AddDays((7 - (int)local.DayOfWeek) % 7).AddHours(5), local.Offset);
+        return reset > now ? reset : reset.AddDays(7);
+    }
+
+    internal static bool FindWeeklyLimit(OcrQueue.Word[] words, Mat evidence, Mat current) =>
+        OcrLabels.FindStable(words, evidence, current,
+            "本周(?:家族首领)?(?:已)?(?:无法|不能|不可)(?:再)?创建队伍|" +
+            "本周(?:家族首领|首领)?(?:剩余)?(?:挑战|建队|创建队伍)次数(?:已用完|已耗尽|已达(?:到)?上限|[:为]?0(?![0-9/]))",
+            new(100, 100, 1095, 607)) is not null;
+
+    internal static ScreenPoint? FindCreateButton(OcrQueue.Word[] words, Mat evidence, Mat bgra, Mat rgba)
+    {
+        if (OcrLabels.FindStable(words, evidence, bgra, "^创建队伍$", new(342, 558, 263, 83)) is { } create &&
+            FamilyWarScreen.Yellow(rgba, create.Bounds.Left - 29, create.Center.Y))
+            return create.Center;
+        return null;
     }
 
     internal static ScreenPoint? FindRewardButton(OcrQueue.Word[] words, Mat evidence, Mat bgra, Mat rgba)

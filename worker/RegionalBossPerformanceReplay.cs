@@ -38,8 +38,8 @@ internal static class RegionalBossPerformanceReplay
                 if (warmup.ElapsedMilliseconds >= 2000 && Listening()) break;
             } while (warmup.ElapsedMilliseconds < 8000);
             warmup.Stop();
-            Check(Listening(), "The real OCR fixture did not reach the persistent-listening state during warmup.");
-            Check(policy.CaptureRate == FrameLoop.FullRate, "Regional recruitment must keep full-speed capture.");
+            Check(Listening(), "The real chat fixture did not reach the persistent-listening state during warmup.");
+            Check(policy.CaptureRate == 30, "An idle regional channel must use 30 Hz capture.");
             object ocrBefore = ocr.Metrics();
             using var process = Process.GetCurrentProcess();
             process.Refresh();

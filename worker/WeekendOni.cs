@@ -7,7 +7,8 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
 {
     private const string Name = "讨[伐代]鬼族";
     private static readonly Rect Title = new(0, 0, 540, 105);
-    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, dailyBounty: true);
+    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, dailyBounty: true,
+        weekendOni: true);
     private readonly BountySquadSelection squad = new(bountySquad, ocr, status, activity: "讨伐鬼族");
     private readonly WeekendOniBattle battle = new(assets);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
@@ -21,6 +22,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
     private string? deferReason, lastStatus;
 
     public Task Completion => completion.Task;
+    public CaptureContext CaptureMode => battleArmed && enteredBattle ? CaptureContext.Combat : CaptureContext.Work;
     public static bool IsOpen(DateTimeOffset time)
     {
         var local = time.ToOffset(TimeSpan.FromHours(8));
@@ -42,6 +44,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
         {
             generation = frame.Generation;
             request = null;
+            guestRoomHeader.Release();
             lastProgress = now;
             nextRead = nextTap = 0;
         }
@@ -65,31 +68,87 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             returning = true;
             deferReason ??= "讨伐鬼族当前未开放。";
         }
+        bool hall = navigation.ReadHall(rgba);
         if (squad.Active)
         {
-            squad.Update(new(frame, IsCaptainRoom(rgba) ? GameScene.TeamRoom : GameScene.Unknown), touch);
+            bool inRoom = IsCaptainRoom(rgba) || joiningRegionTeam &&
+                GuestRoomHeaderMatches() && navigation.ReadTeamRoomFooter(frame) is not null;
+            squad.Update(new(frame, inRoom ? GameScene.TeamRoom : GameScene.Unknown), touch);
             return;
         }
-        var result = ocr.TakeConfirmed(frame, item => item.Frame == request && item.Region == "weekend-oni");
+        if (!battleArmed && navigation.DeclineTeamInvitation() is { } decline)
+        {
+            request = null;
+            Tap(frame, touch, decline);
+            return;
+        }
+        if (joiningRegionTeam && !enteredBattle && GuestRoomHeaderMatches() &&
+            navigation.ReadTeamRoomFooter(frame) is { } guestRoom)
+        {
+            request = null;
+            UpdateGuestRoom(guestRoom, touch, now);
+            return;
+        }
+        if (!battleArmed && hall && (returning || lookingForRegionTeam))
+        {
+            request = null;
+            Tap(frame, touch, new(77, 53), 1200);
+            return;
+        }
+        if (!battleArmed && hall && navigation.OpenOniHallCard() is { } card)
+        {
+            request = null;
+            if (Tap(frame, touch, card, 1200))
+            {
+                previewSince = 0;
+                Report("进入讨伐鬼族活动。");
+            }
+            return;
+        }
+        if (!battleArmed && navigation.Match("weekend-oni/intro") is not null &&
+            (returning || lookingForRegionTeam || navigation.Match("weekend-oni/enter") is not null))
+        {
+            request = null;
+            Tap(frame, touch, returning || lookingForRegionTeam ? new(65, 53) : navigation.Match("weekend-oni/enter"), 1200);
+            return;
+        }
+        bool lobby = navigation.ReadOniLobby();
+        if (!battleArmed && lobby && (returning || lookingForRegionTeam))
+        {
+            request = null;
+            Tap(frame, touch, new(62, 48), 1000);
+            return;
+        }
+        if (!battleArmed && returning && navigation.ReadLoginHome(rgba, allowDailyVariant: true))
+        {
+            request = null;
+            if (deferReason is { } reason) completion.TrySetException(new ActivityDeferredTodayException(reason));
+            else completion.TrySetResult();
+            return;
+        }
+        string regionName = lobby ? "oni-lobby" : "weekend-oni";
+        var result = ocr.TakeConfirmed(frame, item => item.Frame == request && item.Region == regionName);
         if (result is not null)
         {
             request = null;
             if (result.Error is not null) throw new InvalidOperationException("读取讨伐鬼族页面失败。", result.Error);
             Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
             words = result.Words;
-            Navigate(frame, touch);
+            Navigate(frame, touch, lobby);
+            if (lobby && (returning || lookingForRegionTeam)) return;
         }
         if (request is { } pending && ocr.RequestExpired(pending, now, 2200)) request = null;
         if (request is not null || now < nextTap || now < nextRead || Completion.IsCompleted) return;
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
         bgra.CopyTo(evidence);
         requestedRoster = BountyRosterPage.Read(frame, rgba, hasFamilyTab: false)?.Tab;
-        ocr.Submit(frame, "weekend-oni", bgra);
+        if (lobby) ocr.Submit(frame, regionName, bgra, new Rect(0, 298, 685, 422));
+        else ocr.Submit(frame, regionName, bgra);
         request = frame;
         nextRead = now + Qpc.Milliseconds(260);
     }
 
-    private void Navigate(FrameStamp frame, TouchLoop touch)
+    private void Navigate(FrameStamp frame, TouchLoop touch, bool lobby)
     {
         if (Find("贡献礼包[1-4]", new(320, 155, 640, 205)) is not null &&
             Find("任务币|随机", new(330, 320, 625, 215)) is not null &&
@@ -104,7 +163,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             Find("方案列表", new(270, 638, 212, 82)) is not null &&
             Tap(frame, touch, new(48, 35))) return;
         if (ReadRegionTeam(frame, touch)) return;
-        if (ActOnOniPage(frame, touch)) return;
+        if (ActOnOniPage(frame, touch, lobby)) return;
 
         if (Find("集会所", new(117, 0, 265, 112)) is not null || navigation.ReadHall(rgba))
         {
@@ -189,6 +248,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
         navigation.Dispose();
         squad.Dispose();
         battle.Dispose();
+        guestRoomHeader.Dispose();
         rgba.Dispose();
         bgra.Dispose();
         evidence.Dispose();

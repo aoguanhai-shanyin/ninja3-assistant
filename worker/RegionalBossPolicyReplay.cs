@@ -5,11 +5,11 @@ namespace Ninja3Worker;
 
 internal static class RegionalBossPolicyReplay
 {
-    private static readonly Rect JoinButton = new(390, 545, 200, 65);
+    private static readonly Rect JoinButton = new(409, 533, 187, 50);
 
     public static async Task<object> Verify(string repository, string assets)
     {
-        const string chatFile = "tests/fixtures/experiments/2026-11-27/regional-boss/user-card-full.png";
+        const string chatFile = "tests/fixtures/experiments/2026-11-30/regional-boss-missed/live-card.png";
         const string roomFile = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
         const string fights = "tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
         const string resultFile = fights + "0038-result-tap.png";
@@ -112,7 +112,7 @@ internal static class RegionalBossPolicyReplay
                 checks.Add(replay.Proof("unstarted-room-times-out", 0));
             }
             return new { verified = true, synthetic = true, gameInput = "MockTouch only", checks,
-                fixtureScope = "Real OCR on the preserved user recruitment card; borrowed common bounty room, battle, defeat and exit frames. " +
+                fixtureScope = "Native regional recruitment frame; borrowed common bounty room, battle, defeat and exit frames. " +
                     "The two success/settlement test images are derived from a bounty result with the common victory banner. " +
                     "This verifies production policy transitions, not a live regional-boss match or its unrecorded room/result layout.",
                 sources = new { chatFile, roomFile, battle = fights + "0035–0037-battle.png", resultFile, defeatFile, leaveFile, homeFile },
@@ -125,7 +125,7 @@ internal static class RegionalBossPolicyReplay
         async Task JoinAndReady(ReplayCase replay)
         {
             await replay.Until(chat, () => replay.Joined && replay.Device.Presses.Any(point =>
-                JoinButton.Contains(new Point(point.X, point.Y))) && replay.Device.UpCount > 0, "real OCR recruitment join");
+                JoinButton.Contains(new Point(point.X, point.Y))) && replay.Device.UpCount > 0, "native recruitment join");
             int released = replay.Device.UpCount;
             await replay.Until(room, () => replay.Policy.Scene == GameScene.TeamRoom && replay.Device.UpCount > released,
                 "borrowed team room ready");

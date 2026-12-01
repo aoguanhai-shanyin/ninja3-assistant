@@ -9,7 +9,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
     private const string Title = "创[意義]工坊";
     private const string Goal = "累计单人游玩10次本周挑战地图";
     internal const int AttemptLimit = 10;
-    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true);
+    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, workshop: true);
     private readonly WorkshopCourse course = new();
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -25,7 +25,8 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
     private bool needProgress = true, claiming, returning;
 
     public Task Completion => completion.Task;
-    public int CaptureRate => roundAt != 0 ? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => roundAt != 0 ? CaptureContext.Combat : CaptureContext.Work;
+    public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
     public string CompletionStatus { get; private set; } = "创意工坊单人游玩 10/10 奖励已确认。";
     internal static DateOnly ChallengeWeek(DateTimeOffset now) => DateOnly.FromDateTime(NextWeek(now).AddDays(-7).Date);
 
@@ -95,19 +96,71 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         }
         lastGap = null;
 
+        var panel = navigation.ReadWorkshop(rgba);
+        Rect? progressRow = null;
+        if (panel == WorkshopPanel.Tasks)
+        {
+            if (returning) { Tap(new(1146, 78)); return; }
+            if (navigation.Match("workshop/ten-games") is { } goal)
+            {
+                progressRow = new Rect(858, goal.Y - 38, 262, 75);
+                if (navigation.Match("workshop/claimed", progressRow) is not null)
+                {
+                    request = null;
+                    ApplyProgress((10, null, true));
+                    return;
+                }
+            }
+        }
+        else if (panel != WorkshopPanel.None)
+        {
+            request = null;
+            if (panel == WorkshopPanel.Details && navigation.Match("workshop/solo") is { } solo)
+                OpenSolo(solo);
+            else if (returning) Tap(new(57, 45));
+            else if (panel == WorkshopPanel.Hub) Tap(new(170, 451));
+            else if (panel == WorkshopPanel.Challenges)
+            {
+                if (needProgress && navigation.Match("workshop/task-icon") is { } tasks && Tap(tasks))
+                    taskSwipes = 0;
+                else if (!needProgress) Tap(navigation.Match("workshop/challenge"));
+            }
+            return;
+        }
+        else if (navigation.ReadLoginHome(rgba, allowDailyVariant: true))
+        {
+            request = null;
+            if (returning) completion.TrySetResult();
+            else if (navigation.Match("workshop/home-entry") is { } shortcut) Tap(new(shortcut.X, shortcut.Y - 24));
+            else Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenGatheringHall));
+            return;
+        }
+        else if (navigation.ReadHall(rgba) && navigation.Match("workshop/hall-card") is { } card)
+        {
+            request = null;
+            Tap(returning ? new(77, 53) : new(card.X, 390));
+            return;
+        }
+
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
         var result = ocr.TakeConfirmed(frame, item => item.Frame == request && item.Region == "creative-workshop");
         if (result is not null)
         {
             request = null;
             if (result.Error is { } error) throw new InvalidOperationException("读取创意工坊失败。", error);
-            if (Act(result.Words)) return;
+            if (progressRow is { } row)
+            {
+                if (result.Region == "workshop-progress" && ReadProgressRow(result.Words, evidence, bgra, row) is { } progressValue &&
+                    ApplyProgress(progressValue)) return;
+            }
+            else if (result.Region == "creative-workshop" && Act(result.Words)) return;
         }
         if (request is { } sent && ocr.RequestExpired(sent, now, 1400)) request = null;
         if (request is null && now >= nextRead)
         {
             bgra.CopyTo(evidence);
-            ocr.Submit(frame, "creative-workshop", bgra);
+            if (progressRow is { } row) ocr.Submit(frame, "workshop-progress", bgra, row);
+            else ocr.Submit(frame, "creative-workshop", bgra);
             request = frame;
             nextRead = now + Qpc.Milliseconds(roundAt == 0 ? 300 : 1500);
         }
@@ -140,36 +193,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
             {
                 if (returning) return Tap(new(1146, 78));
                 if (ReadProgress(words, evidence, bgra) is { } row)
-                {
-                    if (row.Claimed)
-                    {
-                        returning = true;
-                        return Tap(new(1146, 78));
-                    }
-                    if (row.Claim is { } claim)
-                    {
-                        if (!Tap(claim)) return false;
-                        claiming = true;
-                        status("创意工坊单人游玩已达 10/10，正在领取该项周任务奖励。");
-                        return true;
-                    }
-                    if (row.Count is not { } count || count == AttemptLimit) return false;
-                    var week = ChallengeWeek(DateTimeOffset.UtcNow);
-                    if (attemptWeek != week)
-                    {
-                        attemptWeek = week;
-                        attempts = progress?.ReadWorkshopAttempts(week) ?? 0;
-                    }
-                    if (count != lastCount) status($"创意工坊单人游玩 {count}/10。");
-                    lastCount = count;
-                    needProgress = false;
-                    if (attempts >= AttemptLimit)
-                    {
-                        CompletionStatus = $"本周工坊地图已尝试 {AttemptLimit} 次，游戏计入 {count}/10，停止重打，等下周轮换。";
-                        returning = true;
-                    }
-                    return Tap(new(1146, 78));
-                }
+                    return ApplyProgress(row);
                 if (taskSwipes < 3 && touch.Swipe(frame, new(760, 548), new(760, 311), durationMs: 430))
                 {
                     taskSwipes++;
@@ -191,22 +215,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
                     return Tap(new(920, 673));
                 if (Find("地图通关率", new(1025, 408, 226, 62)) is not null &&
                     Find("单人挑战", new(1070, 645, 198, 74)) is { } solo)
-                {
-                    if (needProgress || returning) return Tap(new(660, 600));
-                    if (roundAt != 0 && now - roundAt < Qpc.Milliseconds(10_000)) return true;
-                    if (attempts >= AttemptLimit || attemptWeek != ChallengeWeek(DateTimeOffset.UtcNow))
-                    {
-                        needProgress = true;
-                        roundAt = 0;
-                        return Tap(new(660, 600));
-                    }
-                    var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    if (!Tap(solo.Center, 2200, receipt)) return false;
-                    startingRound = receipt.Task;
-                    roundAt = now;
-                    relaySent = false;
-                    return true;
-                }
+                    return OpenSolo(solo.Center);
                 if (returning) return Tap(new(57, 45));
                 if (Find("挑战风云榜|本周挑战倒计时", new(248, 105, 1020, 165)) is not null)
                 {
@@ -243,6 +252,56 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
             return false;
         }
 
+        bool ApplyProgress((int? Count, ScreenPoint? Claim, bool Claimed) row)
+        {
+            if (row.Claimed)
+            {
+                returning = true;
+                return Tap(new(1146, 78));
+            }
+            if (row.Claim is { } claim)
+            {
+                if (!Tap(claim)) return false;
+                claiming = true;
+                status("创意工坊单人游玩已达 10/10，正在领取该项周任务奖励。");
+                return true;
+            }
+            if (row.Count is not { } count || count == AttemptLimit) return false;
+            var week = ChallengeWeek(DateTimeOffset.UtcNow);
+            if (attemptWeek != week)
+            {
+                attemptWeek = week;
+                attempts = progress?.ReadWorkshopAttempts(week) ?? 0;
+            }
+            if (count != lastCount) status($"创意工坊单人游玩 {count}/10。");
+            lastCount = count;
+            needProgress = false;
+            if (attempts >= AttemptLimit)
+            {
+                CompletionStatus = $"本周工坊地图已尝试 {AttemptLimit} 次，游戏计入 {count}/10，停止重打，等下周轮换。";
+                returning = true;
+            }
+            return Tap(new(1146, 78));
+        }
+
+        bool OpenSolo(ScreenPoint solo)
+        {
+            if (needProgress || returning) return Tap(new(660, 600));
+            if (roundAt != 0 && now - roundAt < Qpc.Milliseconds(10_000)) return true;
+            if (attempts >= AttemptLimit || attemptWeek != ChallengeWeek(DateTimeOffset.UtcNow))
+            {
+                needProgress = true;
+                roundAt = 0;
+                return Tap(new(660, 600));
+            }
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!Tap(solo, 2200, receipt)) return false;
+            startingRound = receipt.Task;
+            roundAt = now;
+            relaySent = false;
+            return true;
+        }
+
         bool Tap(ScreenPoint? target, int wait = 850, TaskCompletionSource<bool>? pressed = null)
         {
             if (target is not { } point ||
@@ -256,8 +315,12 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
     internal static (int? Count, ScreenPoint? Claim, bool Claimed)? ReadProgress(OcrQueue.Word[] words, Mat evidence, Mat current)
     {
         if (FindStable(words, evidence, current, Goal, new(331, 148, 478, 437)) is not { } label) return null;
-        int y = label.Center.Y;
-        var row = new Rect(858, y - 38, 262, 75);
+        return ReadProgressRow(words, evidence, current, new(858, label.Center.Y - 38, 262, 75));
+    }
+
+    private static (int? Count, ScreenPoint? Claim, bool Claimed)? ReadProgressRow(
+        OcrQueue.Word[] words, Mat evidence, Mat current, Rect row)
+    {
         if (FindStable(words, evidence, current, "^已领取$", row) is not null) return (10, null, true);
         if (FindStable(words, evidence, current, "^领取$", row) is { } claim) return (10, claim.Center, false);
         if (FindStable(words, evidence, current, @"^(10|[0-9])/10$", row) is not { } count) return null;

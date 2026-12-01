@@ -49,6 +49,7 @@ internal sealed class XumiTrials(string assets, OcrQueue ocr) : IFramePolicy, IA
 
     private readonly record struct TrialTask(XumiTrial Trial, bool Score, int? Current, int Goal, bool Claimed, ScreenPoint? Claim);
     public Task Completion => completion.Task;
+    public CaptureContext CaptureMode => fighting && screen.Phase != XumiPhase.Settled ? CaptureContext.Combat : CaptureContext.Work;
     public bool CanYield => checkedSettlement && !leaving && screen.Phase == XumiPhase.Lobby;
     public bool Parked { get; private set; }
     public bool IsExtra => false;

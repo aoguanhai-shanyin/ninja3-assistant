@@ -36,7 +36,8 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private string? settled;
     private bool combatVisible;
     public Task Completion => completion.Task;
-    public int CaptureRate => combatVisible ? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => combatVisible ? CaptureContext.Combat : CaptureContext.Work;
+    public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {

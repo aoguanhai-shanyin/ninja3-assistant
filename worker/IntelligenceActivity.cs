@@ -51,6 +51,8 @@ internal sealed class IntelligenceActivity(string assets, OcrQueue ocr, Intellig
     private sealed record DailyRow(byte[] Label, DailyState State);
 
     public Task Completion => completion.Task;
+    public CaptureContext CaptureMode => screen.Phase is IntelligencePhase.Placement or IntelligencePhase.Prepared or IntelligencePhase.Combat
+        ? CaptureContext.Combat : CaptureContext.Work;
     public bool CanReceiveBountyInvite => !matching && common.IsBountyInviteCheckpoint;
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
     public bool IsExtra => continuous && dailyClaimed == DailyProgress.GameDay(Now);

@@ -9,7 +9,8 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
     private static readonly (string Id, string Label, string Pattern)[] Activities =
         [("multiplayer", "多人竞速", "多人竞速"), ("samescreen", "同屏竞速", "同屏竞速"), ("oni", "讨伐鬼族", "讨[伐代]鬼族")];
     private static readonly Rect Signs = new(0, 115, 1280, 137), IntroTitle = new(260, 119, 555, 188);
-    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true);
+    private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true,
+        weekendOni: true, teamInviteButtons: true);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DailySequence.Entry? activity;
@@ -20,6 +21,7 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
     private bool leaving;
 
     public Task Completion => completion.Task;
+    public CaptureContext CaptureMode => activity?.Policy.CaptureMode ?? CaptureContext.Work;
     public DateTimeOffset? RecheckAt { get; private set; }
     private IActivityCheckpoint? Checkpoint => activity?.Policy as IActivityCheckpoint;
     public bool CanReceiveBountyInvite => activity?.Policy.CanReceiveBountyInvite ?? false;
@@ -89,8 +91,21 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             if (roster.Close(touch)) nextTap = now + Qpc.Milliseconds(850);
             return;
         }
+        if (navigation.DeclineTeamInvitation(rgba) is { } decline)
+        {
+            request = null;
+            Tap(decline);
+            return;
+        }
         bool hall = navigation.ReadHall(rgba);
-        if (navigation.ReadLoginHome(rgba))
+        if (hall && navigation.OpenOniHallCard() is not null)
+        {
+            request = null;
+            if (leaving) Tap(new(77, 53));
+            else StartActivity("oni", "讨伐鬼族");
+            return;
+        }
+        if (navigation.ReadLoginHome(rgba, allowDailyVariant: true))
         {
             MoveFromHome();
             return;
@@ -103,9 +118,6 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             if (result.Error is not null) throw new InvalidOperationException("读取周末活动入口失败。", result.Error);
             var words = result.Words;
             bool Has(string pattern, Rect area) => Find(words, evidence, bgra, pattern, area).Any();
-            if (Has("同意", new(660, 480, 325, 103)) &&
-                Find(words, evidence, bgra, "^拒绝$", new(300, 480, 320, 103)).FirstOrDefault() is { Text: not null } decline &&
-                Tap(decline.Center)) return;
             if (IsHome(words, evidence, bgra))
             {
                 MoveFromHome();
@@ -117,12 +129,7 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
                 var entry = ReadHall(words, evidence, bgra);
                 if (entry is { Open: true } open)
                 {
-                    if (options.TryGetValue(open.Id, out string? mode))
-                    {
-                        status($"本期周末活动为{open.Label}，使用已配置的目标。");
-                        starting = Task.Run(() => startActivity(open.Id, mode));
-                    }
-                    else Defer($"本期周末活动为{open.Label}，该项目未启用。", retry: false);
+                    StartActivity(open.Id, open.Label);
                     return;
                 }
                 if (entry is { Open: false })
@@ -181,6 +188,16 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             if (retry) RecheckAt = (clock?.Invoke() ?? DateTimeOffset.UtcNow).AddMinutes(10);
             leaving = true;
             Tap(new(77, 53));
+        }
+
+        void StartActivity(string id, string label)
+        {
+            if (options.TryGetValue(id, out string? mode))
+            {
+                status($"本期周末活动为{label}，使用已配置的目标。");
+                starting = Task.Run(() => startActivity(id, mode));
+            }
+            else Defer($"本期周末活动为{label}，该项目未启用。", retry: false);
         }
     }
 

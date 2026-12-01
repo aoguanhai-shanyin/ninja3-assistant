@@ -31,6 +31,7 @@ WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni')
 ABYSS_DEFAULTS = dict(abyss_squad=0, abyss_first_relay=0, abyss_second_relay=0,
                       abyss_card_floor=1, abyss_percent_mode='remaining', abyss_percent_value=2,
                       abyss_paid_relay_date=None)
+CAPTURE_FPS_DEFAULTS = dict(work_fps=1, regional_watch_fps=20, combat_fps=60)
 
 
 def weekend_rotation_option(value):
@@ -66,9 +67,11 @@ class AssistantController:
         self.family_abyss_enabled = False
         self.family_war_enabled = self.family_war_autofill = self.family_boss_help = False
         self.family_abyss_settings = ABYSS_DEFAULTS.copy()
+        self.capture_fps = CAPTURE_FPS_DEFAULTS.copy()
         self.daily_tasks, self.bounty_grade = [], None
         self.bounty_squad = 0
         self.bounty_active_invite = self.bounty_passive_invite = True
+        self.bounty_alt_name = None
         self.pet_feed_reward = None
         self.hide_game_window = False
         self.last_status = self.backend = self.error = None
@@ -89,9 +92,11 @@ class AssistantController:
                     'family_abyss_enabled': self.family_abyss_enabled, **self.family_abyss_settings,
                     'family_war_enabled': self.family_war_enabled, 'family_war_autofill': self.family_war_autofill,
                     'family_boss_help': self.family_boss_help,
+                    **self.capture_fps,
                     'daily_tasks':list(self.daily_tasks), 'bounty_grade':self.bounty_grade,
                     'bounty_squad':self.bounty_squad,
                     'bounty_active_invite':self.bounty_active_invite,
+                    'bounty_alt_name':self.bounty_alt_name,
                     'bounty_passive_invite':self.bounty_passive_invite,
                     'pet_feed_reward':self.pet_feed_reward,
                     'hide_game_window':self.hide_game_window,
@@ -169,11 +174,21 @@ class AssistantController:
               weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer', weekend_rotation=None,
               xumi_enabled=False, daily_tasks=(),
               bounty_grade=None, bounty_squad=0, pet_feed_reward=None,
-              bounty_active_invite=True, bounty_passive_invite=True, abyss_enabled=False,
+              bounty_active_invite=True, bounty_passive_invite=True, bounty_alt_name=None,
+              abyss_enabled=False,
               family_abyss_enabled=False, family_abyss_settings=None, family_war_enabled=False,
-              family_war_autofill=False, family_boss_help=False, boss_profile=None, observe_only=False):
+              family_war_autofill=False, family_boss_help=False, boss_profile=None, observe_only=False,
+              work_fps=CAPTURE_FPS_DEFAULTS['work_fps'],
+              regional_watch_fps=CAPTURE_FPS_DEFAULTS['regional_watch_fps'],
+              combat_fps=CAPTURE_FPS_DEFAULTS['combat_fps']):
         if mode not in ('hayabusa', 'observe', 'capture', 'run', 'boss-profile'):
             raise ValueError('mode must be hayabusa, observe, capture, run, or boss-profile')
+        capture_fps = dict(work_fps=work_fps, regional_watch_fps=regional_watch_fps, combat_fps=combat_fps)
+        for key, value in capture_fps.items():
+            if type(value) is not int or not 1 <= value <= 60:
+                raise ValueError(f'{key} requires an integer from 1 to 60')
+        if mode != 'run' and capture_fps != CAPTURE_FPS_DEFAULTS:
+            raise ValueError('capture FPS options require run mode')
         if type(observe_only) is not bool or (observe_only and mode != 'boss-profile'):
             raise ValueError('observe_only is available only in boss-profile mode')
         if mode == 'boss-profile':
@@ -253,6 +268,11 @@ class AssistantController:
         if not (bounty_active_invite and bounty_passive_invite) and not (
                 mode == 'run' and {'bounty','bounty_s'}.intersection(daily_tasks)):
             raise ValueError('bounty invitation options require a bounty daily task in run mode')
+        if bounty_alt_name is not None:
+            if (not isinstance(bounty_alt_name, str) or not bounty_alt_name.strip() or '\x00' in bounty_alt_name or
+                    mode != 'run' or not bounty_active_invite or not {'bounty', 'bounty_s'}.intersection(daily_tasks)):
+                raise ValueError('bounty_alt_name requires active invitations and a bounty daily task in run mode')
+            bounty_alt_name = bounty_alt_name.strip()
         if pet_feed_reward is not None and (not isinstance(pet_feed_reward,str) or
                                            pet_feed_reward not in PET_FEED_REWARDS or
                                            mode != 'run' or 'pet_feed' not in daily_tasks):
@@ -275,10 +295,12 @@ class AssistantController:
             self.family_abyss_enabled, self.family_abyss_settings = family_abyss_enabled, abyss
             self.family_war_enabled, self.family_war_autofill = family_war_enabled, family_war_autofill
             self.family_boss_help = family_boss_help
+            self.capture_fps = capture_fps
             self.daily_tasks = list(dict.fromkeys(daily_tasks))
             self.bounty_grade = bounty_grade or ('D' if 'bounty' in self.daily_tasks else None)
             self.bounty_squad = bounty_squad
             self.bounty_active_invite = bounty_active_invite
+            self.bounty_alt_name = bounty_alt_name
             self.bounty_passive_invite = bounty_passive_invite
             self.pet_feed_reward = ((pet_feed_reward or DEFAULT_PET_FEED_REWARD)
                                     if 'pet_feed' in self.daily_tasks else None)
@@ -346,6 +368,10 @@ class AssistantController:
                     for key, value in self.family_abyss_settings.items():
                         if value is not None:
                             command.extend(('--' + key.replace('_', '-'), str(value)))
+                if self.mode == 'run':
+                    for key, value in self.capture_fps.items():
+                        if value != CAPTURE_FPS_DEFAULTS[key]:
+                            command.extend(('--' + key.replace('_', '-'), str(value)))
                 if self.daily_tasks:
                     command += ['--daily-tasks',*self.daily_tasks]
                 if self.bounty_grade is not None:
@@ -354,6 +380,8 @@ class AssistantController:
                     command += ['--bounty-squad',str(self.bounty_squad)]
                 if not self.bounty_active_invite:
                     command.append('--no-bounty-active-invite')
+                if self.bounty_alt_name:
+                    command += ['--bounty-alt-name', self.bounty_alt_name]
                 if not self.bounty_passive_invite:
                     command.append('--no-bounty-passive-invite')
                 if self.pet_feed_reward is not None:
@@ -577,9 +605,11 @@ class AssistantController:
                               bounty_grade=message.get('bounty_grade'),
                               bounty_squad=message.get('bounty_squad',0),
                               bounty_active_invite=message.get('bounty_active_invite',True),
+                              bounty_alt_name=message.get('bounty_alt_name'),
                               bounty_passive_invite=message.get('bounty_passive_invite',True),
                               pet_feed_reward=message.get('pet_feed_reward'),
-                              boss_profile=message.get('boss_profile'), observe_only=message.get('observe_only', False))
+                              boss_profile=message.get('boss_profile'), observe_only=message.get('observe_only', False),
+                              **{k: message[k] for k in CAPTURE_FPS_DEFAULTS if k in message})
         if command == 'launch':
             return self.launch(hide_game_window=message.get('hide_game_window',False))
         if command == 'screenshot':
@@ -677,11 +707,15 @@ def main():
     parser.add_argument('--family-boss-help', action='store_true')
     for key, default in ABYSS_DEFAULTS.items():
         parser.add_argument('--' + key.replace('_', '-'), type=str if default is None else type(default))
+    for key, default in CAPTURE_FPS_DEFAULTS.items():
+        parser.add_argument('--' + key.replace('_', '-'), type=int, choices=range(1, 61), metavar='1..60',
+                            help=f'capture FPS in run mode (default {default})')
     parser.add_argument('--daily-tasks',nargs='+',choices=tuple(CHORES),default=[])
     parser.add_argument('--bounty-grade',choices=('D','C','B','A'))
     parser.add_argument('--bounty-squad',type=int,choices=range(21),default=0,
                         help='bounty squad 1..20; 0 keeps the current squad')
     parser.add_argument('--no-bounty-active-invite',dest='bounty_active_invite',action='store_false')
+    parser.add_argument('--bounty-alt-name', help='exact in-game name for active bounty invitations')
     parser.add_argument('--no-bounty-passive-invite',dest='bounty_passive_invite',action='store_false')
     parser.add_argument('--pet-feed-reward',choices=tuple(PET_FEED_REWARDS))
     parser.add_argument('--hide-game-window',action='store_true')
@@ -689,6 +723,9 @@ def main():
     parser.add_argument('--page', help='destination page ID for --command navigate')
     args = parser.parse_args()
     abyss_settings = {k: getattr(args, k) for k in ABYSS_DEFAULTS if getattr(args, k) is not None}
+    capture_fps = {k: getattr(args, k) for k in CAPTURE_FPS_DEFAULTS if getattr(args, k) is not None}
+    if capture_fps and (args.command != 'start' or args.mode != 'run'):
+        parser.error('capture FPS options require --command start --mode run')
     if args.family_abyss_enabled and (args.command != 'start' or args.mode != 'run'):
         parser.error('--family-abyss-enabled requires --command start --mode run')
     if (args.family_war_enabled or args.family_war_autofill) and (args.command != 'start' or args.mode != 'run'):
@@ -752,7 +789,7 @@ def main():
     if args.command:
         message = {'command': args.command, 'mode': args.mode}
         if args.command == 'start':
-            message.update(activity_enabled=args.activity_enabled, activity_mode=args.activity_mode)
+            message.update(activity_enabled=args.activity_enabled, activity_mode=args.activity_mode, **capture_fps)
             if args.mode == 'boss-profile':
                 message.update(boss_profile=args.boss_profile, observe_only=args.observe_only)
             if args.weekend_rotation is not None:
@@ -780,6 +817,8 @@ def main():
                 message['bounty_squad'] = args.bounty_squad
             if not args.bounty_active_invite:
                 message['bounty_active_invite'] = False
+            if args.bounty_alt_name is not None:
+                message['bounty_alt_name'] = args.bounty_alt_name
             if not args.bounty_passive_invite:
                 message['bounty_passive_invite'] = False
             if args.pet_feed_reward is not None:

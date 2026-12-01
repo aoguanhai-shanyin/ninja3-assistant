@@ -36,7 +36,8 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IFramePoli
     private string deferredReason = "深渊备战连续两场贡献为零，今日暂缓。";
 
     public Task Completion => completion.Task;
-    public int CaptureRate => inRound ? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => inRound ? CaptureContext.Combat : CaptureContext.Work;
+    public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
     public bool NeedsRetry { get; private set; }
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {

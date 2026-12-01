@@ -88,6 +88,8 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         VerifyRosterScrollPosition();
         VerifyFamilyWarRules();
         VerifyFamilyBossRewardButton();
+        VerifyFamilyBossWeeklyFlow();
+        VerifyBountyAltName();
         await SlowSdk();
         await ExpiryAtSdkBoundary();
         await VerifyAdditionalWeapon();
@@ -102,6 +104,7 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         await RecoverCapture();
         await VerifyOcrRequestLifecycle();
         var captureRates = await VerifyAdaptiveCapture();
+        var configuredCapture = await VerifyConfiguredCapture();
         await using var ocr = new OcrQueue(simulatedDelayMs: 150);
         using var policy = new Simulation(45, ocr);
         using var touch = new TouchLoop(new MockTouch());
@@ -117,7 +120,7 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         Check(metrics.GetProperty("replaced").GetInt64() > 0, "slow inference did not replace pending frames");
         var ocrMetrics = ProtocolJson.ToElement(ocr.Metrics());
         Check(ocrMetrics.GetProperty("dropped").GetInt64() > 0, "slow OCR did not replace pending requests");
-        return new { verified = true, captureRates, overloaded = metrics, ocr = ocrMetrics };
+        return new { verified = true, captureRates, configuredCapture, overloaded = metrics, ocr = ocrMetrics };
     }
 
     private sealed class CaptureRateProbe : IFrameSource, IFramePolicy
@@ -148,6 +151,71 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         Check(loop.Fault is null && menu is >= 5 and <= 16 && battle >= menu * 2,
             $"adaptive capture did not switch from menu to battle: {menu} vs {battle} frames");
         return new { menu, battle };
+    }
+
+    private sealed class ConfiguredCaptureProbe : IFrameSource, IFramePolicy
+    {
+        public int Requested;
+        public int Frames;
+        public CaptureContext CaptureMode => (CaptureContext)Volatile.Read(ref Requested);
+        public void Capture(Span<byte> pixels) => Interlocked.Increment(ref Frames);
+        public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels) { }
+        public void Decide(FrameStamp stamp, TouchLoop touch)
+        {
+            if (CaptureMode == CaptureContext.Work)
+                new GameScreen(stamp, GameScene.Home).TapAt(new(100, 100), touch);
+        }
+    }
+
+    private static async Task<object> VerifyConfiguredCapture()
+    {
+        var rates = CaptureRates.Default;
+        var custom = new CaptureRates(7, 21, 41);
+        Check(rates == new CaptureRates(1, 20, 60) && custom.For(CaptureContext.Work) == 7 &&
+            custom.For(CaptureContext.RegionalWatch) == 21 && custom.For(CaptureContext.Combat) == 41,
+            "capture rates must resolve independently for all configured modes");
+        var probe = new ConfiguredCaptureProbe();
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        using var loop = new FrameLoop(probe, probe, touch, rates);
+        Check(loop.TargetCaptureRate == 1, "configured work rate must be active at startup");
+        await Await(() => device.UpCount > 0, 3_000, "normal tap must complete at 1 FPS");
+        int work = await CountFrames(1150);
+        Check(work is >= 1 and <= 2, $"1 FPS work capture delivered {work} frames in 1150 ms");
+        Volatile.Write(ref probe.Requested, (int)CaptureContext.RegionalWatch);
+        await Await(() => loop.TargetCaptureRate == 20, 2_000, "regional capture did not switch to 20 FPS");
+        int firstWatch = Volatile.Read(ref probe.Frames);
+        await Await(() => Volatile.Read(ref probe.Frames) > firstWatch, 550,
+            "faster capture waited out the previous 1 FPS period");
+        int regionalWatch = await CountFrames(650);
+        Check(regionalWatch is >= 8 and <= 20, $"20 FPS regional capture delivered {regionalWatch} frames in 650 ms");
+        Volatile.Write(ref probe.Requested, (int)CaptureContext.Combat);
+        await Await(() => loop.TargetCaptureRate == 60, 1_500, "battle capture did not switch to 60 FPS");
+        int combat = await CountFrames(650);
+        Check(combat >= regionalWatch * 2 && combat <= 53, $"combat cadence did not increase: {regionalWatch} vs {combat}");
+        Volatile.Write(ref probe.Requested, (int)CaptureContext.Work);
+        await Await(() => loop.TargetCaptureRate == 1, 1_500, "capture did not return to the work cadence");
+        await touch.Pause().WaitAsync(TimeSpan.FromSeconds(2));
+        Check(touch.Resume(), "1 FPS capture did not resume");
+        using var screenshot = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        Check((await loop.Snapshot(screenshot.Token)).Length == FrameLoop.BufferSize,
+            "snapshot failed to capture a fresh frame at 1 FPS");
+        Check(loop.Fault is null && touch.Fault is null, "configured capture produced a frame or touch error");
+        return new { work, regionalWatch, combat, touchAtOneFps = true, wokeForFasterCapture = true, snapshotAtOneFps = true };
+
+        async Task<int> CountFrames(int ms)
+        {
+            int before = Volatile.Read(ref probe.Frames);
+            await Task.Delay(ms);
+            return Volatile.Read(ref probe.Frames) - before;
+        }
+
+        static async Task Await(Func<bool> reached, int timeoutMs, string failure)
+        {
+            long until = Qpc.Now + Qpc.Milliseconds(timeoutMs);
+            while (!reached() && Qpc.Now < until) await Task.Delay(10);
+            Check(reached(), failure);
+        }
     }
 
     private static void VerifyFamilyWarRules()
@@ -189,6 +257,43 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         Cv2.Rectangle(rgba, new Rect(410, 582, 127, 41), Scalar.Gray, -1);
         Check(FamilyBoss.FindRewardButton(words, evidence, current, rgba) is null,
             "a disabled family boss reward button must not send a click");
+    }
+
+    private static void VerifyFamilyBossWeeklyFlow()
+    {
+        using var rgba = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, new Scalar(21, 35, 59, 255));
+        Cv2.Rectangle(rgba, new Rect(403, 582, 142, 41), new Scalar(252, 209, 81, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(455, 596, 32, 12), new Scalar(65, 43, 19, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(400, 306, 100, 12), Scalar.White, -1);
+        using var evidence = rgba.CvtColor(ColorConversionCodes.RGBA2BGRA);
+        OcrQueue.Word[] create = [new("奖励已领取", 390, 300, 292, 27), new("创建队伍", 436, 591, 76, 23)];
+        Check(FamilyBoss.FindCreateButton(create, evidence, evidence, rgba) == new ScreenPoint(474, 602),
+            "a claimed reward must not block the next usable family boss Create Team button");
+        Cv2.Rectangle(rgba, new Rect(403, 582, 142, 41), Scalar.Gray, -1);
+        Check(FamilyBoss.FindCreateButton(create, evidence, evidence, rgba) is null,
+            "a disabled Create Team button must not be clicked");
+
+        bool Limited(string text) => FamilyBoss.FindWeeklyLimit([new(text, 390, 300, 292, 27)], evidence, evidence);
+        Check(Limited("本周家族首领挑战次数已用完") && Limited("本周无法再创建队伍") && Limited("本周剩余挑战次数：０") &&
+            !Limited("本周奖励领取次数已用完") && !Limited("奖励已领取") && !Limited("本周挑战次数：0/10") &&
+            !Limited("队伍人数不足") && !Limited("今日已领取"),
+            "weekly completion requires explicit game evidence that further challenges or team creation are unavailable");
+
+        var reset = new DateTimeOffset(2026, 11, 29, 5, 0, 0, TimeSpan.FromHours(8));
+        Check(FamilyBoss.NextWeek(reset.AddSeconds(-1)) == reset && FamilyBoss.NextWeek(reset) == reset.AddDays(7),
+            "family boss must recheck on the next weekly boundary, not the next day");
+    }
+
+    private static void VerifyBountyAltName()
+    {
+        var words = BountyRosterPage.PlaceNames([new("小", 12, 36, 18, 24), new("号", 30, 36, 18, 24)]);
+        Check(words.All(word => word.Y == 120) && words[0].X < words[1].X &&
+            BountyRosterPage.MatchesExactName("小号", string.Concat(words.Select(word => word.Text))),
+            "roster OCR must restore positions and reconstruct split nickname glyphs");
+        Check(!BountyRosterPage.MatchesExactName("小号", "小号二") &&
+            !BountyRosterPage.MatchesExactName("小号A", "小号a") &&
+            !BountyRosterPage.MatchesExactName("小号A", "小号Ａ") &&
+            !BountyRosterPage.MatchesExactName("小号", ""), "only the full exact nickname may be invited");
     }
 
     private static async Task VerifyOcrRequestLifecycle()

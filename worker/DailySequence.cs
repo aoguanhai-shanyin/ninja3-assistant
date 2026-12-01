@@ -59,8 +59,10 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     private bool waitingForWork;
     private bool reportedDayComplete;
 
-    public bool Empty => entries.Count == 0 && resumeFamilyBossInvitation is null;
+    public bool Empty => entries.Count == 0 && resumeFamilyBossInvitation is null && resumeInvitation is null;
     public int CaptureRate => active?.Policy.CaptureRate ?? FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => invitationOverlay || active is null && navigation?.HasIncomingInvitation == true
+        ? CaptureContext.Responsive : active?.Policy.CaptureMode ?? CaptureContext.Work;
     public Task Completion => completion.Task;
     internal bool CanAcceptFamilyBossInvitation => resumeFamilyBossInvitation is not null && preparing is null && finishing is null &&
         (active?.Policy.CanReceiveBountyInvite == true || active is null && (hasSeenTaskMenu || waitingForWork));
@@ -112,14 +114,18 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         }
         if (activityError is not null)
             return;
-        if (!entry.Completion.IsCompleted && entry.Policy is not FamilyAbyssChallenge &&
-            navigation?.RecognizeActiveInvitation(stamp, pixels, entry.Policy.CanReceiveBountyInvite) == true)
+        bool checkInvite = !entry.Completion.IsCompleted;
+        bool familyAbyss = entry.Policy is FamilyAbyssChallenge;
+        if (checkInvite && navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss) == true)
         {
             invitationOverlay = true;
             return;
         }
         try { entry.Policy.Recognize(stamp, pixels); }
         catch (Exception error) { activityError = error; }
+        if (checkInvite && activityError is null && entry.Policy is DailyBounty { HasExpandedInvitation: true } &&
+            navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss, confirmedButtons: true) == true)
+            invitationOverlay = true;
     }
 
     public void Decide(FrameStamp stamp, TouchLoop touch)
@@ -277,8 +283,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             }
             day = today;
         }
-        bool abyssDue = entries.Any(item => item.Label == "家族深渊挑战" && Ready(item));
-        if (!abyssDue && HandleInvitation()) return;
+        if (HandleInvitation()) return;
         if (entries.All(item => item.DeferredDay == day || item.Done && item.RecheckAt is null))
         {
             if (!stayOnline) completion.TrySetResult();
@@ -308,7 +313,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             "深渊备战" => TaskMenuDestination.Abyss,
             "家族深渊挑战" or "家族深渊领奖" => TaskMenuDestination.FamilyAbyss,
             "家族战" => TaskMenuDestination.FamilyWar,
-            "家族首领" => TaskMenuDestination.FamilyWar,
+            "家族首领" => TaskMenuDestination.FamilyBoss,
             "邮件奖励" => TaskMenuDestination.Mailbox,
             "周末活动" or "讨伐鬼族" => TaskMenuDestination.WeekendActivity,
             "创意工坊周任务" => TaskMenuDestination.CreativeWorkshop,
@@ -380,8 +385,13 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 waitingForWork = false;
                 if (active is not null)
                 {
-                    current!.Parked = active;
-                    current.Interrupted = true;
+                    if (entries.Contains(current!))
+                    {
+                        current!.Parked = active;
+                        current.Interrupted = true;
+                    }
+                    else
+                        active.Resources.Dispose();
                     active = null;
                 }
                 string source = invite.Source == BountySocialGoal.Friend ? "好友" : "族员";

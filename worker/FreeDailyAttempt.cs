@@ -69,7 +69,7 @@ internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, Free
                 Defer(now);
             }
             else if (submitted && kind == FreeDailyKind.Blessing)
-                ExamineText(stamp, touch, now);
+                ReadAvailability(stamp, now);
             return;
         }
         if (screen.Is(GameScene.Reward) && screen.Tap(GameControl.ConfirmResult, touch, holdMs: 70))
@@ -82,8 +82,8 @@ internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, Free
             Defer(now);
             return;
         }
-        if (screen.Scene is GameScene.Unknown || screen.Is(target))
-            ExamineText(stamp, touch, now);
+        if (screen.Is(target))
+            ReadAvailability(stamp, now);
     }
 
     private bool Navigate(TouchLoop touch)
@@ -116,15 +116,15 @@ internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, Free
         }
     }
 
-    private void ExamineText(FrameStamp stamp, TouchLoop touch, long now)
+    private void ReadAvailability(FrameStamp stamp, long now)
     {
-        Rect area = screen.Is(target) ? kind switch
+        Rect area = kind switch
         {
             FreeDailyKind.Weapon => new(620, 570, 330, 140),
             FreeDailyKind.Curse => new(280, 575, 320, 135),
             _ when submitted && screen.FreeAttempt is not null => new(300, 235, 660, 47),
             _ => new(65, 580, 465, 60)
-        } : new(180, 540, 810, 178);
+        };
         using var current = new Mat(rgba, area);
         Cv2.CvtColor(current, bgra, ColorConversionCodes.RGBA2BGRA);
         OcrQueue.Result? result = ocr.TakeConfirmed(stamp, item =>
@@ -146,27 +146,15 @@ internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, Free
         {
             string text = string.Concat((checkedText.Text ?? "").Normalize(NormalizationForm.FormKC)
                 .Where(c => !char.IsWhiteSpace(c)));
-            if (screen.Is(target))
+            if (kind == FreeDailyKind.Blessing && submitted && text.Contains("服务器维护期间", StringComparison.Ordinal))
             {
-                if (kind == FreeDailyKind.Blessing && submitted && text.Contains("服务器维护期间", StringComparison.Ordinal))
-                {
-                    completion.TrySetException(new InvalidOperationException("家族祈福处于维护，保留今日次数待重试。"));
-                    return;
-                }
-                if (IsCompleted(kind, text))
-                {
-                    completion.TrySetResult();
-                    return;
-                }
+                completion.TrySetException(new InvalidOperationException("家族祈福处于维护，保留今日次数待重试。"));
+                return;
             }
-            else if (submitted && text.Contains("确定", StringComparison.Ordinal) &&
-                (text.Contains("再抽一次", StringComparison.Ordinal) || text.Contains("再炼化1次", StringComparison.Ordinal)))
+            if (IsCompleted(kind, text))
             {
-                if (RewardConfirm(checkedText.Words, area) is { } button && screen.TapAt(button, touch, holdMs: 70))
-                {
-                    Defer(now);
-                    return;
-                }
+                completion.TrySetResult();
+                return;
             }
         }
         if (request is null)
@@ -176,21 +164,6 @@ internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, Free
             ocr.Submit(stamp, "daily-attempt", bgra);
             request = stamp;
         }
-    }
-
-    private static ScreenPoint? RewardConfirm(OcrQueue.Word[] words, Rect area)
-    {
-        for (int i = 0; i < words.Length; i++)
-        {
-            var word = words[i];
-            if (word.Text == "确定")
-                return new(area.X + word.Center.X, area.Y + word.Center.Y);
-            if (word.Text == "确" && i + 1 < words.Length && words[i + 1].Text == "定" &&
-                Math.Abs(words[i + 1].Center.Y - word.Center.Y) < 12 &&
-                words[i + 1].Center.X - word.Center.X is >= 0 and <= 50)
-                return new(area.X + (word.Center.X + words[i + 1].Center.X) / 2, area.Y + word.Center.Y);
-        }
-        return null;
     }
 
     internal static bool IsCompleted(FreeDailyKind kind, string text) => kind == FreeDailyKind.Blessing

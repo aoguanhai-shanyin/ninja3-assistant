@@ -54,13 +54,23 @@ try {
         'daily-cleanup/mail-title.png', 'daily-cleanup/mail-empty.png', 'daily-cleanup/mail-claim.png', 'daily-cleanup/mail-claimed.png',
         'daily-cleanup/mail-bulk.png', 'daily-cleanup/mail-no-attachment.png',
         'daily-cleanup/mail-payout.png', 'daily-cleanup/mail-confirm.png', 'regional-boss/home-chat.png',
-        'family-boss/room-title.png', 'family-boss/room-wait.png', 'family-boss/invite-slot.png', 'abyss/result-continue.png',
+        'family-boss/board-title.png', 'family-boss/courtyard-entry.png', 'family-boss/courtyard-entry-warm.png', 'family-boss/room-title.png',
+        'family-boss/room-wait.png', 'family-boss/invite-slot.png', 'family-boss/victory.png',
+        'family-boss/weekly-complete.png', 'abyss/result-continue.png',
+        'workshop/home-entry.png', 'workshop/hall-card.png', 'workshop/title.png',
+        'workshop/tab.png', 'workshop/challenges.png', 'workshop/task-icon.png',
+        'workshop/challenge.png', 'workshop/tasks.png', 'workshop/ten-games.png',
+        'workshop/claimed.png', 'workshop/detail.png', 'workshop/solo.png',
+        'weekend-oni/hall-card.png', 'weekend-oni/hall-open.png', 'weekend-oni/intro.png',
+        'weekend-oni/enter.png', 'weekend-oni/lobby-title.png', 'weekend-oni/lobby-ranks.png',
+        'bounty-daily/channel-selector.png', 'bounty-daily/channel-team.png', 'bounty-daily/channel-race.png',
+        'bounty-daily/channel-family.png', 'bounty-daily/channel-send.png',
         'bounty-combat/boss-portrait-frame.png', 'bounty-combat/boss-level-label.png',
         'ninjutsu-icon.png', 'xumi/red-ninjutsu.png',
         'bounty-daily/order-title.png', 'bounty-daily/order-locked-title.png',
         'bounty-daily/join-daily.png', 'bounty-daily/order-join-success.png',
         'bounty-daily/order-join-started.png',
-        'regional-boss/join-team.png', 'regional-boss/leader-stage.png',
+        'regional-boss/join-button.png', 'regional-boss/join-room-failed.png', 'regional-boss/leader-stage.png',
         'join.png', 'join-bottom.png', 'join-disbanded.png', 'join-closed.png', 'battle-word.png',
         'menu-title.png', 'menu-reverse.png', 'startup-retry.png', 'result-boss.png',
         'invite-accept.png', 'invite-decline.png', 'invite-label.png', 'invite-family-boss-title.png',
@@ -83,7 +93,9 @@ try {
         'intelligence-tasks/reward-medal-daily.png', 'intelligence-tasks/reward-confirm.png',
         'intelligence-tasks/claim-label.png', 'intelligence-tasks/claimed-label.png',
         'family-war/list-back.png', 'family-war/list-flag.png', 'family-war/all-join.png', 'family-war/enter.png',
-        'family-war/battle-chest.png', 'family-war/remaining.png', 'family-war/empty-slot.png'
+        'family-war/battle-chest.png', 'family-war/remaining.png', 'family-war/empty-slot.png',
+        'family-war/preparation.png', 'family-war/single-format.png',
+        'family-war/lock-title.png', 'family-war/lock-window.png', 'family-war/join-slot.png'
     )
     $assets += [IO.Directory]::EnumerateFiles((Join-Path $root 'assets/intelligence-battle'), '*.png') |
         ForEach-Object { "intelligence-battle/$([IO.Path]::GetFileName($_))" }

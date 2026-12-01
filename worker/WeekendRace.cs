@@ -61,6 +61,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private DateOnly? dailyClaimed;
 
     public Task Completion => completion.Task;
+    public CaptureContext CaptureMode => screen.Phase is WeekendPhase.Ready or WeekendPhase.Race or WeekendPhase.Relay or WeekendPhase.Respawn
+        ? CaptureContext.Combat : CaptureContext.Work;
     public static bool IsOpen(DateTimeOffset utc) => utc.UtcDateTime.AddHours(8).Hour is >= 9 and < 23;
     public bool IsExtra => mode != "daily" && dailyClaimed == DailyProgress.GameDay(DateTimeOffset.UtcNow);
     public bool CanYield => !leaving && !armed && checkedTasks && screen.Phase == WeekendPhase.Lobby;
