@@ -36,7 +36,6 @@ class BossDebugger(VideoCommandEditor, Editor):
         self.box_start = None
         self.drag_box = None
         self.inference_rows = {}
-        self.inference_source = None
         self.detection_session = None
         self.pending_detection = None
         self.job = None

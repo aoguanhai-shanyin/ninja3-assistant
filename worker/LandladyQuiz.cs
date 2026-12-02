@@ -3,8 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class LandladyQuiz(string assets, OcrQueue ocr, DailyProgress progress) : IFramePolicy, IDisposable
+internal sealed class LandladyQuiz(string assets, OcrQueue ocr, DailyProgress progress) : IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr, DailyProgress progress) =>
+        new LandladyQuiz(assets, ocr, progress);
+
     private static readonly Rect Header = new(90, 0, 340, 105);
     internal const string PageTitle = ArenaRewards.Landlady + "|[板极版]娘[问問向]答";
     private static readonly Rect QuizText = new(445, 112, 745, 458);

@@ -12,9 +12,34 @@ build/ninja3-net11/worker/Ninja3Worker.exe --mode verify
 
 正式运行（`--mode run`）可通过 `--work-fps`、`--regional-watch-fps`、`--combat-fps` 指定采集帧率。三者默认分别为 1、20、60，范围为 1–60 的整数。运行指标中的 `targetCaptureHz` 是当前目标，`captureHz` 是统计窗口内实测采集频率。独立调试和离线回放保留各自的采集节奏。
 
-本地素材齐备时，`python -m tools.testing.verify_daily_worker` 使用正式 Worker 和模拟触控回放全部 16 项日常。`tools/testing/verify_worker_identity.ps1 -Release dist/Ninja3Assistant -Image <截图>` 使用同一份 Worker 验证 Windows 包标识和中文 OCR，随后注销临时包。
+本地素材齐备时，`python -m tools.testing.verify_daily_worker --tasks monthly` 用正式 Worker 和模拟触控回放月签案例。省略 `--tasks` 会运行该工具已登记的日常案例。其他模块的回放命令和实测参数见[按活动调试](../docs/ACTIVITY_DEBUGGING.md)。从开发到验证、打包的步骤见[开发指南](../CONTRIBUTING.md)。
+
+`tools/testing/verify_worker_identity.ps1 -Release dist/Ninja3Assistant -Image <截图>` 使用发布包的 Worker 验证 Windows 包标识和中文 OCR，随后注销临时包。
 
 离线回放用 `--repository <目录>` 指定包含 `tests/fixtures/` 的根目录，识别资源仍由 `--assets` 指定。截图、账号相关样例和录制日志只在本地留存，清理 `data/` 不会移除这些回放输入。
+
+## 独立更新 C# 活动策略
+
+每个活动标识可以安装一个 DLL。同一实现支持多个标识时也可分别发布，例如普通悬赏 `bounty`、S 级 `bounty_s` 和受邀悬赏 `bounty-invite`。构建工具的帮助列出完整标识，`SOURCES` 表列出每个 DLL 包含的 C# 文件。
+
+```powershell
+python -m tools.build.build_activity --help
+python -m tools.build.build_activity mail
+python -m tools.build.build_activity mail --install
+python -m tools.build.build_activity --all
+```
+
+默认目标是 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。使用 `--worker <exe>` 可针对候选包编译，`--dotnet <exe>` 可指定 .NET 11 SDK。已校验的 DLL 默认写入 `build/activities/<id>.dll`。针对不同 Worker 构建时，可用 `--output-dir <目录>` 分开保存。Windows 核心验证使用 `build/core-activities/`。`--install` 原子替换当前用户的 `%LOCALAPPDATA%/Ninja3Assistant/activities/<id>.dll`，该用户运行的所有实例都可以读取它。DLL 以 Worker 的权限执行，应使用自己构建或信任的代码。
+
+Worker 在每次创建活动时检查对应文件，校验活动标识、宿主程序集的 ModuleVersionId、依赖及 `Create` 工厂签名，再切换到新版本。已开始的战斗、停驻待恢复的任务和已提交的输入计划继续由原活动处理。独立战斗模式在下一次启动该模式时加载。坏文件或不兼容的版本会在状态日志中报告，当前进程沿用最近成功加载的版本；新进程可以使用内置版本。删除覆盖文件可在下一次创建任务时恢复内置版本。策略开始执行后的业务异常仍由任务原有重试逻辑处理。
+
+调度、帧、触控、识别模型与跨程序集的进度类型由 Worker 提供，活动可替换自己的 C# 流程和包内辅助代码。新增活动时，在 `Activities.cs` 注册标识和强类型 `Create` 工厂，将实现文件加入构建工具的 `SOURCES`，调度入口通过注册的工厂创建实例。`--all` 会比对两侧标识，并逐一编译和绑定。
+
+升级 Worker 后，需对新的发布包重新编译本地覆盖。离线验证单个已编译文件可运行：
+
+```powershell
+dist/Ninja3Assistant/worker/Ninja3Worker.exe --mode verify-activity --activity mail --plugin build/activities/mail.dll
+```
 
 ## 游戏界面 API
 
@@ -51,7 +76,7 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 | `verify-invite` | 用 `--home`、`--invite` 回放邀请，验证按来源和等级接受或拒绝。 |
 | `training-probe` | 从当前画面进入隼白训练所，提交并撤回一次滑步计划。传入 `--measure-combat` 可单独测量最多 90 秒的战斗采集、识别和即时按下延迟。 |
 | `bounty-board-probe` | 回放列表，输出筛选、队伍按钮和入队提示。可用 `--frames 40` 记录重复识别耗时。 |
-| `verify-activity-settlement` | `--activity` 可选 `bounty`、`intelligence`、`intelligence-match`、`weekend`、`abyss`、`abyss-full`、`abyss-claims`、`xumi`、`task-navigation`，复核活动动作、结算或跨活动返回。 |
+| `verify-activity-settlement` | 用 `--activity` 指定回放场景，例如 `bounty`、`intelligence-match` 或 `task-navigation`，复核活动动作、结算或跨活动返回。 |
 | `verify-output` | 模拟消费者停止读取大截图，验证决策回调、计数和退出的输出顺序。 |
 | `verify-hayabusa` | 检查板型目录与动作时序，指定 `--recording` 可以复核逐帧轨迹。 |
 | `verify-xumi-combat` | 指定 `--runs` 回放须弥的战斗、编队与日常页面。 |
@@ -64,7 +89,7 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 | `xumi-screen-probe` | 回放须弥幻境界面，读取双队队首状态、难度和结算按钮。 |
 | `weekend-screen-probe` | 回放竞速界面，使用一次模板模型推理输出场景和障碍。 |
 
-正式 Worker 接受 `monthly limited blessing weapon curse bounty_shop daily_shop house bounty bounty_s friend_rice village rank pet_feed arena_reward landlady_quiz`，以及 WinUI 的情报模拟战、周末竞速、须弥幻境和深渊选项。
+查看 [活动调试索引](../docs/ACTIVITY_DEBUGGING.md) 可从策略 DLL 标识找到对应的 `run` 参数。例如家族首领的 DLL 标识是 `family-boss`，日常任务参数是 `--daily-tasks family_boss`。
 
 `observe` 和 `video-probe` 可加 `--player`。Worker 在进入帧循环前预热隼白玩家定位模型，并通过 `screen.Player` 返回玩家位置。隼白场景调试与离线预览还加载攻击检测模型，使用 `screen.Attacks` 返回同帧攻击范围。CPU 对照仅用于离线诊断。
 

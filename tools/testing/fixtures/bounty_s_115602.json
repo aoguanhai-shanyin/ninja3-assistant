@@ -1,0 +1,18 @@
+{
+  "directory": "runtime/daily-cleanup/runs/20261119-115602-176300-bounty-S",
+  "frames": {
+    "hub": {
+      "file": "0006-bounty_hub-tap.png",
+      "sha256": "e271a7707a3ae74729e878b4a6cfd62f73f187a21bb6fe75fbec9f6c786540c1"
+    },
+    "tasks": {
+      "file": "0008-bounty_tasks-tap.png",
+      "sha256": "04d150b5a063766dc9e6c91eb60c5dc7839086fad7071faed03051171e495939"
+    },
+    "board": {
+      "file": "0012-bounty_order-tap.png",
+      "sha256": "c5a392df08fbb3dd4beb1e4c26fe0a864a695bacb0f3991ed2affccb8ea08bbb"
+    }
+  },
+  "expectedTaps": [[155, 675], [1025, 155], [930, 400], [401, 307]]
+}

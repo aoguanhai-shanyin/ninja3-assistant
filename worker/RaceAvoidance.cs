@@ -6,7 +6,10 @@ internal sealed class RaceAvoidance : IDisposable
 {
     private const int Columns = FrameLoop.Width / 4;
     private const int GroundRows = 140;
-    private readonly int[] sum = new int[(FrameLoop.Height + 1) * Columns];
+    private const int FirstGroundY = 300;
+    private const int SampleTop = FirstGroundY - 20;
+    private const int SampleBottom = FirstGroundY + 2 * (GroundRows - 1) + 40;
+    private readonly int[] sum = new int[(SampleBottom - SampleTop + 1) * Columns];
     private readonly float[] contrast = new float[GroundRows * Columns];
     private readonly Mat gray = new();
     private readonly Mat orange = new();
@@ -32,7 +35,7 @@ internal sealed class RaceAvoidance : IDisposable
         MakeContrast();
         for (int i = 0; i < GroundRows; i++)
         {
-            int y = 300 + 2 * i - 15;
+            int y = FirstGroundY + 2 * i - 15;
             if (y < playerY + 45)
                 continue;
             float value = Median(i, before, end);
@@ -114,16 +117,16 @@ internal sealed class RaceAvoidance : IDisposable
 
     private unsafe void MakeContrast()
     {
-        for (int y = 0; y < FrameLoop.Height; y++)
+        for (int y = SampleTop; y < SampleBottom; y++)
         {
             byte* line = (byte*)gray.Ptr(y);
-            int a = y * Columns, b = a + Columns;
+            int a = (y - SampleTop) * Columns, b = a + Columns;
             for (int x = 0; x < Columns; x++)
                 sum[b + x] = sum[a + x] + line[4 * x];
         }
         for (int i = 0; i < GroundRows; i++)
         {
-            int y = 300 + 2 * i;
+            int y = FirstGroundY - SampleTop + 2 * i;
             for (int x = 0; x < Columns; x++)
                 contrast[i * Columns + x] = (sum[(y - 5) * Columns + x] - sum[(y - 20) * Columns + x]) / 15f -
                     (sum[(y + 40) * Columns + x] - sum[(y + 15) * Columns + x]) / 25f;

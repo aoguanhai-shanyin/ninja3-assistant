@@ -4,8 +4,13 @@ namespace Ninja3Worker;
 
 internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bountySquad, Action<string> status,
     Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false,
-    BountySquadMemory? squadMemory = null) : IFramePolicy, IDisposable
+    BountySquadMemory? squadMemory = null) : IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr, int bountySquad, Action<string> status,
+        Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false,
+        BountySquadMemory? squadMemory = null) =>
+        new WeekendOni(assets, ocr, bountySquad, status, victory, clock, regionRecruit, squadMemory);
+
     private const string Name = "讨[伐代]鬼族";
     private static readonly Rect Title = new(0, 0, 540, 105);
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, dailyBounty: true,

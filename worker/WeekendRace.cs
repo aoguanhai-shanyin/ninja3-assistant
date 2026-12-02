@@ -4,25 +4,14 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class WeekendMatchProgress
-{
-    private DateOnly day;
-    public int Completed { get; private set; }
-    public void ResetForDay(DateOnly today)
-    {
-        if (today != day)
-        {
-            Completed = 0;
-            day = today;
-        }
-    }
-    public void Record() => Completed++;
-}
-
 internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel model, string activity, string mode,
     WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false)
-    : IFramePolicy, IActivityCheckpoint, IDisposable
+    : IActivity, IActivityCheckpoint
 {
+    public static IActivity Create(string assets, OcrQueue ocr, WeekendModel model, string activity, string mode,
+        WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false) =>
+        new WeekendRace(assets, ocr, model, activity, mode, progress, matchFinished, ownsModel);
+
     private readonly WeekendVision vision = new(assets, model);
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true);
     private readonly RaceAvoidance avoidance = new();

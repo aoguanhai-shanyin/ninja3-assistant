@@ -34,7 +34,6 @@ from ninja3_assistant.vision.winml import model_session
 
 _LOG = logging.getLogger(__name__)
 MODEL_NAME = 'template-match.onnx'
-_GPU_LOCK_FAILED = object()
 
 
 @dataclass(frozen=True, slots=True)

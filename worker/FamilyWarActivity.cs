@@ -3,8 +3,12 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAndCollect, bool autoFill,
-    Action<string> status) : IFramePolicy, IDisposable
+    Action<string> status) : IActivityStatus
 {
+    public static IActivityStatus Create(string assets, OcrQueue ocr, bool playAndCollect, bool autoFill,
+        Action<string> status) =>
+        new FamilyWarActivity(assets, ocr, playAndCollect, autoFill, status);
+
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, teamInviteButtons: true);
     private readonly FamilyWarScreen war = new(assets);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();

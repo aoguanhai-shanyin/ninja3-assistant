@@ -26,6 +26,23 @@ REPO = Path(__file__).resolve().parents[3]
 _ACTIVE = {"starting", "running", "paused", "stopping"}
 
 
+def verify_profile(profile, worker):
+    result = subprocess.run([str(worker), '--mode', 'verify-boss-profile', '--boss-profile', str(profile)],
+        capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if result.returncode:
+        raise ValueError((result.stderr or result.stdout)[-3000:])
+    for line in result.stdout.splitlines():
+        if line.startswith('{'):
+            event = json.loads(line)
+            value = event.get('value')
+            if event.get('event') == 'verification' and isinstance(value, dict) and value.get('passed') is True:
+                version = value.get('strategyVersion')
+                if isinstance(version, str) and version:
+                    return result.stdout, version
+    raise ValueError('Worker 没有返回带策略版本的规则校验成功回执。')
+
+
 def ensure_no_other_worker(index):
     """Read-only preflight before starting a second control service on Windows."""
     if type(index) is not int or index < 0 or os.name != "nt":
@@ -101,13 +118,17 @@ class ControlClient:
     def pause(self):
         return self._command("pause")
 
-    def start_profile(self, profile, observe_only=False):
+    def start_profile(self, profile, observe_only=False, strategy_version=None):
         profile = Path(profile).expanduser().resolve()
         if not profile.is_file() or type(observe_only) is not bool:
             raise ValueError("请选择已导出的本地运行配置。")
-        if self.status().get("state") in _ACTIVE:
+        current = self.status()
+        if current.get("state") in _ACTIVE:
             raise RuntimeError("已有 Worker 活动，请先停止后再运行修正规则。")
-        return self._command("start", mode="boss-profile", boss_profile=str(profile), observe_only=observe_only)
+        if strategy_version is not None and "boss_strategy_version" not in current:
+            raise RuntimeError("控制服务未支持策略版本核对，请重新启动控制服务。")
+        options = {} if strategy_version is None else {"boss_strategy_version": strategy_version}
+        return self._command("start", mode="boss-profile", boss_profile=str(profile), observe_only=observe_only, **options)
 
     def resume(self):
         return self._command("resume")

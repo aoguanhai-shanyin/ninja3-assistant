@@ -4,10 +4,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum FreeDailyKind { Blessing, Weapon, Curse }
-
-internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, FreeDailyKind kind) : IFramePolicy, IDisposable
+internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, FreeDailyKind kind) : IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr, FreeDailyKind kind) =>
+        new FreeDailyAttempt(assets, ocr, kind);
+
     private readonly GameScreenReader reader = new(assets, freeAttempts: true);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();

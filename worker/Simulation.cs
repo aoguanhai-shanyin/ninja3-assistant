@@ -97,6 +97,7 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         await ContinuousMovement();
         await ReleaseFailure();
         await RetryActivities();
+        await RetryActivities(failBountyStatus: true);
         await RecheckActivities();
         await StayOnlineAcrossReset();
         await YieldBetweenActivities();
@@ -118,6 +119,7 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         Check(loop.Fault is null, $"frame loop fault: {loop.Fault}");
         var metrics = ProtocolJson.ToElement(loop.Metrics());
         Check(metrics.GetProperty("replaced").GetInt64() > 0, "slow inference did not replace pending frames");
+        Check(metrics.GetProperty("frameBuffers").GetInt32() == 3, "overloaded capture must reuse three frame buffers");
         var ocrMetrics = ProtocolJson.ToElement(ocr.Metrics());
         Check(ocrMetrics.GetProperty("dropped").GetInt64() > 0, "slow OCR did not replace pending requests");
         return new { verified = true, captureRates, configuredCapture, overloaded = metrics, ocr = ocrMetrics };
@@ -182,6 +184,8 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         await Await(() => device.UpCount > 0, 3_000, "normal tap must complete at 1 FPS");
         int work = await CountFrames(1150);
         Check(work is >= 1 and <= 2, $"1 FPS work capture delivered {work} frames in 1150 ms");
+        Check(ProtocolJson.ToElement(loop.Metrics()).GetProperty("frameBuffers").GetInt32() == 1,
+            "1 FPS capture with immediate recognition should reuse its first frame buffer");
         Volatile.Write(ref probe.Requested, (int)CaptureContext.RegionalWatch);
         await Await(() => loop.TargetCaptureRate == 20, 2_000, "regional capture did not switch to 20 FPS");
         int firstWatch = Volatile.Read(ref probe.Frames);
@@ -997,8 +1001,11 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         }
     }
 
-    public static async Task<object> VerifyDailyBounty(string hub, string tasks, string board, string model, string assets)
+    public static async Task<object> VerifyDailyBounty(string hub, string tasks, string board, string model, string assets, string? expectedTaps)
     {
+        ScreenPoint[] expected = expectedTaps is null ? [new(155, 675), new(1025, 155), new(930, 400), new(382, 307)] :
+            JsonElement.Parse(expectedTaps).EnumerateArray().Select(p => new ScreenPoint(p[0].GetInt32(), p[1].GetInt32())).ToArray();
+        Check(expected.Length == 4, "S bounty replay requires four expected taps");
         byte[] hubPixels = Read(hub), tasksPixels = Read(tasks), boardPixels = Read(board);
         using var rank = await RankModel.Open(model, useGpu: true, requireGpu: true, batchSize: 6);
         await using var ocr = new OcrQueue(assets);
@@ -1010,7 +1017,6 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         while (DateTime.UtcNow < until && device.UpCount < 4 && !policy.Completion.IsCompleted && loop.Fault is null)
             await Task.Delay(25);
         await touch.Pause();
-        ScreenPoint[] expected = [new(155, 675), new(1025, 155), new(930, 400), new(382, 307)];
         Check(device.Presses.SequenceEqual(expected), $"S bounty expected checked tasks and join, taps={string.Join(", ", device.Presses)}, fault={loop.Fault}, flow={policy.Completion.Exception}, metrics={ProtocolJson.Serialize(loop.Metrics())}");
         return new { verified = true, taps = device.Presses.ToArray(), rank.Backend };
 
@@ -1123,15 +1129,15 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         return pixels;
     }
 
-    private static async Task RetryActivities()
+    private static async Task RetryActivities(bool failBountyStatus = false)
     {
         List<string> events = [];
         int attempted = 0;
-        using var queue = new DailySequence(message => events.Add(
-            message.Contains("保留进度，稍后重试", StringComparison.Ordinal) ? "retry" : message), retryDelay: 0);
+        using var queue = new DailySequence(events.Add, retryDelay: 0);
         queue.Add("first", () =>
         {
-            var check = new TaskProbe(++attempted == 1);
+            bool firstAttempt = ++attempted == 1;
+            var check = firstAttempt && failBountyStatus ? new FaultingBountyProbe() : new TaskProbe(firstAttempt);
             return new(check, check, check.Completion, () => events.Add("first"));
         }, recheckAt: DateTimeOffset.UtcNow.AddSeconds(-1));
         queue.Add("second", () =>
@@ -1148,8 +1154,9 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         using var touch = new TouchLoop(device);
         using var loop = new FrameLoop(new StepReplay([new byte[FrameLoop.BufferSize]], device), queue, touch);
         await queue.Completion.WaitAsync(TimeSpan.FromSeconds(4));
-        Check(events.SequenceEqual(["正在检查first。", "retry", "正在检查second。", "second", "正在检查third。", "third",
-            "正在检查first。", "first"]),
+        string cause = failBountyStatus ? "simulated bounty status failure" : "simulated task timeout";
+        Check(loop.Fault is null && events.SequenceEqual(["正在检查first。", $"first · {cause} · 保留进度，稍后重试",
+            "正在检查second。", "second", "正在检查third。", "third", "正在检查first。", "first"]),
             "failure did not announce the remaining daily and then a retry");
     }
 
@@ -1332,7 +1339,23 @@ internal sealed class Simulation : IFrameSource, IFramePolicy, IDisposable
         }
     }
 
-    private sealed class TaskProbe(bool fail, bool canReceiveBountyInvite = false) : IFramePolicy, IDisposable
+    private sealed class FaultingBountyProbe() : TaskProbe(false), IBountyActivity
+    {
+        public bool HasExpandedInvitation => throw new InvalidOperationException("simulated bounty status failure");
+        public bool FinishedInvitedRound => throw new InvalidOperationException("queried a failed bounty");
+        public bool WaitingForInvitation => false;
+        public bool MayRecruitWhenIdle => false;
+        public bool RewardQuotaExhausted => false;
+        public string CompletionMessage => "";
+        public bool CanYield => false;
+        public bool Parked => false;
+        public bool IsExtra => false;
+        public void RecheckTeamRewards() { }
+        public void ReturnToHome() { }
+        public void Resume() { }
+    }
+
+    private class TaskProbe(bool fail, bool canReceiveBountyInvite = false) : IFramePolicy, IDisposable
     {
         private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task Completion => completion.Task;

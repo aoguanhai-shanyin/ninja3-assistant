@@ -5,7 +5,6 @@ from pathlib import Path
 import threading
 import time
 
-import cv2
 import numpy as np
 from ninja3_assistant.device.mumu import MuMu
 from ninja3_assistant.device.native_touch import create_native_touch,TimedTap

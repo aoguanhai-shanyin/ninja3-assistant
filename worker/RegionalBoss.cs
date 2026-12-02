@@ -6,8 +6,13 @@ namespace Ninja3Worker;
 internal sealed class RegionalBoss(string assets, DailyProgress progress,
     Action<string>? status = null, Func<long>? clock = null,
     int joinInterval = 30)
-    : IFramePolicy, IActivityCheckpoint, IDisposable
+    : IActivity, IActivityCheckpoint
 {
+    public static IActivity Create(string assets, DailyProgress progress,
+        Action<string>? status = null, Func<long>? clock = null,
+        int joinInterval = 30) =>
+        new RegionalBoss(assets, progress, status, clock, joinInterval);
+
     private const int JoinTransitionMs = 5000;
     private const int JoinFinger = 3;
     private const int IdleWatchRate = 30;

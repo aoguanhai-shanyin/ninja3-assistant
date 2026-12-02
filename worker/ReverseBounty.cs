@@ -5,8 +5,13 @@ namespace Ninja3Worker;
 internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlayer player, HayabusaObjectModel attacks,
     int joinInterval, Action onSettlement, OcrQueue ocr, int bountySquad = 0, Action<string>? status = null,
     BountySquadMemory? squadMemory = null)
-    : IFramePolicy, IDisposable
+    : IReverseBounty
 {
+    public static IReverseBounty Create(string assets, RankModel rank, HayabusaPlayer player, HayabusaObjectModel attacks,
+        int joinInterval, Action onSettlement, OcrQueue ocr, int bountySquad, Action<string>? status,
+        BountySquadMemory? squadMemory) =>
+        new ReverseBounty(assets, rank, player, attacks, joinInterval, onSettlement, ocr, bountySquad, status, squadMemory);
+
     private readonly GameScreenReader reader = new(assets, navigation: true, player: player,
         bountyBoard: true, reverseBounty: true, dailyBounty: true, attacks: attacks, bossOnly: true);
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
@@ -36,7 +41,7 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaPlaye
     private bool attempted;
     private bool fought;
 
-    internal bool KeepPreparedSquad => !training && squadNavigation?.NeedsSquad(bountySquad) == false;
+    public bool KeepPreparedSquad => !training && squadNavigation?.NeedsSquad(bountySquad) == false;
 
     public CaptureContext CaptureMode => screen.Scene switch
     {

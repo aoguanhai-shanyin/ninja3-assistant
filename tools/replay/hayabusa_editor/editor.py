@@ -1,5 +1,5 @@
 from __future__ import annotations
-import argparse, bisect, csv, json, math, os, subprocess, re, sys, tempfile, time
+import argparse, bisect, csv, json, math, os, subprocess, tempfile, time
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox

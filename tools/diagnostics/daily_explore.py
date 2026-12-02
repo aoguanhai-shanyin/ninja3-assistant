@@ -1,7 +1,6 @@
 """Explicit SDK screenshots and native input for documenting daily chores."""
 import argparse
 import json
-from pathlib import Path
 import subprocess
 import threading
 import time

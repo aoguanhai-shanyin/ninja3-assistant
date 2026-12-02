@@ -108,8 +108,11 @@ internal readonly record struct BattlePassPage(BattlePassSection Section, bool D
         static p => p.Item0 > 179 && p.Item1 < 85 && p.Item2 < 70) > .23;
 }
 
-internal sealed class BattlePassRewards(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed class BattlePassRewards(string assets, OcrQueue ocr) : IActivityStatus
 {
+    public static IActivityStatus Create(string assets, OcrQueue ocr) =>
+        new BattlePassRewards(assets, ocr);
+
     private static readonly Rect MonthlyList = new(340, 224, 878, 441);
     private static readonly Rect[] MonthlyClaimColumns = [new(649, 219, 102, 467), new(1100, 219, 105, 467)];
     private readonly GameScreenReader reader = new(assets, freeAttempts: true);

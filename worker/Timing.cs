@@ -14,14 +14,16 @@ internal sealed class Timing
 
     public TimingSummary Snapshot()
     {
-        var counts = new long[buckets.Length];
+        Span<long> counts = stackalloc long[buckets.Length];
         long total = 0;
         for (int i = 0; i < counts.Length; i++)
             total += counts[i] = Volatile.Read(ref buckets[i]);
         if (total == 0)
             return new(0, null, null, 0);
 
-        int? Percentile(double fraction)
+        return new(total, Percentile(counts, .95, total), Percentile(counts, .99, total), counts[^1]);
+
+        static int? Percentile(ReadOnlySpan<long> counts, double fraction, long total)
         {
             long rank = (long)Math.Ceiling(total * fraction);
             for (int i = 0; i < counts.Length; i++)
@@ -32,8 +34,6 @@ internal sealed class Timing
             }
             return null;
         }
-
-        return new(total, Percentile(.95), Percentile(.99), counts[^1]);
     }
 }
 

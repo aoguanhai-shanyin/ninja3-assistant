@@ -4,8 +4,13 @@ namespace Ninja3Worker;
 
 internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDictionary<string, string> options,
     Func<string, string, Task<DailySequence.Entry>> startActivity, Action<string> status,
-    Func<DateTimeOffset>? clock = null) : IFramePolicy, IActivityCheckpoint, IDisposable
+    Func<DateTimeOffset>? clock = null) : IWeekendRotation
 {
+    public static IWeekendRotation Create(string assets, OcrQueue ocr, IReadOnlyDictionary<string, string> options,
+        Func<string, string, Task<DailySequence.Entry>> startActivity, Action<string> status,
+        Func<DateTimeOffset>? clock = null) =>
+        new WeekendRotation(assets, ocr, options, startActivity, status, clock);
+
     private static readonly (string Id, string Label, string Pattern)[] Activities =
         [("multiplayer", "多人竞速", "多人竞速"), ("samescreen", "同屏竞速", "同屏竞速"), ("oni", "讨伐鬼族", "讨[伐代]鬼族")];
     private static readonly Rect Signs = new(0, 115, 1280, 137), IntroTitle = new(260, 119, 555, 188);

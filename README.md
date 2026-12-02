@@ -1,6 +1,6 @@
 # 忍3助手 · Ninja3 Assistant
 
-面向 Windows / MuMu 的《忍者必须死3》实验自动化助手。WinUI 和帧驱动 Worker 均以 .NET 11 Native AOT 编译为 Windows x64 自包含程序。Worker 通过 MuMu SDK 采集画面，使用 WinML、OpenCV 和 OnnxOCR 识别游戏界面，由 C# 触控线程直接调用 MuMu SDK 执行动作。文字识别使用 PP-OCRv6 small，由 C# 在 CPU 上运行，不依赖系统 OCR 语言包。
+面向 Windows / MuMu 的《忍者必须死3》实验自动化助手。WinUI 和托盘宿主使用 .NET 11 Native AOT，帧驱动 Worker 自带 Windows x64 .NET 11 运行时，支持按活动加载独立的 C# 策略 DLL。Worker 通过 MuMu SDK 采集画面，使用 WinML、OpenCV 和 OnnxOCR 识别游戏界面，由 C# 触控线程直接调用 MuMu SDK 执行动作。文字识别使用 PP-OCRv6 small，由 C# 在 CPU 上运行，不依赖系统 OCR 语言包。
 
 **当前为源码发布。** 游戏识别素材、模型权重、录像及账号数据不随仓库提供；运行完整游戏任务前，需要自行准备有权使用的本地资源。项目非官方，与游戏或模拟器厂商无关联。
 
@@ -67,7 +67,7 @@
 - 将回合收入、额外刷新、留金币与空位的后续机会、剩余金币伤害和鬼斩特殊胜利条件纳入估算；购牌后按新画面校验并续接原组合，棋盘、商店或金币变化时重新规划。
 - 日志显示选择理由、预算、组合及联动收益。空卡背和选中加号兼容不同渲染；未知卡保留占位，保存本地整帧、裁剪和识别候选，便于后续补充识别。
 
-选卡使用有界搜索和效果估算，不保证全局最优，也不等同于胜率预测。具体支持范围见[选牌策略说明](docs/ARCHITECTURE.md#情报模拟战选牌)。
+选卡使用有界搜索和效果估算，不保证全局最优，也不等同于胜率预测。当前实现见 [C# 选牌策略](worker/IntelligenceStrategy.cs)，历史回放规则见[选牌策略说明](docs/ARCHITECTURE.md#历史情报模拟战选牌策略)。
 
 ### 家族深渊
 
@@ -129,12 +129,14 @@ Worker 的 `--mode verify` 可在没有模拟器和游戏素材的机器上检�
 
 ## 开发与构建
 
+给 Agent 指派开发或排障任务时，从[开发、测试与验收流程](CONTRIBUTING.md)进入。只调一个活动，可直接按 ID 查[模块调试索引](docs/ACTIVITY_DEBUGGING.md)。
+
 需要 Windows、Python 3.12、Visual Studio C++ Build Tools、Windows SDK 和 .NET 11 SDK。WinUI 依赖版本以 `winui/Ninja3Assistant.csproj` 为准。
 
 GPU 推理通过 Windows ML 加载系统已安装的 TensorRT RTX 执行提供程序。升级开发环境时请新建虚拟环境，旧的 `onnxruntime-directml` 和当前的 `onnxruntime` 共用 Python 导入路径。
 
 ```powershell
-git clone https://github.com/tanwenhai/ninja3-assistant.git
+git clone https://github.com/aoguanhai-shanyin/ninja3-assistant.git
 cd ninja3-assistant
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -150,7 +152,17 @@ python -m tools.build.check_assets
 ./tools/build/build_assistant.ps1 -Python ./.venv/Scripts/python.exe
 ```
 
-构建会在 `build/` 准备干净的整包，运行 Worker 自检，核对助手窗口、托盘宿主和 Worker 的 Native AOT 运行时标记，并记录源码和发布文件哈希。退出正在运行的助手后，脚本整体切换 `dist/Ninja3Assistant/`。使用 `-DotNet <dotnet.exe>` 可指定 SDK，使用 `-StageOnly` 只生成验证包。只改助手界面时可加 `-ReuseWorker`，构建会校验并复用已发布的 Worker 文件。
+构建会在 `build/` 准备干净的整包，运行 Worker 自检，核对助手窗口和托盘宿主的 Native AOT 标记、Worker 托管程序集和运行时，并记录源码和发布文件哈希。退出正在运行的助手后，脚本整体切换 `dist/Ninja3Assistant/`。使用 `-DotNet <dotnet.exe>` 可指定 SDK，使用 `-StageOnly` 只生成验证包。只改助手界面时可加 `-ReuseWorker`，构建会校验并复用已发布的 Worker 文件。
+
+### 单独更新活动策略
+
+首次使用需构建上面的完整发布包。之后可以只修改一个活动的 C# 策略。例如，编辑 `worker/MailboxRewards.cs` 后，在项目根目录运行：
+
+```powershell
+python -m tools.build.build_activity mail --install
+```
+
+工具针对当前发布的 Worker 编译、校验 DLL，再写入 `%LOCALAPPDATA%/Ninja3Assistant/activities/mail.dll`。正在运行或临时挂起的任务沿用原策略，下次创建该活动时自动加载更新。移走该 DLL 后，下次创建活动会恢复内置版本。`python -m tools.build.build_activity --help` 列出可更新的活动。兼容条件和独立构建方法见 [Worker 说明](worker/README.md#独立更新-c-活动策略)。
 
 运行 `./tools/build/clean.ps1` 预览旧构建输出，追加 `-Apply` 执行清理。脚本只检查 `build/`，保留最近 7 个候选包、两小时内更新的目录和运行进程正在使用的目录。
 
@@ -170,7 +182,7 @@ python -m tools.build.check_assets
 | 位置 | 内容 |
 | --- | --- |
 | `src/ninja3_assistant/` | Python 工具库、模型准备和历史回放参照 |
-| `winui/` | WinUI 界面与 Worker 启动 |
+| `winui/`、`assistant_host/` | WinUI 界面、托盘宿主和 Worker 进程控制 |
 | `native_touch/` | 独立 C++ NinjaTouch 诊断程序及协议 |
 | `assets/` | 自研算法图、OCR 脚本和资源清单随 Git 管理，游戏识别素材和模型权重在本地准备 |
 | `configs/` | 示例配置；用户实际配置不提交 |

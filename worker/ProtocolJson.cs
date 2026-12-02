@@ -1,8 +1,9 @@
 using System.Buffers;
 using System.Collections;
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 using System.Text;
 using System.Text.Json;
 using OpenCvSharp;
@@ -13,7 +14,7 @@ namespace Ninja3Worker;
 // Only read their properties: output never needs reflective constructors or a generated generic converter.
 internal static class ProtocolJson
 {
-    private static readonly ConcurrentDictionary<Type, (string Name, PropertyInfo Property)[]> Properties = new();
+    private static readonly ConditionalWeakTable<Type, (string Name, PropertyInfo Property)[]> Properties = new();
 
     public static string Serialize(object value)
     {
@@ -68,7 +69,7 @@ internal static class ProtocolJson
                 writer.WriteEndArray();
                 return;
         }
-        var fields = Properties.GetOrAdd(value.GetType(), GetProperties);
+        var fields = Properties.GetValue(value.GetType(), GetProperties);
         writer.WriteStartObject();
         foreach (var field in fields)
         {
@@ -83,7 +84,8 @@ internal static class ProtocolJson
         Justification = "Worker result and snapshot properties are rooted by the worker project. External OpenCV coordinate types are explicitly rooted above.")]
     private static (string, PropertyInfo)[] GetProperties(Type type)
     {
-        if (type.Assembly != typeof(ProtocolJson).Assembly && type != typeof(Rect) && type != typeof(Point) && type != typeof(Size))
+        if (type.Assembly != typeof(ProtocolJson).Assembly && type != typeof(Rect) && type != typeof(Point) && type != typeof(Size) &&
+            AssemblyLoadContext.GetLoadContext(type.Assembly) is not ActivityLoadContext)
             throw new NotSupportedException($"Unsupported Worker protocol payload type: {type}.");
         return type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(property => property.GetMethod is not null && property.GetIndexParameters().Length == 0)

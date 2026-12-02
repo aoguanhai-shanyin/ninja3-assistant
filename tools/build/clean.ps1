@@ -68,7 +68,7 @@ function Test-ReleasePackage([IO.DirectoryInfo]$directory, $files) {
     if (!$manifest) { return $false }
     try { $package = Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json }
     catch { return $false }
-    if ($package.release -ne 'dist/Ninja3Assistant' -or $package.compilation -ne 'native-aot') { return $false }
+    if ($package.release -ne 'dist/Ninja3Assistant' -or $package.compilation -notin ('native-aot','native-aot-ui-managed-worker')) { return $false }
     $expected = $package.components.PSObject.Properties.Name
     if ('Ninja3Assistant.exe' -notin $expected -or 'worker/Ninja3Worker.exe' -notin $expected) { return $false }
     $actual = @($files | Where-Object FullName -ne $manifest.FullName | ForEach-Object {

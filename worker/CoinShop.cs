@@ -3,8 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty) : IFramePolicy, IDisposable
+internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty) : IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr, bool bounty) =>
+        new CoinShop(assets, ocr, bounty);
+
     private sealed record Item(int X, int Y, string Expected);
     private readonly GameScreenReader reader = new(assets, shops: true);
     private readonly Mat rgba = new();

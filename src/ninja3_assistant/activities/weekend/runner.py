@@ -15,10 +15,6 @@ The counts and thresholds below come from the 2026-11-21 live evidence and the
   every menu page, so 0.93 confirms a race without a per-map switch. When a
   smoke card covers the board, ``race-effect`` (0.93..1.00 on race frames)
   confirms the older rotation instead.
-* The ability cluster's bright-pixel ratio is 0.57..0.79 when a slot is armed
-  and 0.00..0.32 while cooling, on every observed character skin. The icon art
-  changes with the character, so a template match cannot do this job; the glow
-  can.
 * A dark-line test cannot separate ropes from water: the water map scores 72
   dark rows against 8 on the rope map. Ropes, boardwalks and ice are therefore
   treated as the same terrain, and obstacles are what the runner reacts to.
@@ -83,10 +79,6 @@ RELAY_GREEN_RATIO = .06
 WEEKEND_MODES = ('daily', 'unlimited', *(str(n) for n in range(4, 26)))
 DEFAULT_WEEKEND_MODE = 'daily'
 
-# Ability cluster: the four slots left of the jump button. A slot that is armed
-# glows far brighter than a cooling one, and the glow survives skin changes.
-ABILITY_CLUSTER = (250, 440, 210, 180)
-ABILITY_READY_RATIO = .45
 WEAPON_POINT = (380, 630)
 JUMP_POINT = (1090, 630)
 OVERHEAD_POINT = (190, 630)

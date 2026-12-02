@@ -1,26 +1,10 @@
 """Bounded live check of activity navigation and pause/resume, never matches."""
 from ninja3_assistant.paths import project_root
 import json
-import ctypes
 import time
 
 ROOT = project_root()
 from tools.diagnostics.assistant_control import AssistantController
-
-
-def check_hidden_windows():
-    user32, windows = ctypes.windll.user32, []
-    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
-    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
-    callback = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    def visit(handle, _):
-        title = ctypes.create_unicode_buffer(512)
-        user32.GetWindowTextW(handle, title, 512)
-        if 'mumu' in title.value.lower():
-            windows.append({'title': title.value, 'visible': bool(user32.IsWindowVisible(handle))})
-        return True
-    user32.EnumWindows(callback(visit), 0)
-    return windows
 
 
 def main():

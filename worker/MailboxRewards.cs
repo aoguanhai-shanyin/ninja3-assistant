@@ -2,8 +2,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class MailboxRewards(string assets) : IFramePolicy, IDisposable
+internal sealed class MailboxRewards(string assets) : IActivityStatus
 {
+    public static IActivityStatus Create(string assets) =>
+        new MailboxRewards(assets);
+
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, mailbox: true);
     private readonly Mat rgba = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);

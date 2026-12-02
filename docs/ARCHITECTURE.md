@@ -1,6 +1,8 @@
 # 架构
 
-当前发布由自包含的 .NET 11 WinUI 和 Worker 组成。WinUI 启动同一发布目录下的 `worker/Ninja3Worker.exe` 并通过 JSON 行控制任务。Worker 将 MuMu SDK 最新帧交给游戏页面识别，策略按帧生成有截止时间的输入计划，C# 触控线程直接调用 MuMu SDK，复用采集连接和 SDK 锁。暂停、切换场景和停止都撤回上一代动作。独立 C++ NinjaTouch 保留给诊断工具和协议回归。页面 API、时序验证和实机回放入口见 [Worker 说明](../worker/README.md)。
+当前发布包含 Native AOT 的 WinUI 和托盘宿主，以及自带 .NET 11 运行时的 Worker。默认入口由托盘宿主持有 Worker 的 JSON 行控制管道，WinUI 恢复后可以重新连接。Worker 将 MuMu SDK 最新帧交给游戏页面识别，策略按帧生成有截止时间的输入计划，C# 触控线程直接调用 MuMu SDK，复用采集连接和 SDK 锁。暂停、切换场景和停止都撤回上一代动作。独立 C++ NinjaTouch 保留给诊断工具和协议回归。页面 API、时序验证和实机回放入口见 [Worker 说明](../worker/README.md)。
+
+活动构造工厂在 [Activities.cs](../worker/Activities.cs) 注册。每个活动的可选本地 DLL 使用独立的可回收加载上下文，共享宿主中的页面、帧、输入和进度类型。加载仅发生在创建任务的边界，当前任务和挂起的任务都保留原实例。构建与校验命令见 [Worker 说明](../worker/README.md#独立更新-c-活动策略)。
 
 `DailySequence` 选择下一项可执行任务，各任务根据新画面判断进度和结果。策略通过 `screen.Find(GameControl.OpenDuelArena)` 查询决斗场入口，通过 `screen.Tap(GameControl.OpenHouse, touch)` 进入小屋。编队、选牌等业务状态由各活动的页面模型读取。日常共用入口的场景条件和位置见 [GameScreen.Navigation.cs](../worker/GameScreen.Navigation.cs)。
 

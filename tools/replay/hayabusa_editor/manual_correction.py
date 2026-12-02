@@ -2,15 +2,13 @@
 from __future__ import annotations
 
 import copy
-import json
 from pathlib import Path
-import subprocess
 import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from . import motion_calibration
+from . import live_session, motion_calibration
 
 
 FIT_NAMES = {"跳速与重力": ("jump_speed", "gravity"), "跳跃初速": ("jump_speed",),
@@ -205,17 +203,6 @@ class ManualCorrectionEditor:
             raise ValueError("缺少支持修正规则的 Worker，请先构建 build/boss-profile-worker。")
         return candidate
 
-    def _verify_profile(self, profile, worker):
-        result = subprocess.run([str(worker), "--mode", "verify-boss-profile", "--boss-profile", str(profile)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        if result.returncode:
-            raise ValueError((result.stderr or result.stdout)[-3000:])
-        events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-        if not any(event.get("event") == "verification" and event.get("value", {}).get("passed") for event in events):
-            raise ValueError("Worker没有返回规则校验成功回执。")
-        return result.stdout
-
     def verify_runtime_profile(self):
         if self.control_busy:
             raise ValueError("已有控制或校验请求未完成。")
@@ -227,7 +214,7 @@ class ManualCorrectionEditor:
             self.control_busy = False
             self.profile_info.set("修正规则及ONNX类别校验通过；未连接游戏。")
             self._append_log(log)
-        self._background(lambda: self._verify_profile(profile, worker), done)
+        self._background(lambda: live_session.verify_profile(profile, worker)[0], done)
 
     def start_corrected_dodge(self, observe_only=False):
         if self.control_busy:
@@ -242,7 +229,7 @@ class ManualCorrectionEditor:
 
         def start():
             from .live_session import ControlService, ensure_no_other_worker
-            self._verify_profile(profile, worker)
+            _, version = live_session.verify_profile(profile, worker)
             if self.profile_launch_cancel.is_set():
                 raise ValueError("已取消修正规则启动。")
             try:
@@ -275,7 +262,7 @@ class ManualCorrectionEditor:
                     raise ValueError("控制服务尚未就绪，请查看服务日志。")
             if self.profile_launch_cancel.is_set():
                 raise ValueError("已取消修正规则启动。")
-            return client.start_profile(profile, observe_only=observe_only)
+            return client.start_profile(profile, observe_only=observe_only, strategy_version=version)
 
         def done(result):
             self.control_busy = False

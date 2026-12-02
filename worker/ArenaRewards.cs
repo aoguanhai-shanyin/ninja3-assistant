@@ -2,8 +2,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr) =>
+        new ArenaRewards(assets, ocr);
+
     private static readonly Rect Title = new(90, 0, 340, 105);
     private static readonly Rect MenuCard = new(275, 105, 330, 145);
     private static readonly Rect Stripe = new(140, 410, 735, 70);

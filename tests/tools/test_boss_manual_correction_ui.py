@@ -34,7 +34,7 @@ class BossManualCorrectionUiTests(unittest.TestCase):
         video_ui.BossVideoCommandsUiTests.setUp(self)
         for target in ("tools.replay.hayabusa_editor.model_jobs.start_job",
                        "tools.replay.hayabusa_editor.model_jobs.DetectionSession",
-                       "tools.replay.hayabusa_editor.manual_correction.subprocess.run"):
+                       "tools.replay.hayabusa_editor.live_session.subprocess.run"):
             blocked = patch(target, side_effect=AssertionError("Correction smoke must not run models or a Worker"))
             blocked.start()
             self.addCleanup(blocked.stop)

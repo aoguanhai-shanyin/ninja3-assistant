@@ -6,8 +6,12 @@ namespace Ninja3Worker;
 
 // Runs against the current training or battle screen. Navigation into practice belongs to TrainingProbe.
 internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, HayabusaObjectModel attacks,
-    bool observeOnly, Action<string> status, Action<object>? timing = null, bool debugHitLog = false) : IFramePolicy, IDisposable
+    bool observeOnly, Action<string> status, Action<object>? timing = null, bool debugHitLog = false) : IHayabusaTrial
 {
+    public static IHayabusaTrial Create(string assets, HayabusaPlayer player, HayabusaObjectModel attacks,
+        bool observeOnly, Action<string> status, Action<object>? timing, bool debugHitLog) =>
+        new HayabusaTrial(assets, player, attacks, observeOnly, status, timing, debugHitLog);
+
     private enum Stage { Waiting, Opening, Boss, Relay, Stalled, Victory, Defeat }
     private sealed record TimedInput(string Board, long Epoch, int Step, long Captured, long Queued, HayabusaTimedTap Tap,
         TouchDownTiming Down);
@@ -114,7 +118,8 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
             }
         }
         if (damageLog is not null && (boss || IsBriefBossOcclusion(frame)))
-            damageLog.TryObserve(screen, upright, elapsed, relayed, timedDodge.Active ? teachingPlan : null);
+            damageLog.TryObserve(screen, upright, elapsed, relayed,
+                timedDodge.Active && teachingPlan is { } plan ? (plan.Id, plan.Name) : null);
         bool moving = motion.Observe(upright, frame.CapturedAt);
         if (stage is Stage.Boss or Stage.Opening)
         {
@@ -395,31 +400,4 @@ internal sealed class HayabusaTrialView : IDisposable
         gray.Dispose();
         scores.Dispose();
     }
-}
-
-internal sealed class HayabusaFrameMotion
-{
-    private ulong previous;
-    private long changed;
-
-    public unsafe bool Observe(Mat image, long now)
-    {
-        ulong hash = 14695981039346656037UL;
-        int channels = image.Channels();
-        for (int y = 100; y < 550; y += 8)
-        {
-            byte* row = (byte*)image.Ptr(y);
-            for (int x = 120; x < 1160; x += 8)
-            {
-                byte* p = row + x * channels;
-                uint rgb = (uint)(p[0] | p[1] << 8 | p[2] << 16);
-                hash = (hash ^ rgb) * 1099511628211UL;
-            }
-        }
-        if (changed == 0 || previous != hash) changed = now;
-        previous = hash;
-        return now - changed < Qpc.Milliseconds(250);
-    }
-
-    public void Reset() => changed = 0;
 }

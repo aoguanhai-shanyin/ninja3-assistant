@@ -3,8 +3,11 @@ using System.Text.RegularExpressions;
 
 namespace Ninja3Worker;
 
-internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int materialsLeft = PetPatrol.DailyLimit) : IFramePolicy, IDisposable
+internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int materialsLeft = PetPatrol.DailyLimit) : IPetActivity
 {
+    public static IPetActivity Create(string assets, OcrQueue ocr, string reward, int materialsLeft = PetPatrol.DailyLimit) =>
+        new PetPatrol(assets, ocr, reward, materialsLeft);
+
     internal const int DailyLimit = 25;
     private static readonly Rect HomeCountdown = new(110, 296, 84, 30);
     private static readonly Rect PatrolCountdown = new(825, 625, 238, 92);

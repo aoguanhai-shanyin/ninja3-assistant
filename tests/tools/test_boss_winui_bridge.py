@@ -511,8 +511,8 @@ class WinUiBridgeTests(unittest.TestCase):
                          dict(offset_y=2, half_height=4, reference_height=24))
         worker = self.root / 'flash-worker.exe'
         worker.write_bytes(b'owned worker, execution mocked')
-        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true}}\n')
-        with patch.object(attack_module.subprocess, 'run', return_value=receipt) as run:
+        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true,"strategyVersion":"verified-dll"}}\n')
+        with patch.object(attack_module.live_session.subprocess, 'run', return_value=receipt) as run:
             state = self.send('verify_profile', profile_path=str(output), worker=str(worker))
             self.assertTrue(state['control']['verification']['current'])
             state = self.send('set_flash_geometry', geometry=dict(offset_y=3, half_height=4))
@@ -535,8 +535,8 @@ class WinUiBridgeTests(unittest.TestCase):
         output, worker = self.profile_project()
         self.assertTrue(output.is_file())
         self.assertTrue(output.with_name('source-project.json').is_file())
-        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true}}\n')
-        with patch.object(attack_module.subprocess, 'run', return_value=receipt) as run:
+        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true,"strategyVersion":"verified-dll"}}\n')
+        with patch.object(attack_module.live_session.subprocess, 'run', return_value=receipt) as run:
             state = self.send('verify_profile', profile_path=str(output), worker=str(worker))
             self.assertTrue(state['control']['verification']['passed'])
             self.assertEqual(run.call_args.args[0], [str(worker.resolve()), '--mode', 'verify-boss-profile', '--boss-profile', str(output.resolve())])
@@ -556,12 +556,12 @@ class WinUiBridgeTests(unittest.TestCase):
         project_path = self.root / 'saved-worker-project.json'
         self.send('save', path=str(project_path))
         self.assertEqual(data.load_project(project_path)['settings']['worker'], str(saved))
-        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true}}\n')
+        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true,"strategyVersion":"verified-dll"}}\n')
         cases = [(str(explicit), live, str(saved), explicit),
                  (None, live, str(saved), live), (None, None, str(saved), saved),
                  (None, None, '', default)]
         with patch.object(bridge_module, 'REPO', self.root), \
-                patch.object(attack_module.subprocess, 'run', return_value=receipt) as run:
+                patch.object(attack_module.live_session.subprocess, 'run', return_value=receipt) as run:
             for requested, active, configured, expected in cases:
                 with self.subTest(expected=expected.name):
                     self.bridge._live_worker = active
@@ -641,37 +641,44 @@ class WinUiBridgeTests(unittest.TestCase):
 
     def test_profile_model_verification_runs_before_any_live_operation(self):
         output, worker = self.profile_project()
-        with patch.object(attack_module.subprocess, 'run', return_value=SimpleNamespace(returncode=1,
+        with patch.object(attack_module.live_session.subprocess, 'run', return_value=SimpleNamespace(returncode=1,
                 stderr='wrong model classes', stdout='')), \
                 patch.object(attack_module.live_session, 'ensure_no_other_worker') as preflight, \
                 patch.object(attack_module.live_session, 'ControlService') as service:
             self.fail_command('run_profile', 'wrong model classes', profile_path=str(output), worker=str(worker))
             preflight.assert_not_called()
             service.assert_not_called()
+        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true}}')
+        with patch.object(attack_module.live_session.subprocess, 'run', return_value=receipt), \
+                patch.object(attack_module.live_session, 'ensure_no_other_worker') as preflight:
+            self.fail_command('run_profile', '策略版本', profile_path=str(output), worker=str(worker))
+            preflight.assert_not_called()
 
     def test_run_profile_uses_verified_own_service_and_rejects_active_worker(self):
         output, worker = self.profile_project()
         calls = []
-        current = {'state': 'stopped'}
+        current = {'state': 'stopped', 'worker': str(worker)}
         class Client:
             def status(self):
                 return dict(current)
-            def start_profile(self, profile, observe_only):
-                calls.append((profile, observe_only))
+            def start_profile(self, profile, observe_only, version):
+                calls.append((profile, observe_only, version))
                 return dict(state='running', mode='boss-profile', observe_only=observe_only)
         self.bridge._client = Client()
         self.bridge._service = SimpleNamespace(stop=lambda: None)
         self.bridge._live_index = 1
-        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true}}\n')
-        with patch.object(attack_module.subprocess, 'run', return_value=receipt) as verify, \
+        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true,"strategyVersion":"verified-dll"}}\n')
+        with patch.object(attack_module.live_session.subprocess, 'run', return_value=receipt) as verify, \
                 patch.object(attack_module.live_session, 'ensure_no_other_worker') as preflight:
             state = self.send('run_profile', profile_path=str(output), worker=str(worker), observe_only=True)
-            self.assertEqual(calls, [(output.resolve(), True)])
+            self.assertEqual(calls, [(output.resolve(), True, 'verified-dll')])
             self.assertTrue(state['control']['status']['observe_only'])
             preflight.assert_called_once_with(1)
             current['state'] = 'running'
             self.fail_command('run_profile', '已有 Worker', profile_path=str(output), worker=str(worker))
-            self.assertEqual(verify.call_count, 2)
+            current.update(state='stopped', worker=str(self.root / 'another-worker.exe'))
+            self.fail_command('run_profile', 'Worker 与本次校验不一致', profile_path=str(output), worker=str(worker))
+            self.assertEqual(verify.call_count, 3)
             self.assertEqual(preflight.call_count, 1)
             self.assertEqual(len(calls), 1)
 
@@ -810,8 +817,8 @@ class WinUiBridgeTests(unittest.TestCase):
 
     def test_profile_verification_current_tracks_content_timestamp_path_and_relevant_project_changes(self):
         output, worker = self.profile_project()
-        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true}}\n')
-        with patch.object(attack_module.subprocess, 'run', return_value=receipt):
+        receipt = SimpleNamespace(returncode=0, stderr='', stdout='{"event":"verification","value":{"passed":true,"strategyVersion":"verified-dll"}}\n')
+        with patch.object(attack_module.live_session.subprocess, 'run', return_value=receipt):
             state = self.send('verify_profile', profile_path=str(output), worker=str(worker))
             self.assertTrue(state['control']['verification']['current'])
             contents, stamp = output.read_bytes(), output.stat()

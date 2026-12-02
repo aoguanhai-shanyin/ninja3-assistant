@@ -21,11 +21,10 @@ internal sealed class WeekendModel : IDisposable
     private readonly Template[] sprites;
     private readonly Region[] regions;
     private readonly string[] names;
-    private readonly float[][] buffers;
     private readonly OrtValue[] inputs;
     private readonly Mat gray = new();
     private readonly Mat normalized = new();
-    private readonly Mat resized = new();
+    private float[] peakScratch = [];
     private readonly RunOptions run = new();
     private FrameStamp? frame;
     private WeekendScores? current;
@@ -40,8 +39,7 @@ internal sealed class WeekendModel : IDisposable
         pages = manifest.Templates.Where(template => !template.Locate).ToArray();
         sprites = manifest.Templates.Where(template => template.Locate).ToArray();
         names = regions.Select((_, i) => $"r{i}_roi").ToArray();
-        buffers = regions.Select(region => new float[region.Size[0] * region.Size[1]]).ToArray();
-        inputs = regions.Select((region, i) => OrtValue.CreateTensorValueFromMemory(buffers[i],
+        inputs = regions.Select(region => OrtValue.CreateTensorValueFromMemory(new float[region.Size[0] * region.Size[1]],
             [1, 1, region.Size[1], region.Size[0]])).ToArray();
     }
 
@@ -97,12 +95,14 @@ internal sealed class WeekendModel : IDisposable
             Region region = regions[i];
             int width = region.Size[0], height = region.Size[1];
             using var source = new Mat(normalized, new Rect(region.Box[0], region.Box[1], region.Box[2], region.Box[3]));
-            bool resize = source.Width != width || source.Height != height;
-            if (resize)
-                Cv2.Resize(source, resized, new(width, height), interpolation: InterpolationFlags.Area);
-            Mat samples = resize ? resized : source;
-            for (int row = 0; row < height; row++)
-                new ReadOnlySpan<float>((void*)samples.Ptr(row), width).CopyTo(buffers[i].AsSpan(row * width, width));
+            fixed (float* address = inputs[i].GetTensorMutableDataAsSpan<float>())
+            {
+                using var target = Mat.FromPixelData(height, width, MatType.CV_32FC1, (nint)address);
+                if (source.Width == width && source.Height == height)
+                    source.CopyTo(target);
+                else
+                    Cv2.Resize(source, target, new(width, height), interpolation: InterpolationFlags.Area);
+            }
         }
         current = Run();
         frame = stamp;
@@ -129,7 +129,7 @@ internal sealed class WeekendModel : IDisposable
                 throw new InvalidDataException("周末竞速模型缺少定位输出。");
             long[] shape = values.Current.GetTensorTypeAndShape().Shape;
             int height = checked((int)shape[^2]), width = checked((int)shape[^1]);
-            float[] scores = values.Current.GetTensorDataAsSpan<float>().ToArray();
+            ReadOnlySpan<float> scores = values.Current.GetTensorDataAsSpan<float>();
             for (int i = 0; i < 6; i++)
             {
                 int peak = -1;
@@ -148,9 +148,18 @@ internal sealed class WeekendModel : IDisposable
                     Math.Max(1, (int)Math.Round(sprite.Width / sprite.Scale)),
                     Math.Max(1, (int)Math.Round(sprite.Height / sprite.Scale)));
                 detected.Add(new(sprite.Name, bounds, maximum));
+                if (i == 5) break;
+                // Only a positive map needs a writable copy for subsequent peaks.
+                if (i == 0)
+                {
+                    if (peakScratch.Length < scores.Length)
+                        peakScratch = GC.AllocateUninitializedArray<float>(scores.Length);
+                    scores.CopyTo(peakScratch);
+                    scores = peakScratch.AsSpan(0, scores.Length);
+                }
                 int left = Math.Max(0, x - 4), right = Math.Min(width, x + 5);
                 for (int row = Math.Max(0, y - 4); row < Math.Min(height, y + 5); row++)
-                    scores.AsSpan(row * width + left, right - left).Fill(-1);
+                    peakScratch.AsSpan(row * width + left, right - left).Fill(-1);
             }
         }
         return new(markers, detected.ToArray());
@@ -160,7 +169,6 @@ internal sealed class WeekendModel : IDisposable
     {
         gray.Dispose();
         normalized.Dispose();
-        resized.Dispose();
         run.Dispose();
         foreach (OrtValue input in inputs)
             input.Dispose();

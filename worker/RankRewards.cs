@@ -2,8 +2,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class RankRewards(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed class RankRewards(string assets, OcrQueue ocr) : IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr) =>
+        new RankRewards(assets, ocr);
+
     private static readonly Rect Sections = new(600, 210, 640, 470);
     private readonly GameScreenReader reader = new(assets, freeAttempts: true);
     private readonly Mat rgba = new();

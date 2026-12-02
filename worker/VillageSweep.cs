@@ -3,8 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) : IFramePolicy, IDisposable
+internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) : IActivityStatus
 {
+    public static IActivityStatus Create(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) =>
+        new VillageSweep(assets, ocr, houseDeadline);
+
     private static readonly Rect Header = new(0, 190, 1280, 70);
     private static readonly Rect HallCardTitles = new(0, 118, FrameLoop.Width, 126);
     private static readonly Rect Food = new(1160, 15, 65, 60);

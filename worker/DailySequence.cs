@@ -123,17 +123,20 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         if (activityError is not null)
             return;
         bool checkInvite = !entry.Completion.IsCompleted;
-        bool familyAbyss = entry.Policy is FamilyAbyssChallenge;
+        bool familyAbyss = entry.Policy is IFamilyAbyssActivity;
         if (checkInvite && navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss) == true)
         {
             invitationOverlay = true;
             return;
         }
-        try { entry.Policy.Recognize(stamp, pixels); }
+        try
+        {
+            entry.Policy.Recognize(stamp, pixels);
+            if (checkInvite && entry.Policy is IBountyActivity { HasExpandedInvitation: true } &&
+                navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss, confirmedButtons: true) == true)
+                invitationOverlay = true;
+        }
         catch (Exception error) { activityError = error; }
-        if (checkInvite && activityError is null && entry.Policy is DailyBounty { HasExpandedInvitation: true } &&
-            navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss, confirmedButtons: true) == true)
-            invitationOverlay = true;
     }
 
     public void Decide(FrameStamp stamp, TouchLoop touch)
@@ -144,7 +147,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         if (active is { } entry)
         {
             // Let a fight or a purchase settle. Discard yesterday's policy at the first safe menu.
-            if (day != today && !entry.Completion.IsCompleted && entries.Contains(current!) &&
+            if (activityError is null && day != today && !entry.Completion.IsCompleted && entries.Contains(current!) &&
                 (entry.Policy.CanReceiveBountyInvite || entry.Policy is IActivityCheckpoint { CanYield: true }))
             {
                 if (touch.ChangeScene(stamp))
@@ -164,7 +167,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     // Finish the current due task before servicing another deadline at the same safe point.
                     bool interrupt = !Due(current!) && entries.Any(item => Ready(item) &&
                         (Due(item) || item.HighPriority && !current!.HighPriority));
-                    if (interrupt && entry.Policy.CanReceiveBountyInvite && entry.Policy is not DailyBounty { WaitingForInvitation: true })
+                    if (interrupt && entry.Policy.CanReceiveBountyInvite && entry.Policy is not IBountyActivity { WaitingForInvitation: true })
                     {
                         if (touch.ChangeScene(stamp))
                         {
@@ -188,7 +191,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                             checkpoint.ReturnToHome();
                         else if ((checkpoint.IsExtra || checkpoint.YieldToNextDaily) && entries.Any(item =>
                             item != current && Ready(item) && !item.RunsAsExtra &&
-                            (!current.HighPriority || item.HighPriority || entry.Policy is DailyBounty { RewardQuotaExhausted: true }) &&
+                            (!current.HighPriority || item.HighPriority || entry.Policy is IBountyActivity { RewardQuotaExhausted: true }) &&
                             (checkpoint.IsExtra || item.Parked is null)))
                             checkpoint.ReturnToHome();
                     }
@@ -201,7 +204,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 if (entry.Policy is IActivityCheckpoint { Parked: true } && touch.ChangeScene(stamp))
                 {
                     current!.Parked = entry;
-                    if (entry.Policy is DailyBounty { WaitingForInvitation: true } bounty)
+                    if (entry.Policy is IBountyActivity { WaitingForInvitation: true } bounty)
                     {
                         current.IdleRecruitAt = bounty.MayRecruitWhenIdle ? wall.AddSeconds(45) : DateTimeOffset.MaxValue;
                         current.Interrupted = false;
@@ -213,11 +216,11 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             }
             if (!touch.ChangeScene(stamp))
                 return;
-            if (entry.Policy is DailyBounty { FinishedInvitedRound: true } && entry.Completion.IsCompletedSuccessfully)
+            if (activityError is null && entry.Completion.IsCompletedSuccessfully && entry.Policy is IBountyActivity { FinishedInvitedRound: true })
                 foreach (Work waiting in entries)
                 {
                     waiting.IdleRecruitAt = null; // A and S share the same friend/family reward rows.
-                    if (waiting.Parked?.Policy is DailyBounty interrupted) interrupted.RecheckTeamRewards();
+                    if (waiting.Parked?.Policy is IBountyActivity interrupted) interrupted.RecheckTeamRewards();
                 }
             active = null;
             var failedEntry = activityError is { } errorWhileRunning
@@ -509,7 +512,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             status(failure.Message);
         if (active is { } entry)
         {
-            if (entry.Completion.IsCompletedSuccessfully)
+            if (activityError is null && entry.Completion.IsCompletedSuccessfully)
             {
                 if (Finish(entry).Error is { } error)
                     status(error.Message);

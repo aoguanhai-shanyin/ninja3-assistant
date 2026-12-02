@@ -34,8 +34,9 @@ internal static class HayabusaReplay
         void Observe(Mat image, long sequence, int at, bool relayed = false)
         {
             var screen = new GameScreen(new(sequence, 1, Qpc.Milliseconds(at)), GameScene.Battle, Player: body, RopeHeight: 440);
+            var plan = HayabusaTeachingDodge.GroundSlam1;
             if (!SpinWait.SpinUntil(() => log.TryObserve(screen, image, Qpc.Milliseconds(at), relayed,
-                HayabusaTeachingDodge.GroundSlam1), TimeSpan.FromSeconds(2)))
+                (plan.Id, plan.Name)), TimeSpan.FromSeconds(2)))
                 throw new TimeoutException("异步受伤检测没有释放采样槽。");
         }
 

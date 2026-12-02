@@ -77,19 +77,25 @@ def main():
         return
     stage = Path(sys.argv[1]).resolve()
     for relative in ('Ninja3Assistant.exe', 'Ninja3AssistantHost.exe', 'Ninja3Assistant.pri', 'MainWindow.xbf', 'App.xbf',
-                     'worker/Ninja3Worker.exe', 'NinjaTouch.exe',
+                     'worker/Ninja3Worker.exe', 'worker/Ninja3Worker.dll', 'worker/coreclr.dll',
+                     'worker/clrjit.dll', 'worker/Ninja3Worker.runtimeconfig.json', 'NinjaTouch.exe',
                      'worker/assets/hayabusa-boards.json', 'worker/assets/rank-s-board.onnx',
                      'worker/assets/ocr/ppocrv6-small/det.onnx', 'worker/assets/ocr/ppocrv6-small/rec.onnx',
                      'worker/assets/ocr/ppocrv6-small/characters.txt', 'worker/assets/ocr/ppocrv6-small/LICENSE',
                      'worker/assets/ocr/ppocrv6-small/source-manifest.json'):
         if not (stage / relative).is_file():
             raise FileNotFoundError(relative)
-    for component in ('Ninja3Assistant.exe', 'Ninja3AssistantHost.exe', 'worker/Ninja3Worker.exe'):
+    options = json.loads((stage / 'worker/Ninja3Worker.runtimeconfig.json').read_text(encoding='utf-8'))['runtimeOptions']
+    if options.get('tfm') != 'net11.0' or not any(
+            item['name'] == 'Microsoft.NETCore.App' and item['version'].startswith('11.')
+            for item in options.get('includedFrameworks', ())):
+        raise ValueError('Worker requires the self-contained .NET 11 runtime.')
+    for component in ('Ninja3Assistant.exe', 'Ninja3AssistantHost.exe'):
         # Size-optimized tray builds trim the optional assembly target-framework attribute.
         verify_native_aot(stage / component, require_framework_marker=component != 'Ninja3AssistantHost.exe')
     files = sorted(path for path in stage.rglob('*') if path.is_file() and path.name != 'build-manifest.json')
     manifest = {'release': 'dist/Ninja3Assistant', 'framework': 'net11.0', 'runtime': 'win-x64',
-                'compilation': 'native-aot',
+                'compilation': 'native-aot-ui-managed-worker',
                 'components': {p.relative_to(stage).as_posix(): digest(p) for p in files},
                 'sources': sources}
     manifest_file = stage / 'build-manifest.json'

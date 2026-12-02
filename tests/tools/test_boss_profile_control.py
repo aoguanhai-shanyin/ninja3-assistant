@@ -26,10 +26,11 @@ class BossProfileControlTests(unittest.TestCase):
         for observe_only in (False, True):
             with self.subTest(observe_only=observe_only), patch.object(self.controller, "_prepare") as prepare:
                 self.controller.command(dict(command="start", mode="boss-profile",
-                    boss_profile=str(self.profile), observe_only=observe_only))
+                    boss_profile=str(self.profile), observe_only=observe_only, boss_strategy_version="verified-dll"))
                 self.wait_state("running")
                 expected = ["--mode", "boss-profile", "--folder", str(self.root.resolve()), "--index", "1",
-                            "--boss-profile", str(self.profile.resolve()), "--assets", str(ROOT / "assets")]
+                            "--boss-profile", str(self.profile.resolve()), "--assets", str(ROOT / "assets"),
+                            "--boss-strategy-version", "verified-dll"]
                 if observe_only:
                     expected.append("--observe-only")
                 self.assertEqual(self.arguments(), expected)
@@ -127,11 +128,17 @@ class BossProfileClientTests(unittest.TestCase):
         unnormalized = self.profile.parent / "unused" / ".." / self.profile.name
         for observe_only in (False, True):
             with self.subTest(observe_only=observe_only):
-                self.server.state.update(state="stopped", mode=None)
-                self.assertEqual(self.client.start_profile(unnormalized, observe_only)["mode"], "boss-profile")
+                self.server.state.update(state="stopped", mode=None, boss_strategy_version=None)
+                self.assertEqual(self.client.start_profile(unnormalized, observe_only, "verified-dll")["mode"], "boss-profile")
                 request = self.server.commands[-1]
                 self.assertEqual({key: value for key, value in request.items() if key != "id"},
-                    dict(command="start", mode="boss-profile", boss_profile=str(self.profile.resolve()), observe_only=observe_only))
+                    dict(command="start", mode="boss-profile", boss_profile=str(self.profile.resolve()),
+                         observe_only=observe_only, boss_strategy_version="verified-dll"))
+
+    def test_control_service_without_version_support_rejected_before_start(self):
+        with self.assertRaisesRegex(RuntimeError, "策略版本"):
+            self.client.start_profile(self.profile, strategy_version="verified-dll")
+        self.assertEqual([request["command"] for request in self.server.commands], ["status"])
 
     def test_active_workers_are_never_stopped_or_replaced(self):
         for state in ("starting", "running", "paused", "stopping"):

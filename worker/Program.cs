@@ -39,7 +39,7 @@ internal static class Program
                     "hayabusa-attack-probe", "intelligence-portrait-probe", "intelligence-screen-probe",
                     "verify-intelligence", "verify-abyss", "verify-family-abyss-battle", "verify-family-abyss-schedule", "xumi-screen-probe", "weekend-screen-probe",
                     "verify-xumi", "verify-xumi-combat", "verify-weekend", "verify-hayabusa", "boss-profile", "verify-boss-profile",
-                    "verify-activity-settlement", "verify-output", "verify-sdk-session", "verify-network", "verify-invite", "training-probe" });
+                    "activity-abi", "verify-activity", "verify-activity-plugins", "verify-activity-settlement", "verify-output", "verify-sdk-session", "verify-network", "verify-invite", "training-probe" });
                 return 0;
             }
             string assets = Option("--assets") ?? Path.Combine(AppContext.BaseDirectory, "assets");
@@ -61,6 +61,17 @@ internal static class Program
                 startup = new WorkerCommands(Emit);
             switch (mode)
             {
+                case "activity-abi":
+                    Emit("activity-abi", ActivityPlugins.HostId.ToString());
+                    Emit("activity-ids", Activities.Ids);
+                    break;
+                case "verify-activity":
+                    Activities.Verify(Required("--activity"), Required("--plugin"));
+                    Emit("verification", true);
+                    break;
+                case "verify-activity-plugins":
+                    Emit("verification", ActivityPluginReplay.Verify(Required("--first"), Required("--second"), Required("--incompatible"), Required("--mail")));
+                    break;
                 case "verify":
                     Emit("verification", await Simulation.Verify());
                     break;
@@ -68,7 +79,8 @@ internal static class Program
                     Emit("verification", ProtocolOutput.Verify());
                     break;
                 case "verify-boss-profile":
-                    Emit("verification", await BossDodgeReplay.Verify(Option("--boss-profile")));
+                    var (bossStrategy, strategyVersion) = BossDodgeStrategy.Resolve(Option("--boss-strategy-version"), Option("--activity-directory"));
+                    Emit("verification", await new BossDodgeReplay(bossStrategy).Verify(Option("--boss-profile"), strategyVersion));
                     break;
                 case "verify-sdk-session":
                     SdkSessionVerification.Run(Required("--folder"), RequiredIndex(), args.Contains("--starting"), args.Contains("--cancel-start"));
@@ -116,7 +128,8 @@ internal static class Program
                     string folder = Required("--folder");
                     int index = RequiredIndex();
                     await using (var trainingOcr = new OcrQueue(assets))
-                    using (var training = new TrainingProbe(assets, trainingOcr, stage => Emit("training", stage),
+                    using (var training = Activities.TrainingProbe.Factory(
+                        assets, trainingOcr, stage => Emit("training", stage),
                         args.Contains("--measure-combat") ? result => Emit("combat-timing", result) : null,
                         stopAtSetup: args.Contains("--stop-at-setup")))
                     using (var modal = new PresetConfirmation(trainingOcr, training, systemAssets: assets, status: message => Emit("status", message)))
@@ -171,7 +184,7 @@ internal static class Program
                     break;
                 case "verify-daily-bounty":
                     Emit("verification", await Simulation.VerifyDailyBounty(Required("--hub"), Required("--tasks"),
-                        Required("--board"), Required("--rank-board-model"), assets));
+                        Required("--board"), Required("--rank-board-model"), assets, Option("--expected-taps")));
                     break;
                 case "hayabusa-attack-probe":
                     using (var attacks = await HayabusaObjectModel.OpenAttacks(assets, offlineCpu: args.Contains("--cpu")))
@@ -293,7 +306,7 @@ internal static class Program
                     break;
                 case "boss-profile":
                     await RunBossProfile(Required("--folder"), RequiredIndex(), assets, Required("--boss-profile"),
-                        args.Contains("--observe-only"), startup!, args.Contains("--debug-hit-log"), args.Contains("--start-training"));
+                        args.Contains("--observe-only"), startup!, args.Contains("--debug-hit-log"), args.Contains("--start-training"), Option("--boss-strategy-version"));
                     break;
                 case "run":
                     var defaults = CaptureRates.Default;
@@ -545,16 +558,21 @@ internal static class Program
     }
 
     private static async Task RunBossProfile(string folder, int index, string assets, string profilePath,
-        bool observeOnly, WorkerCommands commands, bool debugHitLog, bool startTraining)
+        bool observeOnly, WorkerCommands commands, bool debugHitLog, bool startTraining, string? expectedStrategy)
     {
         if (observeOnly && startTraining)
             throw new ArgumentException("--observe-only 不能与 --start-training 同时使用；开始训练会发送游戏输入。");
+        var (strategy, version) = BossDodgeStrategy.Resolve(expectedStrategy);
+        if (expectedStrategy is null)
+            Emit("verification", await new BossDodgeReplay(strategy).Verify(profilePath, version));
+        Emit("boss_strategy_version", version);
+        commands.ThrowIfStopped();
         BossDodgeProfile profile = BossDodgeProfile.Load(profilePath);
         using var model = await BossOnsetModel.Open(profile, offlineCpu: false, commands.Stopping);
         using var vision = await HayabusaVisionSession.LoadAsync(assets, offlineCpu: false, commands.Stopping);
         Emit("backend", model.Backend);
-        using var policy = new BossDodgePolicy(assets, vision, model, profile, observeOnly,
-            message => Emit("status", message), debugHitLog);
+        using var policy = strategy.CreatePolicy(assets, vision, model, profile, observeOnly,
+            message => Emit("status", message), debugHitLog, strategy.CreateTimeline);
         commands.ThrowIfStopped();
         using var source = new MuMuCapture(folder, index, commands.Stopping, startupStatus: null);
         ITouchDevice device = observeOnly ? new ObserveOnlyTouch() : new NativeTouchDevice(source);
@@ -563,7 +581,8 @@ internal static class Program
             if (startTraining)
             {
                 await using var ocr = new OcrQueue(assets);
-                using var training = new TrainingProbe(assets, ocr, stage => Emit("training", stage), battlePolicy: policy);
+                using var training = Activities.TrainingProbe.Factory(
+                    assets, ocr, stage => Emit("training", stage), battlePolicy: policy);
                 using var modal = new PresetConfirmation(ocr, training, systemAssets: assets, status: message => Emit("status", message));
                 await Control(modal, source, device, () => policy.Current,
                     Task.WhenAny(policy.Completion, training.Completion).Unwrap(), periodicMetrics: true,
@@ -592,7 +611,8 @@ internal static class Program
     {
         using var vision = await HayabusaVisionSession.LoadAsync(assets, offlineCpu: false, commands.Stopping);
         Emit("backend", vision.Attacks.Backend);
-        using var trial = new HayabusaTrial(assets, vision.Player, vision.Attacks, observeOnly,
+        using var trial = Activities.HayabusaTrial.Factory(
+            assets, vision.Player, vision.Attacks, observeOnly,
             message => Emit("status", message), value => Emit("hayabusa_timing", value), debugHitLog);
         if (!observeOnly)
             await PrepareGame(folder, index, hidden, commands.Stopping);
@@ -632,8 +652,9 @@ internal static class Program
         using var vision = await HayabusaVisionSession.LoadAsync(assets, offlineCpu: false, commands.Stopping);
         await using var ocr = new OcrQueue(assets);
         var squadMemory = new BountySquadMemory();
-        using var reverse = new ReverseBounty(assets, model, vision.Player, vision.Attacks, joinInterval, () => Emit("kill", 1),
-            ocr, bountySquad, message => Emit("status", message), squadMemory);
+        using var reverse = Activities.ReverseBounty.Factory(
+            assets, model, vision.Player, vision.Attacks, joinInterval, () => Emit("kill", 1), ocr, bountySquad,
+            message => Emit("status", message), squadMemory);
         Emit("backend", model.Backend);
         using var preset = new PresetConfirmation(ocr, reverse, systemAssets: assets, status: message => Emit("status", message),
             presetChanged: squadMemory.Forget, keepPreparedSquad: () => reverse.KeepPreparedSquad);
@@ -697,12 +718,12 @@ internal static class Program
                 weekendMode == "daily" || weekendRotation?.Values.Contains("daily", StringComparer.Ordinal) == true,
             resumeFamilyBossInvitation: familyBossHelp ? () =>
             {
-                var guest = new FamilyBoss(assets, ocr, true, message => Emit("status", message));
+                var guest = Activities.FamilyBoss.For("family-boss-invite")(assets, ocr, true, message => Emit("status", message));
                 return new(guest, guest, guest.Completion, () => { });
             } : null,
             invitationSquad: bountySquad, resumeInvitation: receiveBounty ? grade =>
             {
-                var bounty = new DailyBounty(assets, ocr, grade, rankModel, activeInvite: false,
+                var bounty = Activities.DailyBounty.For("bounty-invite")(assets, ocr, grade, rankModel, activeInvite: false,
                     passiveInvite: false, invitedMatch: true, status: message => Emit("status", message),
                     rewardQuotas: rewardQuotas);
                 return new(bounty, bounty, bounty.Completion, () => { });
@@ -717,7 +738,7 @@ internal static class Program
                 {
                     var day = Today();
                     int completed = progress.ReadAbyssChallenges(day);
-                    var activity = new FamilyAbyssChallenge(assets, ocr, familyAbyss, rewards,
+                    var activity = Activities.FamilyAbyssChallenge.For(rewards ? "family-abyss-rewards" : "family-abyss")(assets, ocr, familyAbyss, rewards,
                         message => Emit("status", message), () => completed,
                         id => completed = progress.ConfirmAbyssSettlement(day, id),
                         syncChallenges: count => completed = progress.ConfirmAbyssCount(day, count));
@@ -732,7 +753,7 @@ internal static class Program
         {
             daily.Add("家族战", () =>
             {
-                var activity = new FamilyWarActivity(assets, ocr, familyWar, familyWarFill, message => Emit("status", message));
+                var activity = Activities.FamilyWarActivity.Factory(assets, ocr, familyWar, familyWarFill, message => Emit("status", message));
                 return new(activity, activity, activity.Completion, () => Emit("status", activity.CompletionStatus),
                     RecheckAt: () => FamilyWarSchedule.NextStart(DateTimeOffset.UtcNow));
             }, recheckAt: FamilyWarSchedule.ActiveOrNextStart(DateTimeOffset.UtcNow));
@@ -741,7 +762,7 @@ internal static class Program
         {
             daily.Add("邮件奖励", () =>
             {
-                var mailbox = new MailboxRewards(assets);
+                var mailbox = Activities.MailboxRewards.Factory(assets);
                 return new(mailbox, mailbox, mailbox.Completion, () => Emit("status", mailbox.CompletionStatus));
             });
         }
@@ -752,7 +773,7 @@ internal static class Program
                 DateOnly day = Today();
                 if (progress.ReadMonthlySignIns(day) is { } cached)
                     return Checked($"今日日签到已确认，本月累计 {cached} 次。");
-                var monthly = new MonthlySignIn(assets, ocr);
+                var monthly = Activities.MonthlySignIn.Factory(assets, ocr);
                 return new(monthly, monthly, monthly.Completion, () =>
                 {
                     if (monthly.Completion.Result.Count is { } count)
@@ -770,7 +791,7 @@ internal static class Program
                 DateOnly day = Today();
                 if (progress.ReadLimitedSignIn(day))
                     return Checked("今日限时签到已确认。");
-                var signIn = new LimitedSignIn(assets, ocr);
+                var signIn = Activities.LimitedSignIn.Factory(assets, ocr);
                 return new(signIn, signIn, signIn.Completion, () =>
                 {
                     if (signIn.Completion.Result is { AnniversaryChecked: true, TenDayChecked: true })
@@ -797,7 +818,7 @@ internal static class Program
                 DateOnly day = Today();
                 if (progress.ReadFreeAttempt(day, kind))
                     return Checked($"今日{label}已确认。");
-                var attempt = new FreeDailyAttempt(assets, ocr, kind);
+                var attempt = Activities.FreeDailyAttempt.For(id)(assets, ocr, kind);
                 return new(attempt, attempt, attempt.Completion, () =>
                 {
                     progress.ConfirmFreeAttempt(day, kind);
@@ -812,7 +833,7 @@ internal static class Program
             bool bounty = id == "bounty_shop";
             daily.Add(bounty ? "悬赏商店" : "每日商店", () =>
             {
-                var shop = new CoinShop(assets, ocr, bounty);
+                var shop = Activities.CoinShop.For(id)(assets, ocr, bounty);
                 return new(shop, shop, shop.Completion, () => Emit("status", bounty ? "悬赏商店忍币奖册已检查。" :
                     "每日商店忍币商品已检查。"));
             });
@@ -824,7 +845,7 @@ internal static class Program
                     $"小屋修炼预计于 {cached.ToLocalTime():g} 结束。");
             daily.Add("小屋修炼", () =>
             {
-                var house = new HouseTraining(assets, ocr);
+                var house = Activities.HouseTraining.Factory(assets, ocr);
                 return new(house, house, house.Completion, () =>
                 {
                     var finishes = house.Completion.Result;
@@ -840,7 +861,7 @@ internal static class Program
                 continue;
             daily.Add($"{grade}级悬赏", () =>
             {
-                var bounty = new DailyBounty(assets, ocr, grade, rankModel, bountyActiveInvite, bountyPassiveInvite,
+                var bounty = Activities.DailyBounty.For(id)(assets, ocr, grade, rankModel, bountyActiveInvite, bountyPassiveInvite,
                     quotaExhausted: grade == 'S' ? () => ordersUnavailable = Today() : null,
                     giveOrdersPriority: grade == 'A' && rankModel is not null
                         ? () => ordersUnavailable != Today() && !rewardQuotas.IsExhausted('S', Today()) : null,
@@ -854,7 +875,7 @@ internal static class Program
         {
             daily.Add("好友饭团", () =>
             {
-                var friends = new FriendRice(assets, ocr, progress, Today());
+                var friends = Activities.FriendRice.Factory(assets, ocr, progress, Today());
                 return new(friends, friends, friends.Completion, () => Emit("status", "好友饭团已检查。"));
             });
         }
@@ -862,7 +883,7 @@ internal static class Program
         {
             daily.Add("忍村试炼", () =>
             {
-                var village = new VillageSweep(assets, ocr, HouseDeadline);
+                var village = Activities.VillageSweep.Factory(assets, ocr, HouseDeadline);
                 return new(village, village, village.Completion, () => Emit("status", village.CompletionStatus));
             });
         }
@@ -873,7 +894,7 @@ internal static class Program
                 DateOnly day = Today();
                 if (progress.ReadRankRewards(day))
                     return Checked("今日忍阶奖励已确认。");
-                var rank = new RankRewards(assets, ocr);
+                var rank = Activities.RankRewards.Factory(assets, ocr);
                 return new(rank, rank, rank.Completion, () =>
                 {
                     progress.ConfirmRankRewards(day);
@@ -887,7 +908,7 @@ internal static class Program
             {
                 DateOnly day = Today();
                 int used = progress.ReadPetMaterialsUsed(day);
-                var pet = new PetPatrol(assets, ocr, petReward, PetPatrol.DailyLimit - used);
+                var pet = Activities.PetPatrol.Factory(assets, ocr, petReward, PetPatrol.DailyLimit - used);
                 return new(pet, pet, pet.Completion, () =>
                 {
                     if (pet.UsedMaterials > 0)
@@ -900,7 +921,7 @@ internal static class Program
         {
             daily.Add("竞技场结算", () =>
             {
-                var arena = new ArenaRewards(assets, ocr);
+                var arena = Activities.ArenaRewards.Factory(assets, ocr);
                 return new(arena, arena, arena.Completion, () => Emit("status", "竞技场结算奖励已检查。"));
             });
         }
@@ -908,7 +929,7 @@ internal static class Program
         {
             daily.Add("老板娘问答", () =>
             {
-                var quiz = new LandladyQuiz(assets, ocr, progress);
+                var quiz = Activities.LandladyQuiz.Factory(assets, ocr, progress);
                 return new(quiz, quiz, quiz.Completion, () => Emit("status", "老板娘今日问答已确认完成。"));
             });
         }
@@ -916,7 +937,7 @@ internal static class Program
         {
             daily.Add("深渊备战", () =>
             {
-                var abyss = new AbyssPreparation(assets, ocr);
+                var abyss = Activities.AbyssPreparation.Factory(assets, ocr);
                 return new(abyss, abyss, abyss.Completion, () => Emit("status", abyss.NeedsRetry
                     ? "深渊备战连续三局后仍有未领目标，保留进度，5 分钟后复查。"
                     : "三个深渊备战副本的奖励已确认领取。"), RecheckAt: () => abyss.NeedsRetry
@@ -927,7 +948,7 @@ internal static class Program
         {
             daily.Add("须弥幻境", () =>
             {
-                var xumi = new XumiTrials(assets, ocr);
+                var xumi = Activities.XumiTrials.Factory(assets, ocr);
                 return new(xumi, xumi, xumi.Completion, () => Emit("status", "须弥幻境四项每日奖励已确认领取。"));
             }, eligible: () => XumiTrials.IsOpen(DateTimeOffset.UtcNow));
         }
@@ -936,7 +957,7 @@ internal static class Program
             var matches = new WeekendMatchProgress();
             daily.Add("周末活动", () =>
             {
-                var rotation = new WeekendRotation(assets, ocr, weekendRotation, StartWeekend,
+                var rotation = Activities.WeekendRotation.Factory(assets, ocr, weekendRotation, StartWeekend,
                     message => Emit("status", message));
                 return new(rotation, rotation, rotation.Completion, rotation.Save, () => rotation.RecheckAt);
             }, eligible: () => WeekendRotation.IsOpen(DateTimeOffset.UtcNow));
@@ -945,14 +966,14 @@ internal static class Program
             {
                 if (active == "oni")
                 {
-                    var oni = new WeekendOni(assets, ocr, bountySquad, message => Emit("status", message),
+                    var oni = Activities.WeekendOni.Factory(assets, ocr, bountySquad, message => Emit("status", message),
                         () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory);
                     return new(oni, oni, oni.Completion, () => Emit("status", "讨伐鬼族 1–3 星已完成。"));
                 }
                 var model = await WeekendModel.Open(Path.Combine(assets, "weekend-matcher"), offlineCpu: false);
                 try
                 {
-                    var race = new WeekendRace(assets, ocr, model, active, goal, matches,
+                    var race = Activities.WeekendRace.For(active)(assets, ocr, model, active, goal, matches,
                         matchFinished: () => Emit("kill", 1), ownsModel: true);
                     Emit("backend", model.Backend);
                     return new(race, race, race.Completion, () => Emit("status", "周末竞速目标已确认。"));
@@ -964,7 +985,7 @@ internal static class Program
         {
             daily.Add("讨伐鬼族", () =>
             {
-                var oni = new WeekendOni(assets, ocr, bountySquad, message => Emit("status", message),
+                var oni = Activities.WeekendOni.Factory(assets, ocr, bountySquad, message => Emit("status", message),
                     () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory);
                 return new(oni, oni, oni.Completion, () => Emit("status", "讨伐鬼族 1–3 星已完成。"));
             }, eligible: () => WeekendOni.IsOpen(DateTimeOffset.UtcNow));
@@ -974,7 +995,7 @@ internal static class Program
             var matches = new WeekendMatchProgress();
             daily.Add("周末竞速", () =>
             {
-                var race = new WeekendRace(assets, ocr, weekend, weekendActivity, weekendMode!, matches,
+                var race = Activities.WeekendRace.For(weekendActivity)(assets, ocr, weekend, weekendActivity, weekendMode!, matches,
                     matchFinished: () => Emit("kill", 1));
                 return new(race, race, race.Completion, () => Emit("status", "周末竞速目标已确认。"));
             }, eligible: () => WeekendRace.IsOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: true);
@@ -983,7 +1004,7 @@ internal static class Program
         {
             daily.Add("情报模拟战", () =>
             {
-                var activity = new IntelligenceActivity(assets, ocr, intelligence, continuous: activityMode == "continuous",
+                var activity = Activities.IntelligenceActivity.Factory(assets, ocr, intelligence, continuous: activityMode == "continuous",
                     matchFinished: () => Emit("kill", 1));
                 return new(activity, activity, activity.Completion, () => Emit("status", "情报模拟战三项日常奖励已确认领取。"));
             }, eligible: () => IntelligenceActivity.MatchingOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: true);
@@ -992,7 +1013,7 @@ internal static class Program
         {
             daily.Add("战令奖励", () =>
             {
-                var pass = new BattlePassRewards(assets, ocr);
+                var pass = Activities.BattlePassRewards.Factory(assets, ocr);
                 return new(pass, pass, pass.Completion, () => Emit("status", pass.CompletionStatus));
             });
         }
@@ -1000,7 +1021,7 @@ internal static class Program
         {
             daily.Add("创意工坊周任务", () =>
             {
-                var workshop = new CreativeWorkshop(assets, ocr, message => Emit("status", message), progress);
+                var workshop = Activities.CreativeWorkshop.Factory(assets, ocr, message => Emit("status", message), progress);
                 return new(workshop, workshop, workshop.Completion,
                     () => Emit("status", workshop.CompletionStatus),
                     RecheckAt: () => CreativeWorkshop.NextWeek(DateTimeOffset.UtcNow));
@@ -1014,7 +1035,7 @@ internal static class Program
             {
                 if (progress.ReadRegionalBossWins(Today()) >= 10)
                     return Checked("今日地区首领已成功结算 10 次。");
-                var regional = new RegionalBoss(assets, progress,
+                var regional = Activities.RegionalBoss.Factory(assets, progress,
                     message => Emit("status", message), joinInterval: joinInterval);
                 return new(regional, regional, regional.Completion, () =>
                     Emit("status", "今日地区首领已成功结算 10 次。"));
@@ -1025,7 +1046,7 @@ internal static class Program
         {
             daily.Add("家族首领", () =>
             {
-                var boss = new FamilyBoss(assets, ocr, false, message => Emit("status", message));
+                var boss = Activities.FamilyBoss.For("family-boss")(assets, ocr, false, message => Emit("status", message));
                 return new(boss, boss, boss.Completion, () => { },
                     RecheckAt: () => boss.WeeklyRecheckAt ?? DateTimeOffset.UtcNow + FamilyBoss.RetryInterval);
             }, extras: true);

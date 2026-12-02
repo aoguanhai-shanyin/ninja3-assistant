@@ -31,7 +31,6 @@ class VideoCommandEditor(ManualCorrectionEditor):
         self.video_cue_row.pack_forget()
         panel = ttk.Frame(self.canvas.master)
         panel.pack(fill="x", pady=3)
-        self.video_commands = panel
         row = ttk.Frame(panel)
         row.pack(fill="x", pady=2)
         ttk.Label(row, text="当前招式").pack(side="left")

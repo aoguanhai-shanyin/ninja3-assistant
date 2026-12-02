@@ -1,5 +1,7 @@
 # 忍3助手：工作约定与目录规范
 
+从 [Agent 开发与验证流程](CONTRIBUTING.md) 开始。指定单个活动时，用[活动调试索引](docs/ACTIVITY_DEBUGGING.md)查活动 ID、源码、离线回放和实机参数。修改 Python 工具或 WinUI 时，再读 [src/AGENTS.md](src/AGENTS.md) 或 [winui/AGENTS.md](winui/AGENTS.md)。
+
 ## 开发与提交检查
 
 - 修改前运行 `git status --short`，保留已有未提交工作。目录整理限于文件布局，移动前查引用，改动后核对链接、入口、资源和发布包。
@@ -9,7 +11,8 @@
 | 检查 | 命令与范围 |
 | --- | --- |
 | Python lint | `python -m ruff check src tests tools` 检查运行代码、测试和工具。 |
-| Windows 验证 | `python -m tools.testing.verify` 构建 .NET 11 Worker 和 NinjaTouch，运行帧循环、慢输出、Python 核心和原生输入协议模拟测试。 |
+| 公开资源 | `python -m tools.build.check_assets --tracked-only` 核对随源码分发的资源。 |
+| Windows 验证 | `python -m tools.testing.verify` 构建 Worker 和 NinjaTouch，验证活动 DLL 加载和绑定、帧循环、慢输出、调度、模拟 SDK 会话，并运行 Python 核心与原生协议测试。 |
 
 - 在 Git for Windows 中，先用 `git config --get core.hooksPath` 查看已有配置，并检查现有本地钩子。确认所需钩子已保留后，运行 `git config --local core.hooksPath .githooks` 启用本仓库的 `pre-commit` 钩子。钩子检查暂存差异中的空白错误，并用 Ruff 检查 `src/`、`tests/` 和 `tools/` 中暂存的 Python 内容。
 - GitHub 的 `Core tests` 工作流在推送和拉取请求时运行上述 lint 和 Windows 验证。按改动补做私有素材回归、WinUI 或实机检查，并报告实际通过、未通过及因环境缺失无法执行的检查。
@@ -18,8 +21,8 @@
 ## 当前入口
 
 - 用户启动：项目根目录 `启动助手.cmd`。
-- 当前程序唯一发布位置：`dist/Ninja3Assistant/Ninja3Assistant.exe`。
-- 整包发布 WinUI 和运行时、`worker/Ninja3Worker.exe`、识别资源 `worker/assets/` 和独立诊断工具 `NinjaTouch.exe`。
+- 正式包位于 `dist/Ninja3Assistant/`。启动脚本优先打开托盘宿主 `Ninja3AssistantHost.exe`，宿主管理 Worker 并打开 WinUI 主窗口 `Ninja3Assistant.exe`。
+- 整包包含 WinUI 和托盘宿主、托管 Worker 及其 .NET 11 运行时、识别资源 `worker/assets/` 和独立诊断工具 `NinjaTouch.exe`。
 - 根目录 README 只保留当前使用、构建、验证和目录入口。历史实验说明放 `docs/`。
 
 ## 目录职责
@@ -29,6 +32,7 @@
 | `src/ninja3_assistant/` | Python 工具和历史回放库，使用绝对包导入 |
 | `worker/` | .NET 11 运行包、任务、页面模型、帧循环和 JSON 行接口 |
 | `winui/` | Windows 界面源码，`bin/`、`obj/` 为生成文件 |
+| `assistant_host/` | 托盘、界面重连、Worker 进程生命周期和控制通道 |
 | `native_touch/` | 独立 C++ NinjaTouch 诊断程序源码、协议文档、原生构建入口 |
 | `assets/` | 固定运行资源、清单和 OCR 脚本；自研且可分发的资源纳入 Git，游戏派生模板和训练权重在本地准备 |
 | `configs/` | 项目配置；用户本地设置不混入源码 |
@@ -86,23 +90,32 @@
 4. 通过连续画面确认角色动作、场景和实际进度。分别报告采集频率、识别频率、输入时序和游戏效果。稳定避障和上分需要各自的实测证据。
 5. 界面默认显示游戏窗口；隐藏仅由用户选项控制。游戏弹出悬赏邀请后，按来源、等级和用户设置决定同意或拒绝，不限制所在页面。确认不符合配置的邀请应拒绝，不能只收起遮挡。自建悬赏队伍人数不足时等待约 45 秒。加入其他队伍后，等待最多 60 秒开战，再尝试其他队伍。
 
-控制程序在项目根目录运行。启动本机服务后，可从另一条命令查询或控制；`start` 只传本轮需要的任务，不自动启用额外活动：
+实测已获授权时，在项目根目录的第一个终端启动本机服务。按实际情况替换 MuMu 目录、实例编号和要验证的 Worker 路径。
 
 ```powershell
 python -m tools.diagnostics.assistant_control --folder '<MuMu安装目录>' --index 1 --worker dist/Ninja3Assistant/worker/Ninja3Worker.exe --serve
-python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks monthly limited blessing weapon curse bounty_shop daily_shop house bounty bounty_s village rank --bounty-grade A --hide-game-window
+```
+
+在第二个终端按需逐条操作。以下示例只启动邮件奖励，会在游戏中领取可领邮件。等状态进入运行中再截图，暂停后核对状态再恢复。换活动前先查[活动调试索引](docs/ACTIVITY_DEBUGGING.md)。
+
+```powershell
+python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail
 python -m tools.diagnostics.assistant_control --command status
+python -m tools.diagnostics.assistant_control --command screenshot
+python -m tools.diagnostics.assistant_control --command pause
+python -m tools.diagnostics.assistant_control --command status
+python -m tools.diagnostics.assistant_control --command resume
 python -m tools.diagnostics.assistant_control --command stop
 python -m tools.diagnostics.assistant_control --command exit
 ```
 
-`--hide-game-window` 依用户选项决定，悬赏等级沿用本轮所选等级；服务只监听 `127.0.0.1`，实测结束后停止 Worker 并退出控制服务。
+服务只监听 `127.0.0.1`。截图默认保存在 `data/runtime/assistant-control/`，可用 `--output` 指定一个新的 PNG 文件。实测结束后停止 Worker 并退出控制服务，窗口可见性沿用用户选项。
 
 ## 按改动补充验证与构建
 
 - 快速回归按改动领域运行对应测试。只跑无需素材的核心 Python 测试时使用 `python -m tools.testing.run_portable_tests`。本地截图、模型与历史数据齐备时，运行 `python -m unittest discover -s tests -t . -q` 做完整回归。遇到失败先定位原因，保持测试断言与预期行为一致。
 - 单独构建 C++ 使用 `cmd /c native_touch\build.cmd`，输出 `build/ninja-touch/NinjaTouch.exe`。
-- 完整构建使用 `tools/build/build_assistant.ps1 -Python <python.exe>`。构建前检查 `assets/asset-manifest.json` 列出的本地资源并退出正在运行的助手。发布脚本使用候选包的 Worker 运行 `--mode verify`、`--mode verify-output`，发布清单记录整包文件与源码哈希。
+- 完整构建前检查 `assets/asset-manifest.json` 列出的本地资源。用 `tools/build/build_assistant.ps1 -StageOnly -Python <python.exe>` 生成候选包，脚本用候选 Worker 运行 `verify` 和 `verify-output`，并记录整包文件与源码哈希。切换 `dist` 时先退出旧助手，再用同一脚本的 `-Promote` 指定已验收的候选目录。
 
 ## 公开仓库边界
 

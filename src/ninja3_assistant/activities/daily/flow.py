@@ -3,8 +3,6 @@ from dataclasses import dataclass
 import re
 import time
 
-import numpy as np
-
 from ninja3_assistant.activities.daily.resources import reserve_food
 from ninja3_assistant.activities.daily.shop_stock import coin_stock
 from ninja3_assistant.activities.daily.vision import booklet_dialog_grade, bounty_booklet
@@ -39,7 +37,6 @@ class DailyFlow:
         self.task_flow = task_flow
         self.free_sent = False
         self.pending_item = None
-        self.reward_seen = False
         self.scans = 0
         self.limited_checked = set()
         self.anniversary_missing = False

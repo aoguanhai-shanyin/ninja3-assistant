@@ -1,9 +1,7 @@
 """Motion correction and explicitly requested live controls for the native debugger."""
 from copy import deepcopy
 import hashlib
-import json
 from pathlib import Path
-import subprocess
 import sys
 import time
 import uuid
@@ -83,20 +81,13 @@ class AttackBridge:
                                  self.project.get('settings', {}).get('worker'))
         identity = self._profile_identity(profile)
         project, source_id = self._profile_project(), self.source_id
-        result = subprocess.run([str(worker), '--mode', 'verify-boss-profile', '--boss-profile', str(profile)],
-            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
-            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if result.returncode:
-            raise ValueError((result.stderr or result.stdout)[-3000:])
-        events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
-        if not any(event.get('event') == 'verification' and event.get('value', {}).get('passed') for event in events):
-            raise ValueError('Worker没有返回规则校验成功回执。')
+        log, version = live_session.verify_profile(profile, worker)
         if identity != self._profile_identity(profile):
             raise ValueError('规则文件在校验期间已改变，请重新校验。')
         self._verified_path, self._verified_identity = str(profile), identity
         self._verified_project, self._verified_source = project, source_id
-        self.control.update(profile_path=str(profile), verification=dict(passed=True, current=True, log=result.stdout[-16000:]))
-        return profile, worker
+        self.control.update(profile_path=str(profile), verification=dict(passed=True, current=True, strategyVersion=version, log=log[-16000:]))
+        return profile, worker, version
 
     @staticmethod
     def _profile_identity(path):
@@ -290,14 +281,17 @@ class AttackBridge:
             if type(request.get('observe_only', False)) is not bool:
                 raise ValueError('observe_only 必须是布尔值。')
             self._require_no_analysis()
-            profile, worker = self._verify(request)
+            profile, worker, version = self._verify(request)
             if self._client is None:
                 self._live_start(dict(worker=str(worker)))
             client = self._require_client()
-            if client.status().get('state') in ('starting', 'running', 'paused', 'stopping'):
+            status = client.status()
+            if status.get('state') in ('starting', 'running', 'paused', 'stopping'):
                 raise ValueError('已有 Worker 活动，请先停止后再运行修正规则。')
+            if Path(status.get('worker', '')).resolve() != worker:
+                raise ValueError('控制服务使用的 Worker 与本次校验不一致，请重新启动控制服务。')
             live_session.ensure_no_other_worker(self._live_index)
-            self.control['status'] = client.start_profile(profile, request.get('observe_only', False))
+            self.control['status'] = client.start_profile(profile, request.get('observe_only', False), version)
         else:
             return False
         return True

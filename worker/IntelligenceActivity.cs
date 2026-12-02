@@ -5,8 +5,12 @@ namespace Ninja3Worker;
 
 internal sealed class IntelligenceActivity(string assets, OcrQueue ocr, IntelligencePortraits portraits, bool continuous,
     Action? matchFinished = null, Func<DateTimeOffset>? clock = null)
-    : IFramePolicy, IActivityCheckpoint, IDisposable
+    : IActivity, IActivityCheckpoint
 {
+    public static IActivity Create(string assets, OcrQueue ocr, IntelligencePortraits portraits, bool continuous,
+        Action? matchFinished = null, Func<DateTimeOffset>? clock = null) =>
+        new IntelligenceActivity(assets, ocr, portraits, continuous, matchFinished, clock);
+
     private static readonly Rect Coins = new(1095, 153, 125, 38);
     private static readonly Rect Refreshes = new(1038, 562, 168, 29);
     private static readonly ScreenPoint ListTop = new(760, 177), ListBottom = new(760, 315);

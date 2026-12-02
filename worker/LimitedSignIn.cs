@@ -3,10 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal readonly record struct LimitedOutcome(bool AnniversaryChecked, bool TenDayChecked);
-
-internal sealed partial class LimitedSignIn(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed partial class LimitedSignIn(string assets, OcrQueue ocr) : IActivity<LimitedOutcome>
 {
+    public static IActivity<LimitedOutcome> Create(string assets, OcrQueue ocr) =>
+        new LimitedSignIn(assets, ocr);
+
     private readonly GameScreenReader reader = new(assets, limited: true);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();

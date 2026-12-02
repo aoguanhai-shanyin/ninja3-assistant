@@ -12,9 +12,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Tray host publish failed.' }
     if ($UiOnly) { Write-Output $destination; return }
     # The release must compile every policy, including edits made during a diagnostic build.
-    & $DotNet build worker/Ninja3Worker.csproj -c Release -r win-x64 -p:PublishAot=true --no-incremental
+    & $DotNet build worker/Ninja3Worker.csproj -c Release -r win-x64 --no-incremental
     if ($LASTEXITCODE -ne 0) { throw 'Frame Worker build failed.' }
-    & $DotNet publish worker/Ninja3Worker.csproj -c Release -r win-x64 -p:PublishAot=true --no-restore -o $worker
+    & $DotNet publish worker/Ninja3Worker.csproj -c Release -r win-x64 --no-restore -o $worker
     if ($LASTEXITCODE -ne 0) { throw 'Frame Worker publish failed.' }
 
     $assets = @(

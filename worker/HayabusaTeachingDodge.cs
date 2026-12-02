@@ -2,16 +2,6 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal readonly record struct HayabusaDodgeControls(bool RightUp)
-{
-    public HayabusaAdvice DodgeMove(HayabusaMove move)
-    {
-        bool right = move is HayabusaMove.Jump or HayabusaMove.FlipUp;
-        if (right) move = RightUp ? HayabusaMove.FlipUp : HayabusaMove.Jump;
-        return new(move, right ? new(1090, 630) : new(190, 630));
-    }
-}
-
 internal sealed record HayabusaTeachingDodge(string Id, string Name, HayabusaTimedStep[] Steps)
 {
     // BV1P4qEYZE7f, original 60 fps, 391.700–396.267 seconds. Read the button

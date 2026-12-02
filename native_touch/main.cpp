@@ -5,12 +5,10 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
-#include <filesystem>
 #include <iostream>
 #include <io.h>
 #include <mutex>
@@ -51,11 +49,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if (closed_) return;
         if (queue_.size() >= 512) {
-            if (telemetry) { ++dropped_; return; }
+            if (telemetry) return;
             auto it = std::find_if(queue_.begin(), queue_.end(), [](const Item& x) { return x.telemetry; });
             if (it != queue_.end()) queue_.erase(it);
             else queue_.pop_front();
-            ++dropped_;
         }
         queue_.push_back({std::move(line) + "\n", telemetry});
         cv_.notify_one();
@@ -71,14 +68,12 @@ private:
     std::condition_variable cv_, drained_;
     std::deque<Item> queue_;
     bool writing_ = false, closed_ = false;
-    uint64_t dropped_ = 0;
     void write_loop() {
         for (;;) {
             std::string line;
             {
                 std::unique_lock<std::mutex> lock(mutex_);
-                cv_.wait(lock, [this] { return !queue_.empty() || closed_; });
-                if (closed_) return;
+                cv_.wait(lock, [this] { return !queue_.empty(); });
                 line = std::move(queue_.front().line);
                 queue_.pop_front();
                 writing_ = true;

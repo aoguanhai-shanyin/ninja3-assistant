@@ -51,7 +51,8 @@ internal sealed class FrameLoop : IDisposable
     }
 
     private readonly object gate = new();
-    private readonly Stack<Frame> free = new([new Frame(), new Frame(), new Frame()]);
+    private readonly Stack<Frame> free = new(3);
+    private int allocatedBuffers = 1;
     private readonly AutoResetEvent available = new(false);
     private readonly AutoResetEvent rateChanged = new(false);
     private readonly ManualResetEvent stopping = new(false);
@@ -83,6 +84,7 @@ internal sealed class FrameLoop : IDisposable
         this.policy = policy;
         this.touch = touch;
         this.captureRates = captureRates;
+        free.Push(new Frame());
         captureRate = Math.Clamp(captureRates?.For(policy.CaptureMode) ?? FullRate, 1, FullRate);
         capture = new Thread(() => Run(Capture)) { Name = "MuMu capture", IsBackground = true };
         recognition = new Thread(() => Run(Recognize)) { Name = "Frame recognition", IsBackground = true };
@@ -119,6 +121,7 @@ internal sealed class FrameLoop : IDisposable
             captured = received, recognized = processed, replaced = overwritten,
             discarded = Interlocked.Read(ref discarded),
             captureFailures = Interlocked.Read(ref captureFailures),
+            frameBuffers = Volatile.Read(ref allocatedBuffers),
             targetCaptureHz = TargetCaptureRate, captureHz = received / seconds, recognitionHz = processed / seconds,
             dropRate = received == 0 ? 0 : (double)overwritten / received,
             capture = captureTiming.Snapshot(), inferenceWait = waitTiming.Snapshot(),
@@ -151,9 +154,15 @@ internal sealed class FrameLoop : IDisposable
         {
             if (touch.TryStamp(++sequence, out FrameStamp stamp))
             {
-                Frame frame;
+                Frame? frame;
                 lock (gate)
-                    frame = free.Pop();
+                    free.TryPop(out frame);
+                // Only recognition and the latest slot can already own a buffer.
+                if (frame is null)
+                {
+                    frame = new Frame();
+                    Interlocked.Increment(ref allocatedBuffers);
+                }
                 frame.Stamp = stamp;
                 try
                 {

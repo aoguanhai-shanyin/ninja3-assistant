@@ -4,8 +4,11 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<string> status, DailyProgress? progress = null)
-    : IFramePolicy, IDisposable
+    : IActivityStatus
 {
+    public static IActivityStatus Create(string assets, OcrQueue ocr, Action<string> status, DailyProgress? progress = null) =>
+        new CreativeWorkshop(assets, ocr, status, progress);
+
     private const string Title = "创[意義]工坊";
     private const string Goal = "累计单人游玩10次本周挑战地图";
     internal const int AttemptLimit = 10;

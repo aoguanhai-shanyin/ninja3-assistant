@@ -4,9 +4,9 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 // This verification never opens a MuMu capture or a native input connection.
-internal static class BossDodgeReplay
+internal sealed class BossDodgeReplay(BossDodgeStrategy strategy)
 {
-    public static async Task<object> Verify(string? profilePath)
+    public async Task<object> Verify(string? profilePath, string strategyVersion)
     {
         var profile = Sample();
         var labels = BossOnsetModel.ParseNames("{7: 'corrected_start', 2: 'other'}");
@@ -34,7 +34,7 @@ internal static class BossDodgeReplay
                 backend = model.Backend, modelPath = loaded.Model.Path, blankFrameDetections = boxes.Count,
                 recognitionQualityVerified = false };
         }
-        return new { passed = true, mock = new { correctedOffsetMs = 140, correctedHoldMs = 90,
+        return new { passed = true, strategyVersion, mock = new { correctedOffsetMs = 140, correctedHoldMs = 90,
             pressesPerCue = 2, repeatedCueSuppressed = true, absentCueRearmed = true,
             stageChangeRevoked = true, pauseReleasedAndInvalidated = true, staleFramesRejected = true,
             lateCueNotRebased = true, observeOnlyNoInput = true, namesUseActualIds = true,
@@ -104,7 +104,7 @@ internal static class BossDodgeReplay
         player.Below ? "below" : "above", null, true, Position: player, Controls: new(player.Below),
         RopeHeight: player.Rope, PlayerVerticalVelocity: vy);
 
-    private static void VerifyFlashRayGeometry()
+    private void VerifyFlashRayGeometry()
     {
         var geometry = new BossFlashGeometry(20, 45, 720);
         var ground = new RopePosition(420, 393, 425, false, true);
@@ -120,23 +120,23 @@ internal static class BossDodgeReplay
             (air, -300d, 300d, HayabusaMove.Drop)
         })
         {
-            var result = BossDodgeTimeline.ResolveFlashRay(RayPose(position, vy), geometry, FlashOnset(rayY - 20), 425, .5f);
+            var result = strategy.ResolveFlashRay(RayPose(position, vy), geometry, FlashOnset(rayY - 20), 425, .5f);
             Check(result.Move == expected && result.Endpoints?.All(row => double.IsFinite(row.Separation)) == true,
                 $"onset ray at {rayY} expected {expected}, got {result}");
         }
         var current = RayPose(new(420, 369, 401, false, true));
-        var calibrated = BossDodgeTimeline.ResolveFlashRay(current, geometry, FlashOnset(365.88), 387, .5f);
-        var scaled = BossDodgeTimeline.ResolveFlashRay(current, new(30, 67.5, 1080), FlashOnset(365.88), 387, .5f);
+        var calibrated = strategy.ResolveFlashRay(current, geometry, FlashOnset(365.88), 387, .5f);
+        var scaled = strategy.ResolveFlashRay(current, new(30, 67.5, 1080), FlashOnset(365.88), 387, .5f);
         Check(Math.Abs(calibrated.RayY!.Value - 399.88) < .0001 && scaled.RayY == calibrated.RayY &&
             scaled.RayHalfHeight == 45 && scaled.Move == calibrated.Move, "904 snapshot camera compensation or 1080-to-720 scaling changed the ray");
         var shifted = current with { Position = current.Position!.Value with { Y = 409, Rope = 441 }, RopeHeight = 441 };
-        var compensated = BossDodgeTimeline.ResolveFlashRay(shifted, geometry, FlashOnset(365.88), 387, .5f);
+        var compensated = strategy.ResolveFlashRay(shifted, geometry, FlashOnset(365.88), 387, .5f);
         Check(compensated.Move == calibrated.Move && Math.Abs(compensated.RayY!.Value - calibrated.RayY.Value - 40) < .0001,
             "camera movement changed the relative flash decision");
-        Check(BossDodgeTimeline.ResolveFlashRay(RayPose(ground), new(20, 200, 720), FlashOnset(373), 425, .5f).Move is null,
+        Check(strategy.ResolveFlashRay(RayPose(ground), new(20, 200, 720), FlashOnset(373), 425, .5f).Move is null,
             "a ray covering every completed pose still generated input");
-        Check(BossDodgeTimeline.ResolveFlashRay(RayPose(ground), geometry, FlashOnset(373, .1f), 425, .5f).Reason == "onset-geometry-unconfirmed" &&
-            BossDodgeTimeline.ResolveFlashRay(RayPose(ground), geometry, FlashOnset(373), null, .5f).Reason == "onset-geometry-unconfirmed",
+        Check(strategy.ResolveFlashRay(RayPose(ground), geometry, FlashOnset(373, .1f), 425, .5f).Reason == "onset-geometry-unconfirmed" &&
+            strategy.ResolveFlashRay(RayPose(ground), geometry, FlashOnset(373), null, .5f).Reason == "onset-geometry-unconfirmed",
             "missing frozen rope or low-confidence onset became a trusted ray");
         // Round 1 cue ropes were not logged; these fixed 443/444 values are screenshot estimates, not measured SDK state.
         foreach (var (top, bottom, confidence, x, y, rope) in new[]
@@ -147,15 +147,15 @@ internal static class BossDodgeReplay
         {
             var pose = RayPose(new(x, y, rope, false, true));
             var onset = new BossOnsetDetection("corrected", confidence, new(1000, top, 1200, bottom, confidence));
-            Check(BossDodgeTimeline.ResolveFlash(pose).Reason == "threat-unconfirmed" &&
-                BossDodgeTimeline.ResolveFlashRay(pose, geometry, onset, rope, .25f).Move == HayabusaMove.Jump,
+            Check(strategy.ResolveFlash(pose).Reason == "threat-unconfirmed" &&
+                strategy.ResolveFlashRay(pose, geometry, onset, rope, .25f).Move == HayabusaMove.Jump,
                 "round 1 ray still depended on the absent old flash track");
-            Check(BossDodgeTimeline.ResolveFlashRay(pose with { Position = null }, geometry, onset, rope, .25f)
+            Check(strategy.ResolveFlashRay(pose with { Position = null }, geometry, onset, rope, .25f)
                 .Reason == "player-state-unconfirmed", "cue 4619 unknown player state generated a ray dodge");
         }
     }
 
-    private static async Task FrozenFlashRay(BossDodgeProfile profile)
+    private async Task FrozenFlashRay(BossDodgeProfile profile)
     {
         var move = profile.Moves[0] with { StartSide = "either", Steps = [new(140, HayabusaMove.DodgeFlash, 25)],
             FlashGeometry = new(20, 45, 720) };
@@ -168,7 +168,7 @@ internal static class BossDodgeReplay
         await touch.Initialized;
         long sequence = 0;
         FrameStamp Frame() => Stamp(touch, ref sequence);
-        var timeline = new BossDodgeTimeline(rayProfile, false, _ => { }, debug: true);
+        var timeline = strategy.CreateTimeline(rayProfile, false, _ => { }, debug: true);
         var anchor = Frame();
         timeline.Observe(anchor, cue, touch, Qpc.Now);
         await Pump(85, () => timeline.Observe(Frame(), cue, touch, Qpc.Now));
@@ -193,7 +193,7 @@ internal static class BossDodgeReplay
     private static HayabusaTrack Flash(double y, int hits = 2) => new(1,
         new("flash", new(610, (float)y - 8, 690, (float)y + 8, .9f)), 650, y, -800, 0, hits);
 
-    private static void VerifyFlashThreats()
+    private void VerifyFlashThreats()
     {
         var grounded = new RopePosition(420, 393, 425, false, true);
         var below = grounded with { Y = 460, Grounded = false };
@@ -211,7 +211,7 @@ internal static class BossDodgeReplay
             Check(response?.Move == action, $"flash collision assessment at {position.Y} expected {action}, got {response}");
             var observed = new BossDodgeObservation(true, position.Below ? "below" : "above", null, true,
                 Position: position, Controls: new(position.Below), FlashResponse: response);
-            Check(BossDodgeTimeline.ResolveFlash(observed).Move == action, "flash resolver changed the assessed action");
+            Check(strategy.ResolveFlash(observed).Move == action, "flash resolver changed the assessed action");
         }
         foreach (var (attackY, wanted, other) in new[]
         {
@@ -233,7 +233,7 @@ internal static class BossDodgeReplay
             "a blocked destination still generated a flash dodge");
     }
 
-    private static async Task DynamicFlash(BossDodgeProfile profile)
+    private async Task DynamicFlash(BossDodgeProfile profile)
     {
         var move = profile.Moves[0] with { StartSide = "either", Steps = [new(140, HayabusaMove.DodgeFlash, 25)] };
         var dynamicProfile = profile with { Moves = [move] };
@@ -247,7 +247,7 @@ internal static class BossDodgeReplay
         await touch.Initialized;
         long sequence = 0;
         FrameStamp Frame() => Stamp(touch, ref sequence);
-        var timeline = new BossDodgeTimeline(dynamicProfile, false, _ => { }, debug: true);
+        var timeline = strategy.CreateTimeline(dynamicProfile, false, _ => { }, debug: true);
         var anchor = Frame();
         timeline.Observe(anchor, Cue(grounded, 370), touch, Qpc.Now);
         await Pump(85, () => timeline.Observe(Frame(), Cue(grounded, 370), touch, Qpc.Now));
@@ -271,7 +271,7 @@ internal static class BossDodgeReplay
             await touch.Pause();
             Check(touch.Resume(), "dynamic flash fixture did not resume");
             int before = device.Events.Count;
-            var trial = new BossDodgeTimeline(dynamicProfile, false, _ => { }, debug: true);
+            var trial = strategy.CreateTimeline(dynamicProfile, false, _ => { }, debug: true);
             var cue = scenario == "already-safe" ? Cue(below, 393) : Cue(grounded, 393);
             if (scenario == "threat-unconfirmed") cue = cue with { FlashResponse = null };
             if (scenario == "player-state-unconfirmed") cue = cue with { Position = grounded with { Grounded = false } };
@@ -295,12 +295,12 @@ internal static class BossDodgeReplay
         await ObserveOnly(dynamicProfile);
     }
 
-    private static async Task CompleteAndRearm(BossDodgeProfile profile)
+    private async Task CompleteAndRearm(BossDodgeProfile profile)
     {
         var device = new RecordedTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
-        var timeline = new BossDodgeTimeline(profile, false, _ => { }, debug: true);
+        var timeline = strategy.CreateTimeline(profile, false, _ => { }, debug: true);
         long sequence = 0;
         FrameStamp Frame() => Stamp(touch, ref sequence);
         var first = Frame();
@@ -349,12 +349,12 @@ internal static class BossDodgeReplay
         }
     }
 
-    private static async Task CancelPending(BossDodgeProfile profile, bool pause)
+    private async Task CancelPending(BossDodgeProfile profile, bool pause)
     {
         var device = new RecordedTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
-        var timeline = new BossDodgeTimeline(profile, false, _ => { }, debug: true);
+        var timeline = strategy.CreateTimeline(profile, false, _ => { }, debug: true);
         long sequence = 0;
         FrameStamp Frame() => Stamp(touch, ref sequence);
         var cue = new BossDodgeObservation(true, "above", profile.Moves[0], true);
@@ -380,7 +380,7 @@ internal static class BossDodgeReplay
         if (pause)
         {
             var heldProfile = profile with { Moves = [profile.Moves[0] with { Steps = [new(60, HayabusaMove.Jump, 300)] }] };
-            var held = new BossDodgeTimeline(heldProfile, false, _ => { });
+            var held = strategy.CreateTimeline(heldProfile, false, _ => { });
             held.Observe(Frame(), cue with { Move = heldProfile.Moves[0] }, touch, Qpc.Now);
             await Pump(105, () => held.Observe(Frame(), cue with { Move = heldProfile.Moves[0] }, touch, Qpc.Now));
             Check(device.Events.Count == 1, "held-contact pause fixture never pressed");
@@ -389,19 +389,19 @@ internal static class BossDodgeReplay
         }
     }
 
-    private static async Task RejectLateFrames(BossDodgeProfile profile)
+    private async Task RejectLateFrames(BossDodgeProfile profile)
     {
         var device = new RecordedTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         long sequence = 0;
         var cue = new BossDodgeObservation(true, "above", profile.Moves[0], true);
-        var stale = new BossDodgeTimeline(profile, false, _ => { });
+        var stale = strategy.CreateTimeline(profile, false, _ => { });
         var frame = Stamp(touch, ref sequence);
         stale.Observe(frame with { CapturedAt = frame.CapturedAt - Qpc.Milliseconds(250) }, cue, touch, Qpc.Now);
         Check(stale.Triggered == 0 && !stale.Active, "a stale frame triggered input");
         var immediate = profile with { Moves = [profile.Moves[0] with { Steps = [new(0, HayabusaMove.Jump, 25)] }] };
-        var late = new BossDodgeTimeline(immediate, false, _ => { });
+        var late = strategy.CreateTimeline(immediate, false, _ => { });
         frame = Stamp(touch, ref sequence);
         late.Observe(frame with { CapturedAt = frame.CapturedAt - Qpc.Milliseconds(100) },
             cue with { Move = immediate.Moves[0] }, touch, Qpc.Now);
@@ -409,12 +409,12 @@ internal static class BossDodgeReplay
         Check(!late.Active && device.Events.IsEmpty, "late recognition rebased the cue to send catch-up input");
     }
 
-    private static async Task ObserveOnly(BossDodgeProfile profile)
+    private async Task ObserveOnly(BossDodgeProfile profile)
     {
         var device = new RecordedTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
-        var timeline = new BossDodgeTimeline(profile, true, _ => { }, debug: true);
+        var timeline = strategy.CreateTimeline(profile, true, _ => { }, debug: true);
         long sequence = 0;
         var cue = new BossDodgeObservation(true, "above", profile.Moves[0], true);
         await Pump(500, () => timeline.Observe(Stamp(touch, ref sequence), cue, touch, Qpc.Now));
@@ -425,14 +425,14 @@ internal static class BossDodgeReplay
             "observe-only telemetry invented a submitted or actual SDK press");
     }
 
-    private static async Task DebugHitCorrelation(BossDodgeProfile profile)
+    private async Task DebugHitCorrelation(BossDodgeProfile profile)
     {
         var device = new RecordedTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         using var log = new HayabusaDamageLog();
         var single = profile with { Moves = [profile.Moves[0] with { Steps = [new(60, HayabusaMove.Jump, 25)] }] };
-        var timeline = new BossDodgeTimeline(single, false, _ => { }, debug: true, damageLog: log);
+        var timeline = strategy.CreateTimeline(single, false, _ => { }, debug: true, damageLog: log);
         long sequence = 0;
         var cue = new BossDodgeObservation(true, "above", single.Moves[0], true);
         await Pump(150, () => timeline.Observe(Stamp(touch, ref sequence), cue, touch, Qpc.Now));
@@ -454,16 +454,16 @@ internal static class BossDodgeReplay
         await touch.Pause();
     }
 
-    private static void VerifyBoundedDebug(BossDodgeProfile profile)
+    private void VerifyBoundedDebug(BossDodgeProfile profile)
     {
-        var plain = new BossDodgeTimeline(profile, true, _ => { });
+        var plain = strategy.CreateTimeline(profile, true, _ => { });
         Check(ProtocolJson.ToElement(plain.Metrics()).GetProperty("debug").ValueKind == System.Text.Json.JsonValueKind.Null,
             "debug-disabled timeline allocated telemetry");
         using var touch = new TouchLoop(new RecordedTouch());
         touch.Initialized.GetAwaiter().GetResult();
         long sequence = 0;
         var initial = Stamp(touch, ref sequence);
-        var timeline = new BossDodgeTimeline(profile, true, _ => { }, debug: true);
+        var timeline = strategy.CreateTimeline(profile, true, _ => { }, debug: true);
         var cue = new BossDodgeObservation(true, "above", profile.Moves[0], true);
         var absent = new BossDodgeObservation(true, "above", null, false);
         long at = initial.CapturedAt;

@@ -3,8 +3,12 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> report,
-    Action<object>? combatReport = null, bool stopAtSetup = false, IFramePolicy? battlePolicy = null) : IFramePolicy, IDisposable
+    Action<object>? combatReport = null, bool stopAtSetup = false, IFramePolicy? battlePolicy = null) : ITrainingProbe
 {
+    public static ITrainingProbe Create(string assets, OcrQueue ocr, Action<string> report,
+        Action<object>? combatReport, bool stopAtSetup, IFramePolicy? battlePolicy) =>
+        new TrainingProbe(assets, ocr, report, combatReport, stopAtSetup, battlePolicy);
+
     private readonly GameScreenReader reader = new(assets, navigation: true, reverseBounty: true,
         bountyBoard: true, dailyBounty: true);
     private readonly BountyBattleReader battle = new(assets, readGroundCoins: combatReport is not null);

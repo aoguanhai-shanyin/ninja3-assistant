@@ -3,8 +3,11 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class FriendRice(string assets, OcrQueue ocr, DailyProgress progress, DateOnly day) :
-    IFramePolicy, IDisposable
+    IActivity
 {
+    public static IActivity Create(string assets, OcrQueue ocr, DailyProgress progress, DateOnly day) =>
+        new FriendRice(assets, ocr, progress, day);
+
     private readonly record struct Gift(ScreenPoint Point, int Count);
 
     private static readonly Rect Counter = new(875, 32, 194, 34);

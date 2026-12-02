@@ -3,8 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class XumiTrials(string assets, OcrQueue ocr) : IFramePolicy, IActivityCheckpoint, IDisposable
+internal sealed class XumiTrials(string assets, OcrQueue ocr) : IActivity, IActivityCheckpoint
 {
+    public static IActivity Create(string assets, OcrQueue ocr) =>
+        new XumiTrials(assets, ocr);
+
     private static readonly Rect TaskTitle = new(470, 90, 290, 60);
     private static readonly Rect TaskLabels = new(365, 170, 395, 420);
     private const int StatusLeft = 840, StatusWidth = 220, StatusBandHeight = 28, StatusTile = 130;

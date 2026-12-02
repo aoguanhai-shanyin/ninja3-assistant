@@ -30,7 +30,6 @@ class FixedOpening:
         self.abort('idle')
 
     def abort(self, reason='interrupted'):
-        self.event_id = None
         self.observed_at = None
         self.pending = None
         self.sent_at = None
@@ -51,7 +50,7 @@ class FixedOpening:
         if not 0 <= now-observed_at <= self.max_start_age:
             self.reason = 'late onset'
             return False
-        self.event_id, self.observed_at = event_id, observed_at
+        self.observed_at = observed_at
         self.response_class = response_class
         self.state = 'ready'
         return True

@@ -58,7 +58,7 @@ class AssistantController:
         self.stop_requested = threading.Event()
         self.paused = False
         self.state, self.mode = 'idle', None
-        self.boss_profile, self.observe_only = None, False
+        self.boss_profile, self.observe_only, self.boss_strategy_version = None, False, None
         self.activity_enabled, self.activity_mode = False, 'daily'
         self.weekend_enabled, self.weekend_mode, self.weekend_activity = False, 'daily', 'multiplayer'
         self.weekend_rotation = None
@@ -83,6 +83,7 @@ class AssistantController:
         with self.lock:
             return {'state': self.state, 'mode': self.mode, 'folder': str(self.folder), 'index': self.index,
                     'worker': str(self.worker), 'boss_profile': self.boss_profile, 'observe_only': self.observe_only,
+                    'boss_strategy_version': self.boss_strategy_version,
                     'activity_enabled': self.activity_enabled, 'activity_mode': self.activity_mode,
                     'weekend_enabled': self.weekend_enabled, 'weekend_mode': self.weekend_mode,
                     'weekend_activity': self.weekend_activity,
@@ -177,7 +178,7 @@ class AssistantController:
               bounty_active_invite=True, bounty_passive_invite=True, bounty_alt_name=None,
               abyss_enabled=False,
               family_abyss_enabled=False, family_abyss_settings=None, family_war_enabled=False,
-              family_war_autofill=False, family_boss_help=False, boss_profile=None, observe_only=False,
+              family_war_autofill=False, family_boss_help=False, boss_profile=None, observe_only=False, boss_strategy_version=None,
               work_fps=CAPTURE_FPS_DEFAULTS['work_fps'],
               regional_watch_fps=CAPTURE_FPS_DEFAULTS['regional_watch_fps'],
               combat_fps=CAPTURE_FPS_DEFAULTS['combat_fps']):
@@ -191,6 +192,9 @@ class AssistantController:
             raise ValueError('capture FPS options require run mode')
         if type(observe_only) is not bool or (observe_only and mode != 'boss-profile'):
             raise ValueError('observe_only is available only in boss-profile mode')
+        if boss_strategy_version is not None and (mode != 'boss-profile' or
+                not isinstance(boss_strategy_version, str) or not boss_strategy_version):
+            raise ValueError('boss_strategy_version requires boss-profile mode and a nonempty version')
         if mode == 'boss-profile':
             if not isinstance(boss_profile, str) or not Path(boss_profile).is_file():
                 raise ValueError('boss-profile requires an existing boss_profile JSON file')
@@ -285,6 +289,7 @@ class AssistantController:
             self.paused = False
             self.state, self.mode = 'starting', mode
             self.boss_profile, self.observe_only = boss_profile, observe_only
+            self.boss_strategy_version = boss_strategy_version
             self.navigation = None
             self.activity_enabled, self.activity_mode = activity_enabled, activity_mode
             self.weekend_enabled, self.weekend_mode = weekend_enabled, weekend_mode
@@ -344,6 +349,8 @@ class AssistantController:
                     command += ['--assets', str(ROOT / 'assets')]
                 if self.mode == 'boss-profile':
                     command += ['--boss-profile', self.boss_profile, '--assets', str(ROOT / 'assets')]
+                    if self.boss_strategy_version is not None:
+                        command += ['--boss-strategy-version', self.boss_strategy_version]
                     if self.observe_only:
                         command.append('--observe-only')
                 if self.activity_enabled:
@@ -608,6 +615,7 @@ class AssistantController:
                               bounty_alt_name=message.get('bounty_alt_name'),
                               bounty_passive_invite=message.get('bounty_passive_invite',True),
                               pet_feed_reward=message.get('pet_feed_reward'),
+                              boss_strategy_version=message.get('boss_strategy_version'),
                               boss_profile=message.get('boss_profile'), observe_only=message.get('observe_only', False),
                               **{k: message[k] for k in CAPTURE_FPS_DEFAULTS if k in message})
         if command == 'launch':
@@ -692,6 +700,7 @@ def main():
                                              'screenshot', 'page', 'navigate', 'hide', 'launch', 'exit'))
     parser.add_argument('--mode', choices=('hayabusa', 'observe', 'capture', 'run', 'boss-profile'), default='hayabusa')
     parser.add_argument('--boss-profile')
+    parser.add_argument('--boss-strategy-version')
     parser.add_argument('--observe-only', action='store_true')
     parser.add_argument('--activity-enabled', action='store_true')
     parser.add_argument('--activity-mode', choices=('daily', 'continuous'), default='daily')
@@ -736,6 +745,8 @@ def main():
         parser.error('family abyss settings require --family-abyss-enabled')
     if (args.mode == 'boss-profile' and args.command == 'start') != (args.boss_profile is not None):
         parser.error('--boss-profile is required and only accepted for --command start --mode boss-profile')
+    if args.boss_strategy_version is not None and (not args.boss_strategy_version or args.boss_profile is None):
+        parser.error('--boss-strategy-version requires --boss-profile and a nonempty version')
     if args.boss_profile is not None and not Path(args.boss_profile).is_file():
         parser.error('--boss-profile must name an existing local JSON file')
     if args.observe_only and (args.command != 'start' or args.mode != 'boss-profile'):
@@ -792,6 +803,8 @@ def main():
             message.update(activity_enabled=args.activity_enabled, activity_mode=args.activity_mode, **capture_fps)
             if args.mode == 'boss-profile':
                 message.update(boss_profile=args.boss_profile, observe_only=args.observe_only)
+                if args.boss_strategy_version is not None:
+                    message['boss_strategy_version'] = args.boss_strategy_version
             if args.weekend_rotation is not None:
                 message['weekend_rotation'] = args.weekend_rotation
             elif args.weekend_enabled:

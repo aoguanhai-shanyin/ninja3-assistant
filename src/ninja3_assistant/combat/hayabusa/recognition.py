@@ -155,7 +155,6 @@ class HayabusaBoardRecognizer:
         self.last_supported = None
         self.quiet_since = None
         self.last_match = BoardMatch()
-        self.last_candidate = None
 
     def update(self, frame, screen, tracks, now):
         if not screen.active or screen.result:
@@ -197,7 +196,6 @@ class HayabusaBoardRecognizer:
         confidence = float(class_scores[label])
         second = float(class_scores[order[-2]]) if len(order) > 1 else 0.
         margin = confidence-second
-        self.last_candidate={'board_id':self.boards[label]['id'],'confidence':confidence,'margin':margin}
         if self.locked is not None:
             own_score=class_scores[self.locked]
             if own_score>=.65:

@@ -48,7 +48,7 @@ internal sealed class HayabusaDamageLog : IDisposable
 
     // The gameplay thread sends only a small pixel region and value metadata.
     // A busy debug worker drops the incoming sample before copying any pixels.
-    public unsafe bool TryObserve(GameScreen screen, Mat rgba, long elapsed, bool relayed, HayabusaTeachingDodge? plan)
+    public unsafe bool TryObserve(GameScreen screen, Mat rgba, long elapsed, bool relayed, (string Id, string Name)? plan)
     {
         var frame = screen.Frame;
         if (frame.Generation != generation || wasRelayed != relayed)

@@ -184,7 +184,7 @@ def build(video, catalog_file, output, cache, report_file, refresh=False):
         'deployment_fit':'After prefix-only held-out evaluation, deploy all assigned formations including visible gaps for sequence alignment. Reported holdout metrics belong to the prefix-only model.',
         'limitations':['One edited video cannot establish all live variants or dodge success.','Unknown formations and ambiguous classes remain rejected.','Caption filtering depends on upstream attack detector rejecting text-shaped false positives.']}
     with tempfile.TemporaryDirectory(prefix='hayabusa-prefix-bank-') as temporary:
-        counts = make_bank(samples,features,Path(temporary),metadata,training_only=True)
+        make_bank(samples,features,Path(temporary),metadata,training_only=True)
         evaluation = evaluate(samples,features,Path(temporary),catalog)
         continuation = evaluate(samples,features,Path(temporary),catalog,mode='continuation')
     deployed = make_bank(samples,features,output,metadata)

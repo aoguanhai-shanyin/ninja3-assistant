@@ -6,8 +6,13 @@ namespace Ninja3Worker;
 internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, FamilyAbyssOptions options,
     bool rewards, Action<string> status, Func<int> completedChallenges, Action<string> recordChallenge,
     Func<DateTimeOffset>? clock = null, Action<int>? syncChallenges = null)
-    : IFramePolicy, IDisposable
+    : IFamilyAbyssActivity
 {
+    public static IFamilyAbyssActivity Create(string assets, OcrQueue ocr, FamilyAbyssOptions options,
+        bool rewards, Action<string> status, Func<int> completedChallenges, Action<string> recordChallenge,
+        Func<DateTimeOffset>? clock = null, Action<int>? syncChallenges = null) =>
+        new FamilyAbyssChallenge(assets, ocr, options, rewards, status, completedChallenges, recordChallenge, clock, syncChallenges);
+
     private static readonly Rect Title = new(70, 0, 330, 95), Page = new(0, 0, 1280, 720);
     private static readonly int[] Slots = [120, 329, 537, 745, 954, 1162];
     private readonly FamilyAbyssBattle battle = new(assets, status);

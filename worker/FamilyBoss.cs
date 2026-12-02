@@ -3,8 +3,11 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action<string> status)
-    : IFramePolicy, IDisposable
+    : IFamilyBossActivity
 {
+    public static IFamilyBossActivity Create(string assets, OcrQueue ocr, bool guest, Action<string> status) =>
+        new FamilyBoss(assets, ocr, guest, status);
+
     internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, dailyBounty: true, familyBossRoom: true);
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);

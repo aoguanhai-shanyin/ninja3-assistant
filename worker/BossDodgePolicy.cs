@@ -5,11 +5,17 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 // A profile owns only the dodge finger. Navigation and other activities are never started here.
-internal sealed class BossDodgePolicy : IFramePolicy, IDisposable
+internal sealed class BossDodgePolicy : IBossDodgePolicy
 {
+    public static BossDodgeStrategy Create() => new(
+        (assets, vision, model, profile, observeOnly, status, debug, createTimeline) =>
+            new BossDodgePolicy(assets, vision, model, profile, observeOnly, status, debug, createTimeline),
+        (profile, observeOnly, status, debug, log) => new BossDodgeTimeline(profile, observeOnly, status, debug, log),
+        BossDodgeTimeline.ResolveFlash, BossDodgeTimeline.ResolveFlashRay);
+
     private readonly GameScreenReader reader;
     private readonly BossOnsetModel model;
-    private readonly BossDodgeTimeline timeline;
+    private readonly IBossDodgeTimeline timeline;
     private readonly BossDodgeProfile profile;
     private readonly HayabusaDamageLog? damageLog;
     private readonly HayabusaFrameMotion motion = new();
@@ -21,14 +27,14 @@ internal sealed class BossDodgePolicy : IFramePolicy, IDisposable
     private long firstFrame;
     private long hitSamplesAccepted, hitSamplesSkipped, hitEvents;
 
-    public BossDodgePolicy(string assets, HayabusaVisionSession vision, BossOnsetModel model,
-        BossDodgeProfile profile, bool observeOnly, Action<string> status, bool debugHitLog = false)
+    private BossDodgePolicy(string assets, HayabusaVisionSession vision, BossOnsetModel model,
+        BossDodgeProfile profile, bool observeOnly, Action<string> status, bool debugHitLog, BossTimelineFactory createTimeline)
     {
         reader = new(assets, player: vision.Player, attacks: vision.Attacks, bossOnly: true);
         this.model = model;
         this.profile = profile;
         damageLog = debugHitLog ? new() : null;
-        timeline = new(profile, observeOnly, status, debugHitLog, damageLog);
+        timeline = createTimeline(profile, observeOnly, status, debugHitLog, damageLog);
     }
 
     public GameScreen? Current { get { lock (gate) return current; } }
@@ -97,53 +103,9 @@ internal sealed class BossDodgePolicy : IFramePolicy, IDisposable
     }
 }
 
-internal readonly record struct BossDodgeObservation(bool Battle, string? Side, BossDodgeMove? Move, bool CuePresent,
-    BossOnsetDetection? Detection = null, RopePosition? Position = null, HayabusaDodgeControls? Controls = null,
-    HayabusaFlashResponse? FlashResponse = null, int? RopeHeight = null, double? PlayerVerticalVelocity = null);
-
-internal readonly record struct BossDodgeEndpoint(string Action, double Y, double Separation);
-internal sealed record BossFlashRayResolution(HayabusaMove? Move, string Reason,
-    double? RayY = null, double? RayHalfHeight = null, BossDodgeEndpoint[]? Endpoints = null);
-
-internal sealed record BossDodgeDebugEvent(string Kind, long Frequency, long Generation, long Frame,
-    long CapturedQpc, long RecordedQpc)
-{
-    public string? MoveId { get; init; }
-    public string? OnsetClass { get; init; }
-    public long CueGeneration { get; init; }
-    public long CueFrame { get; init; }
-    public long AnchorQpc { get; init; }
-    public string? Side { get; init; }
-    public float? Confidence { get; init; }
-    public PlayerBody? Body { get; init; }
-    public int? Step { get; init; }
-    public string? Action { get; init; }
-    public string? RequestedAction { get; init; }
-    public RopePosition? Position { get; init; }
-    public bool? RightUp { get; init; }
-    public double? StayClearance { get; init; }
-    public double? MoveClearance { get; init; }
-    public string? GeometrySource { get; init; }
-    public string? PredictionMethod { get; init; }
-    public int? PlanningHorizonMs { get; init; }
-    public int? CueRopeY { get; init; }
-    public int? CurrentRopeY { get; init; }
-    public double? RayY { get; init; }
-    public double? RayHalfHeight { get; init; }
-    public BossDodgeEndpoint[]? Endpoints { get; init; }
-    public long? TargetQpc { get; init; }
-    public long? DueQpc { get; init; }
-    public long? DeadlineQpc { get; init; }
-    public long? ReleaseQpc { get; init; }
-    public long? StartedQpc { get; init; }
-    public bool? Accepted { get; init; }
-    public bool? Delivered { get; init; }
-    public string? Reason { get; init; }
-}
-
 // Recognition and execution share the original frame stamp. A late cue never moves the anchor.
 internal sealed class BossDodgeTimeline(BossDodgeProfile profile, bool observeOnly, Action<string> status,
-    bool debug = false, HayabusaDamageLog? damageLog = null)
+    bool debug = false, HayabusaDamageLog? damageLog = null) : IBossDodgeTimeline
 {
     private sealed record DebugPress(BossDodgeDebugEvent Submitted, Task<bool> Receipt, TouchDownTiming Down);
     internal const int Finger = 5, SlackMs = 35, RearmMs = 500;

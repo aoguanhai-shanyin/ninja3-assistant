@@ -3,8 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActivity<DateTimeOffset>
 {
+    public static IActivity<DateTimeOffset> Create(string assets, OcrQueue ocr) =>
+        new HouseTraining(assets, ocr);
+
     private static readonly Rect Clock = new(250, 675, 160, 35);
     private static readonly Rect Prompt = new(385, 320, 500, 130);
     private readonly GameScreenReader reader = new(assets, house: true);

@@ -4,12 +4,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum SignInAction { Wait, Claim, ScrollForward, ScrollBack, Complete }
-
-internal readonly record struct SignInDecision(SignInAction Action, int? Count = null, ScreenPoint? Reward = null);
-
-internal sealed partial class MonthlySignIn(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed partial class MonthlySignIn(string assets, OcrQueue ocr) : IActivity<SignInDecision>
 {
+    public static IActivity<SignInDecision> Create(string assets, OcrQueue ocr) =>
+        new MonthlySignIn(assets, ocr);
+
     private readonly GameScreenReader reader = new(assets, monthly: true);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();

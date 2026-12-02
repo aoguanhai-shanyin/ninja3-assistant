@@ -3,8 +3,11 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IFramePolicy, IDisposable
+internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPreparation
 {
+    public static IAbyssPreparation Create(string assets, OcrQueue ocr) =>
+        new AbyssPreparation(assets, ocr);
+
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true, abyssResult: true);
     private readonly AbyssVision vision = new(new BountyBattleReader(assets));
     private readonly Mat rgba = new();

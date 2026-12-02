@@ -1,10 +1,32 @@
 """Replay the published daily policies against local recordings with mock input."""
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 
 from ninja3_assistant.paths import project_root, published_worker
+
+
+def bounty_s_115602(assets):
+    manifest = json.loads((Path(__file__).parent/'fixtures/bounty_s_115602.json').read_text(encoding='utf-8'))
+    directory = project_root()/'tests/fixtures'/manifest['directory']
+    command = ['verify-daily-bounty', '--rank-board-model', assets/'rank-s-board.onnx',
+               '--expected-taps', json.dumps(manifest['expectedTaps'])]
+    errors = []
+    for role, frame in manifest['frames'].items():
+        path = directory/frame['file']
+        if not path.is_file():
+            errors.append(f'missing fixture: {path}')
+            continue
+        with path.open('rb') as stream:
+            actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if actual != frame['sha256']:
+            errors.append(f'SHA-256 mismatch: {path} (expected {frame["sha256"]}, got {actual})')
+        command.extend([f'--{role}', path])
+    if errors:
+        raise ValueError('\n'.join(errors))
+    return command
 
 
 def cases(assets):
@@ -59,17 +81,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', type=Path, default=published_worker())
     parser.add_argument('--assets', type=Path, help='Worker assets directory; defaults to the packaged sibling directory')
-    parser.add_argument('--tasks', nargs='+', help='Run only these daily task IDs')
+    parser.add_argument('--tasks', nargs='+', help='Run selected daily task IDs or the extra bounty_s_115602 recording')
     args = parser.parse_args()
     worker = args.worker.resolve()
     assets = (args.assets or worker.parent/'assets').resolve()
     checklist = dict(cases(assets))
     selected = args.tasks or checklist
-    if missing := set(selected) - checklist.keys():
+    if missing := set(selected) - checklist.keys() - {'bounty_s_115602'}:
         parser.error(f'unknown tasks: {sorted(missing)}')
     passed = True
     for task in selected:
-        command = [str(worker), '--mode', *map(str, checklist[task]), '--assets', str(assets)]
+        try:
+            options = bounty_s_115602(assets) if task == 'bounty_s_115602' else checklist[task]
+        except ValueError as error:
+            print(json.dumps({'task': task, 'passed': False, 'result': str(error)}, ensure_ascii=False), flush=True)
+            passed = False
+            continue
+        command = [str(worker), '--mode', *map(str, options), '--assets', str(assets)]
         run = subprocess.run(command, cwd=project_root(), capture_output=True, encoding='utf-8', timeout=90)
         events = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
         result = next((event['value'] for event in events if event.get('event') == 'verification'), {})

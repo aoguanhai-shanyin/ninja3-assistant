@@ -3,27 +3,18 @@ using System.Text.RegularExpressions;
 
 namespace Ninja3Worker;
 
-internal sealed class BountyRewardQuotas
-{
-    internal static readonly Rect RoomRewardArea = new(565, 18, 690, 118);
-    internal const string RoomLimit = "已达(?:到)?(?:每日|今日|本日|本级)?(?:S级)?(?:召令|逆袭)?(?:.{0,2}赏)?奖励次数上限";
-    private readonly Dictionary<char, DateOnly> exhausted = [];
-
-    public bool IsExhausted(char grade, DateOnly day) => exhausted.TryGetValue(grade, out var observed) && observed == day;
-
-    public void Observe(char grade, DateOnly day, bool atLimit)
-    {
-        if (atLimit) exhausted[grade] = day;
-        else exhausted.Remove(grade);
-    }
-}
-
 internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBountyRankMatcher? rank,
     bool activeInvite, bool passiveInvite, Action? quotaExhausted = null, bool invitedMatch = false,
     Func<bool>? giveOrdersPriority = null, bool regularHandlesSocial = false, Action<string>? status = null,
     Action<BountySocialGoal>? targetsChanged = null, BountyRewardQuotas? rewardQuotas = null, string? altName = null)
-    : IFramePolicy, IActivityCheckpoint, IDisposable
+    : IBountyActivity
 {
+    public static IBountyActivity Create(string assets, OcrQueue ocr, char grade, IBountyRankMatcher? rank,
+        bool activeInvite, bool passiveInvite, Action? quotaExhausted = null, bool invitedMatch = false,
+        Func<bool>? giveOrdersPriority = null, bool regularHandlesSocial = false, Action<string>? status = null,
+        Action<BountySocialGoal>? targetsChanged = null, BountyRewardQuotas? rewardQuotas = null, string? altName = null) =>
+        new DailyBounty(assets, ocr, grade, rank, activeInvite, passiveInvite, quotaExhausted, invitedMatch, giveOrdersPriority, regularHandlesSocial, status, targetsChanged, rewardQuotas, altName);
+
     private static readonly Rect RoomGrade = new(270, 0, 105, 90);
     private static readonly Rect GradeButton = new(680, 625, 112, 90);
     private static readonly Rect Footer = new(940, 620, 340, 95);
@@ -140,7 +131,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         Order && !socialOnly && screen.Is(GameScene.BountyOrders) ? CaptureContext.Responsive : CaptureContext.Work;
     public int CaptureRate => CaptureMode == CaptureContext.Work ? FrameLoop.MenuRate : FrameLoop.FullRate;
     internal GameScene Scene => screen.Scene;
-    internal bool HasExpandedInvitation => screen.Is(GameScene.TeamInvitation);
+    public bool HasExpandedInvitation => screen.Is(GameScene.TeamInvitation);
     public bool CanReceiveBountyInvite => !invitedMatch && !confirmedRoom && joinedAt == 0 && screen.IsBountyInviteCheckpoint;
 
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
