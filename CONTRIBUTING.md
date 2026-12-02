@@ -77,7 +77,7 @@ $candidateWorker = Join-Path $candidate 'worker/Ninja3Worker.exe'
 & $candidateWorker --mode probe --folder '<MuMu安装目录>' --index 1
 ```
 
-需要实际操作时，按[单活动控制示例](AGENTS.md#游戏实测)用本机服务启动，`--worker` 传此次候选包，`--index` 传实际编号。只传所测活动的开关。用 `status` 核对状态，用 `screenshot` 留下关键帧，验证 `pause`、`resume` 后用 `stop`、`exit` 收尾。移动策略先在训练所核对连续画面。记录采集、识别、实际触控和游戏结果，本轮证据归入 `data/evidence/YYYY-MM-DD/`。私有素材、账号信息和个人路径仅留本地。
+需要实际操作时，按[单活动控制示例](AGENTS.md#游戏实测)用本机服务启动，`--worker` 传此次候选包，`--index` 传实际编号。只传所测活动的开关。用 `status` 核对状态，用 `screenshot` 留下关键帧，验证 `pause`、`resume` 后用 `stop`、`exit` 收尾。移动策略先在训练所核对连续画面。记录采集、识别、实际触控和游戏结果，本轮证据归入 `data/evidence/YYYY-MM-DD/`。固定回放从 `tests/fixtures/` 读取。协作者可按[悬赏回放说明](tests/README.md#s-级悬赏的三帧回放)恢复已授权共享的三张固定帧。账号信息和个人路径仅留本地。
 
 交付时说明所测模块、Worker 路径或版本、复现输入、通过的断言和仍缺的证据。用户要求切换正式版时，正常退出旧助手及其 Worker，在同一终端发布已验收的候选包，再从正式位置复核。
 
