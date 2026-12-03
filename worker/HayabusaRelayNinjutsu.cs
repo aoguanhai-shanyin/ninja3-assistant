@@ -16,13 +16,16 @@ internal sealed class HayabusaRelayNinjutsu : IDisposable
         throw new InvalidDataException("缺少隼白训练接力忍术的蓝龙按钮模板。");
     }
 
-    public ScreenPoint? FollowUp(Mat rgba)
+    public ScreenPoint? FollowUp(Mat rgba) => FollowUp(rgba, out _);
+
+    public ScreenPoint? FollowUp(Mat rgba, out bool visible)
     {
         using var area = new Mat(rgba, DragonArea);
         Cv2.CvtColor(area, gray, ColorConversionCodes.RGBA2GRAY);
         Cv2.MatchTemplate(gray, dragon, scores, TemplateMatchModes.CCoeffNormed);
         Cv2.MinMaxLoc(scores, out _, out double score, out _, out Point at);
-        if (score < .78) return null;
+        visible = score >= .78;
+        if (!visible) return null;
         var center = new ScreenPoint(DragonArea.X + at.X + 40, DragonArea.Y + at.Y + 27);
         foreach (Point rune in Runes)
             if (Lit(rgba, center.X + rune.X, center.Y + rune.Y)) return center;

@@ -31,15 +31,14 @@ internal static class Program
         {
             if (args is ["--help"])
             {
-                Emit("help", new[] { "verify", "simulate", "probe", "screenshot", "observe", "hayabusa", "video-probe", "rank-probe",
-                    "ocr-probe", "verify-ocr", "verify-ocr-idle", "verify-regional-boss", "verify-regional-boss-policy", "verify-regional-boss-progress", "verify-regional-boss-scheduling", "verify-regional-boss-listening", "verify-regional-boss-performance", "verify-regional-watch", "run", "monthly-probe", "confirm-preset", "confirm-network", "verify-preset",
-                    "hayabusa-debug", "hayabusa-video", "verify-monthly", "verify-free", "verify-limited", "verify-house",
-                    "verify-friend-rice", "verify-pet", "verify-rank", "verify-village", "verify-shop", "verify-arena",
-                    "verify-quiz", "verify-bounty-battle", "bounty-board-probe", "verify-daily-bounty",
-                    "hayabusa-attack-probe", "intelligence-portrait-probe", "intelligence-screen-probe",
-                    "verify-intelligence", "verify-abyss", "verify-family-abyss-battle", "verify-family-abyss-schedule", "xumi-screen-probe", "weekend-screen-probe",
-                    "verify-xumi", "verify-xumi-combat", "verify-weekend", "verify-hayabusa", "boss-profile", "verify-boss-profile",
-                    "activity-abi", "verify-activity", "verify-activity-plugins", "verify-activity-settlement", "verify-output", "verify-sdk-session", "verify-network", "verify-invite", "training-probe" });
+                Emit("help", new[]
+                {
+                    "simulate", "probe", "screenshot", "observe", "hayabusa", "video-probe", "rank-probe", "ocr-probe",
+                    "run", "monthly-probe", "confirm-preset", "confirm-network", "hayabusa-debug", "hayabusa-video",
+                    "bounty-board-probe", "hayabusa-attack-probe", "intelligence-portrait-probe",
+                    "intelligence-screen-probe", "xumi-screen-probe", "weekend-screen-probe", "boss-profile",
+                    "verify-boss-profile", "activity-abi", "verify-activity", "training-probe"
+                });
                 return 0;
             }
             string assets = Option("--assets") ?? Path.Combine(AppContext.BaseDirectory, "assets");
@@ -52,7 +51,7 @@ internal static class Program
             bool familyEnabled = args.Contains("--family-abyss-enabled");
             if (familyEnabled && mode != "run" ||
                 !familyEnabled && args.Any(arg => arg.StartsWith("--abyss-", StringComparison.Ordinal) &&
-                    arg != "--abyss-enabled" && arg != "--abyss-progress-child"))
+                    arg != "--abyss-enabled"))
                 throw new ArgumentException("家族深渊选项需要 --mode run --family-abyss-enabled。");
             int bountySquad = 0;
             if (mode == "run" && (!int.TryParse(Option("--bounty-squad") ?? "0", out bountySquad) || bountySquad is < 0 or > 20))
@@ -69,60 +68,9 @@ internal static class Program
                     Activities.Verify(Required("--activity"), Required("--plugin"));
                     Emit("verification", true);
                     break;
-                case "verify-activity-plugins":
-                    Emit("verification", ActivityPluginReplay.Verify(Required("--first"), Required("--second"), Required("--incompatible"), Required("--mail")));
-                    break;
-                case "verify":
-                    Emit("verification", await Simulation.Verify());
-                    break;
-                case "verify-output":
-                    Emit("verification", ProtocolOutput.Verify());
-                    break;
                 case "verify-boss-profile":
                     var (bossStrategy, strategyVersion) = BossDodgeStrategy.Resolve(Option("--boss-strategy-version"), Option("--activity-directory"));
                     Emit("verification", await new BossDodgeReplay(bossStrategy).Verify(Option("--boss-profile"), strategyVersion));
-                    break;
-                case "verify-sdk-session":
-                    SdkSessionVerification.Run(Required("--folder"), RequiredIndex(), args.Contains("--starting"), args.Contains("--cancel-start"));
-                    break;
-                case "verify-hayabusa":
-                    if (args.Contains("--debug-hit-log"))
-                        Emit("verification", HayabusaReplay.VerifyAsyncHitLog());
-                    else if (args.Contains("--timed-touch"))
-                        Emit("verification", await HayabusaTimedTouchReplay.Verify());
-                    else if (Option("--hit-frame") is { } hitFrame)
-                        Emit("verification", HayabusaReplay.VerifyHitLog(hitFrame, Required("--unhurt-frame"),
-                            Number("--player-x", -1), Number("--player-y", -1)));
-                    else if (Option("--slam-video") is { } slamVideo)
-                        Emit("verification", HayabusaReplay.VerifySlamOpening(slamVideo, Option("--slam-frames"), Number("--slam-form", 1)));
-                    else if (Option("--ninjutsu-hud") is { } ninjutsuHud)
-                        Emit("verification", HayabusaReplay.VerifyNinjutsuHud(assets, ninjutsuHud, Required("--cooldown"), Option("--white-charge")));
-                    else if (Option("--training-relay") is { } relayFrame)
-                        Emit("verification", HayabusaReplay.VerifyFreeRelay(assets, relayFrame, Required("--settlement"), Option("--resumed-battle")));
-                    else if (Option("--weapon-frames") is { } weaponFrames)
-                        Emit("verification", HayabusaWeaponReplay.Verify(weaponFrames));
-                    else if (Option("--rope-frame") is { } ropeFrame)
-                        Emit("verification", HayabusaReplay.VerifyRope(ropeFrame, Number("--rope-y", -1), Number("--prior-rope-y", -1)));
-                    else
-                        Emit("verification", Option("--opening") is { } opening
-                            ? await HayabusaReplay.VerifyTrial(assets, opening, Required("--next-opening"), Required("--settlement"))
-                            : HayabusaReplay.Verify(assets, Option("--recording")));
-                    break;
-                case "verify-xumi-combat":
-                    Emit("verification", XumiReplay.Verify(Required("--runs"), assets));
-                    break;
-                case "verify-activity-settlement":
-                    Emit("verification", await ActivitySettlementReplay.Verify(Required("--activity"),
-                        Option("--repository") ?? Environment.CurrentDirectory, assets));
-                    break;
-                case "verify-preset":
-                    Emit("verification", await Simulation.VerifyPreset(Required("--before"), Required("--after"), assets));
-                    break;
-                case "verify-network":
-                    Emit("verification", await Simulation.VerifyNetwork(Required("--before"), Required("--after"), assets));
-                    break;
-                case "verify-invite":
-                    Emit("verification", await Simulation.VerifyInvite(Required("--home"), Required("--invite"), assets));
                     break;
                 case "training-probe":
                     string folder = Required("--folder");
@@ -136,55 +84,6 @@ internal static class Program
                     using (var source = new MuMuCapture(folder, index))
                         await Control(modal, source, new NativeTouchDevice(source),
                             completion: training.Completion, periodicMetrics: true, ocr: trainingOcr);
-                    break;
-                case "verify-monthly":
-                    Emit("verification", await Simulation.VerifyMonthly(Required("--before"), Required("--after"), assets));
-                    break;
-                case "verify-free":
-                    if (!Enum.TryParse(Required("--task"), true, out FreeDailyKind kind) || !Enum.IsDefined(kind))
-                        throw new ArgumentException("验证任务须为 blessing、weapon 或 curse。");
-                    Emit("verification", await Simulation.VerifyFree(Required("--before"), Required("--after"), assets, kind));
-                    break;
-                case "verify-limited":
-                    Emit("verification", await Simulation.VerifyLimited(Required("--ten-day"), Required("--anniversary"), assets));
-                    break;
-                case "verify-house":
-                    Emit("verification", await Simulation.VerifyHouse(Required("--before"), Required("--prompt"), Required("--after"), assets));
-                    break;
-                case "verify-friend-rice":
-                    Emit("verification", await Simulation.VerifyFriendRice(Required("--inbox"), Required("--friends"), assets));
-                    break;
-                case "verify-pet":
-                    Emit("verification", await Simulation.VerifyPet(Required("--before"), Required("--selected"), Required("--after"), assets));
-                    break;
-                case "verify-rank":
-                    Emit("verification", await Simulation.VerifyRank(Required("--daily"), Required("--daily-done"),
-                        Required("--weekly"), Required("--weekly-done"), assets));
-                    break;
-                case "verify-village":
-                    Emit("verification", await Simulation.VerifyVillage(Required("--before"), assets, Option("--hall"),
-                        args.Contains("--sweep"), Option("--locked-end")));
-                    break;
-                case "verify-shop":
-                    Emit("verification", await Simulation.VerifyShop(Required("--before"), Required("--prompt"), assets,
-                        Option("--scroll")));
-                    break;
-                case "verify-arena":
-                    Emit("verification", Option("--reward") is { } arenaReward
-                        ? await Simulation.VerifyArena(Required("--lobby"), arenaReward, assets)
-                        : await Simulation.VerifyArenaCountdown(Required("--lobby"), Required("--menu"), Required("--home"), assets));
-                    break;
-                case "verify-quiz":
-                    Emit("verification", await Simulation.VerifyQuiz(Required("--before"), Required("--after"), assets,
-                        Option("--numeric-question"), Option("--numeric-feedback"), Option("--short-question")));
-                    break;
-                case "verify-bounty-battle":
-                    Emit("verification", await Simulation.VerifyBountyBattle(Required("--ground"), Required("--rope"),
-                        Required("--boss"), assets));
-                    break;
-                case "verify-daily-bounty":
-                    Emit("verification", await Simulation.VerifyDailyBounty(Required("--hub"), Required("--tasks"),
-                        Required("--board"), Required("--rank-board-model"), assets, Option("--expected-taps")));
                     break;
                 case "hayabusa-attack-probe":
                     using (var attacks = await HayabusaObjectModel.OpenAttacks(assets, offlineCpu: args.Contains("--cpu")))
@@ -220,28 +119,6 @@ internal static class Program
                             ? IntelligenceStrategy.Choose(screen, Number("--coins", 0), IntelligenceStrategy.ReadCards(assets)) : null;
                         Emit("probe", new { portraits.Backend, screen, plan });
                     }
-                    break;
-                case "verify-intelligence":
-                    Emit("verification", await Simulation.VerifyIntelligence(Required("--before"), assets,
-                        Number("--expected-shop", -1)));
-                    break;
-                case "verify-family-abyss-battle":
-                    Emit("verification", await FamilyAbyssBattleReplay.Verify(Option("--repository") ?? Environment.CurrentDirectory, assets));
-                    break;
-                case "verify-family-abyss-schedule":
-                    Emit("verification", await FamilyAbyssScheduleReplay.Verify(Option("--abyss-progress-child")));
-                    break;
-                case "verify-abyss":
-                    Emit("verification", await Simulation.VerifyAbyss(Required("--other"), Required("--preparation"),
-                        Required("--rewards"), Required("--relay"), assets));
-                    break;
-                case "verify-xumi":
-                    Emit("verification", await Simulation.VerifyXumi(Required("--tasks"), Required("--lobby"),
-                        Required("--setup"), assets));
-                    break;
-                case "verify-weekend":
-                    Emit("verification", await Simulation.VerifyWeekend(Required("--summary"), Required("--tasks"), assets,
-                        Option("--weekend-model") ?? Path.Combine(assets, "weekend-matcher")));
                     break;
                 case "xumi-screen-probe":
                     using (var vision = new XumiVision(assets))
@@ -290,7 +167,7 @@ internal static class Program
                     }
                     break;
                 case "simulate":
-                    using (var policy = new Simulation(Number("--inference-delay", 0)))
+                    using (var policy = new SimulatedFrames(Number("--inference-delay", 0)))
                         await Control(policy, policy, NativeTouchDevice.Simulated(), startup: startup);
                     break;
                 case "probe":
@@ -437,36 +314,9 @@ internal static class Program
                             Emit("probe", new { package, backend = "OnnxOCR / CPU", text = result.Text });
                     }
                     break;
-                case "verify-ocr":
-                    Emit("verification", await OcrReplay.Verify(Required("--repository"), assets));
-                    break;
-                case "verify-ocr-idle":
-                    Emit("verification", await OcrReplay.VerifyIdle(Required("--repository"), assets));
-                    break;
-                case "verify-regional-boss-progress":
-                    Emit("verification", await RegionalBossProgressReplay.Verify(args));
-                    break;
-                case "verify-regional-boss":
-                    Emit("verification", await RegionalBossReplay.Verify(Required("--repository"), assets));
-                    break;
-                case "verify-regional-boss-policy":
-                    Emit("verification", args.Contains("--settlement-only")
-                        ? await RegionalBossPolicyReplay.VerifySettlement(Required("--repository"), assets)
-                        : await RegionalBossPolicyReplay.Verify(Required("--repository"), assets));
-                    break;
-                case "verify-regional-boss-scheduling":
-                    Emit("verification", await RegionalBossSchedulingReplay.Verify());
-                    break;
-                case "verify-regional-boss-listening":
-                    Emit("verification", await RegionalBossListeningReplay.Verify(Required("--repository"), assets));
-                    break;
-                case "verify-regional-boss-performance":
-                    Emit("verification", await RegionalBossPerformanceReplay.Verify(Required("--repository"), assets,
-                        Number("--fps", 30)));
-                    break;
-                case "verify-regional-watch":
-                    Emit("verification", await RegionalWatchReplay.Verify(Required("--repository"), assets));
-                    break;
+                case "verify":
+                case string verification when verification.StartsWith("verify-", StringComparison.Ordinal):
+                    throw new ArgumentException($"请使用 Ninja3Worker.Tests.exe --mode {mode} 运行离线验证。");
                 default:
                     throw new ArgumentException("未知 Worker 模式，可使用 --help 查看入口。");
             }
@@ -1025,7 +875,7 @@ internal static class Program
                 return new(workshop, workshop, workshop.Completion,
                     () => Emit("status", workshop.CompletionStatus),
                     RecheckAt: () => CreativeWorkshop.NextWeek(DateTimeOffset.UtcNow));
-            });
+            }, eligible: () => CreativeWorkshop.IsOpen(DateTimeOffset.UtcNow));
         }
         if (tasks.Contains("regional_boss", StringComparer.Ordinal))
         {

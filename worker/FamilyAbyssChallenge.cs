@@ -14,8 +14,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         new FamilyAbyssChallenge(assets, ocr, options, rewards, status, completedChallenges, recordChallenge, clock, syncChallenges);
 
     private static readonly Rect Title = new(70, 0, 330, 95), Page = new(0, 0, 1280, 720);
-    private static readonly int[] Slots = [120, 329, 537, 745, 954, 1162];
-    private readonly FamilyAbyssBattle battle = new(assets, status);
+    private readonly FamilyAbyssBattle battle = new(assets, status, BloodShadowLayout.ForWorker(status));
     private readonly GameScreenReader navigation = new(assets, freeAttempts: true);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -35,12 +34,16 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private bool leavingRoom;
     private DateTimeOffset? readySince;
     private DateTimeOffset avoidUntil;
-    private string? joinedListing, avoidListing, avoidLeader;
+    private ulong? joinedListingId, roomAvatar, previousListingId, previousLeader;
+    private readonly HashSet<(bool Leftward, ulong Signature)> swipedTeamPages = [];
+    private enum TeamSearch { LaterPages, EarlierPages, ReturnToPrevious }
+    private TeamSearch teamSearch;
+    private bool searchLeftAfterEnd, sawPreviousTeam;
     private string lastStatus = "";
     private string? settled;
     private bool combatVisible;
     public Task Completion => completion.Task;
-    public CaptureContext CaptureMode => combatVisible ? CaptureContext.Combat : CaptureContext.Work;
+    public CaptureContext CaptureMode => combatVisible ? CaptureContext.Combat : cardMenu ? CaptureContext.Responsive : CaptureContext.Work;
     public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
@@ -97,7 +100,32 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         if (now - progress > Qpc.Milliseconds(55_000))
             throw new TimeoutException($"家族深渊未确认页面进度，上一步为{lastStatus}");
         if (now < nextTap) return;
+        if (!rewards && FamilyAbyssTeamList.Read(rgba) is { } teams)
+        {
+            request = null;
+            SearchTeams(frame, touch, teams, wall);
+            return;
+        }
+        if (!rewards && FamilyAbyssTeamList.DismissNotice(rgba) is { } dismiss)
+        {
+            request = null;
+            if (new GameScreen(frame, GameScene.Unknown).TapAt(dismiss, touch))
+                nextTap = now + Qpc.Milliseconds(400);
+            return;
+        }
+        if (!rewards && roomSeen && AbyssVision.AdventureLayout(rgba))
+        {
+            request = null;
+            if (new GameScreen(frame, GameScene.Unknown).TapAt(new(865, 565), touch))
+                nextTap = now + Qpc.Milliseconds(600);
+            return;
+        }
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+        if (cardMenu && CardPanel(frame, touch))
+        {
+            request = null;
+            return;
+        }
         var result = ocr.TakeConfirmed(frame, candidate => candidate.Frame == request && candidate.Region == "family-abyss");
         if (result is not null)
         {
@@ -170,11 +198,10 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             if (Label(family && !rewards ? "同意" : "拒绝", new(300, 480, 650, 100)) && family && !rewards)
             {
                 readySince = null;
-                joinedListing = null;
+                joinedListingId = roomAvatar = null;
             }
             return;
         }
-        if (!rewards && cardMenu && CardPanel(frame, touch, Tap)) return;
         if (Find("(?i)lv[.]?[0-9]+", new(210, 115, 575, 115)) is not null &&
             Find("(?i)[x×][0-9]+", new(960, 160, 165, 105)) is not null &&
             Find("^[0-9]+$", new(170, 245, 62, 76)) is not null &&
@@ -191,10 +218,11 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             Tap(new(1220, 45));
             return;
         }
-        if ((leavingRoom || rewards) && Find("退出队伍|离开队伍|解散队伍|离开房间", new(180, 195, 930, 290)) is not null &&
-            Find("取消", new(280, 450, 340, 150)) is not null)
+        if (Find("退出队伍|离开队伍|解散队伍|离开房间", new(180, 195, 930, 290)) is not null &&
+            Find("取消", new(280, 450, 340, 150)) is { } cancelLeave)
         {
-            Label("确定|确认|离开|退出", new(650, 450, 350, 150), 800);
+            if (leavingRoom || rewards) Label("确定|确认|离开|退出", new(650, 450, 350, 150), 800);
+            else Tap(cancelLeave.Center, 800);
             return;
         }
         if (Find("小队搭配", Title) is not null &&
@@ -236,6 +264,18 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                 if (!rankConfirmed) { Label("上轮成绩", new(820, 0, 115, 107)); return; }
                 if (chestsConfirmed) { Label("个人积分", new(940, 0, 102, 107)); return; }
             }
+            if (!rewards && adventureCards && cardMenu && closingCards)
+            {
+                useEntranceLoadout = preparedAtEntrance = true;
+                cardMenu = adventureCards = false;
+            }
+            if (!rewards && !open && !preparedAtEntrance &&
+                Label("深[渊淵]卡牌", new(695, 44, 130, 55), 180))
+            {
+                battle.Reset(frame, touch);
+                BeginCards(default, atEntrance: true);
+                return;
+            }
             if (Label("深[渊淵]挑战", new(700, 485, 365, 135))) Report("进入家族深渊挑战。");
             return;
         }
@@ -266,9 +306,12 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         }
         if (Find("深[渊淵]挑战", Title) is not null)
         {
-            bool lobby = Find("刷新队伍", new(60, 620, 160, 100)) is not null;
-            bool room = !lobby && Find("深[渊淵]效果|保留队伍", new(200, 80, 560, 65)) is not null &&
-                Find("深[渊淵]卡|战斗部署|返回观战|通灵兽", new(306, 607, 940, 110)) is not null;
+            bool lobby = rewards && Find("刷新队伍", new(60, 620, 160, 100)) is not null;
+            bool roomHeader = !lobby && Find("深[渊淵]效果|保留队伍", new(200, 80, 560, 65)) is not null;
+            var roomCard = roomHeader ? cardVision.RoomCardButton(bgra) : null;
+            var collapseDeployment = roomHeader && !roomCard.HasValue ? cardVision.CollapseDeploymentButton(bgra) : null;
+            bool room = roomHeader && (roomCard.HasValue || collapseDeployment.HasValue ||
+                Find("深[渊淵]卡|战斗部署|返回观战|通灵兽", new(306, 607, 940, 110)) is not null);
             if (lobby || room)
             {
                 bool hasCurrentFloor = UpdateNumbers(room);
@@ -307,25 +350,30 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                     }
                     leavingRoom = false;
                     roomSeen = true;
-                    if (!hasCurrentFloor) return;
+                    roomAvatar ??= FamilyAbyssTeamList.RoomLeaderAvatar(rgba);
+                    if (!hasCurrentFloor || open && remaining is null) return;
+                    if (useEntranceLoadout)
+                    {
+                        useEntranceLoadout = false;
+                        checkedCards = preparedGoal == DesiredCards(open);
+                        preparedFloor = floor.GetValueOrDefault();
+                    }
                     if (cardMenu)
                     {
                         cardMenu = false;
                         checkedCards = closingCards && preparedFloor == floor;
                     }
-                    if (!checkedCards || preparedFloor != floor)
+                    if (!checkedCards || preparedFloor != floor || preparedGoal != DesiredCards(open))
                     {
-                        if (Find("小队", new(460, 635, 105, 85)) is not null &&
-                            Find("通灵兽", new(830, 635, 130, 85)) is not null)
+                        if (collapseDeployment.HasValue)
                         {
-                            Tap(new(1010, 660));
+                            Tap(collapseDeployment);
                             return;
                         }
-                        if (Label("深[渊淵]卡", new(820, 620, 155, 100)))
+                        if (Tap(roomCard ?? Find("深[渊淵]卡", new(820, 620, 155, 100))?.Center))
                         {
                             battle.Reset(frame, touch);
-                            cardMenu = true;
-                            BeginCards();
+                            BeginCards(DesiredCards(open));
                         }
                         return;
                     }
@@ -337,8 +385,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                         {
                             if (Tap(new(47, 45)))
                             {
-                                avoidLeader = Find(".+", new(92, 141, 430, 48))?.Text;
-                                avoidListing = joinedListing;
                                 avoidUntil = wall.AddSeconds(15);
                                 leavingRoom = true;
                                 roomSeen = checkedCards = cardMenu = false;
@@ -357,26 +403,6 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                     Report($"已在深渊第 {floor} 层队伍，剩余可失败 {remaining} 次，等待开战。");
                     return;
                 }
-                roomSeen = leavingRoom = false;
-                readySince = null;
-                if (pendingSettlement)
-                {
-                    checkedAttempts = false;
-                    pendingSettlement = false;
-                }
-                if (options.PercentMode == "completed" && !checkedAttempts && syncChallenges is not null &&
-                    Label("深[渊淵]宝箱", new(1040, 35, 115, 72))) return;
-                if (JoinAvailableTeam(wall) is { } team && Tap(team.Point))
-                {
-                    joinedListing = team.Name;
-                    Report("加入可用的家族深渊队伍。");
-                }
-                else
-                {
-                    Label("刷新队伍", new(60, 620, 160, 100), 1400);
-                    Report(floor.HasValue ? $"在深渊第 {floor} 层寻找可加入的队伍。" : "正在寻找可加入的深渊队伍。");
-                }
-                return;
             }
         }
         if (roomSeen && Find("挑战结束|挑战成功|挑战失败|伤害统计|本次伤害|挑战完成", Page) is not null)
@@ -498,9 +524,25 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             roomBossLevel = label is { } boss ? int.Parse(Regex.Match(boss.Text, "[0-9]+").Value) : null;
             if (roomBossLevel is { } level) bossFloors[level] = floor.Value;
         }
-        var attempts = Find("(?:剩余)?可失败次数[:：]?[0-9]+", room ? new(900, 686, 380, 34) : new(600, 475, 310, 85));
+        Rect footer = room ? new(900, 686, 380, 34) : new(600, 475, 310, 85);
+        var attempts = Find("(?:剩余)?可失败次数[:：]?[0-9]+", footer);
         if (attempts is { } value) remaining = int.Parse(Regex.Match(value.Text, "[0-9]+").Value);
+        else if (room && Find("可失败次数", footer) is not null && OneAttemptInRoom(rgba)) remaining = 1;
         return true;
+    }
+
+    private static bool OneAttemptInRoom(Mat rgba)
+    {
+        // On the recorded floor-47 room the lone white “1” is too narrow for the text detector.
+        using var digit = rgba.SubMat(new Rect(1187, 692, 23, 27));
+        using var ink = new Mat();
+        Cv2.InRange(digit, new Scalar(205, 205, 205, 0), Scalar.All(255), ink);
+        var bounds = Cv2.BoundingRect(ink);
+        if (bounds.Width is < 4 or > 5 || bounds.Height is < 13 or > 15) return false;
+        int left = bounds.X, right = bounds.Right - 2;
+        for (int y = bounds.Y + 3; y < bounds.Bottom - 1; y++)
+            if (ink.At<byte>(y, left) != 0 || ink.At<byte>(y, right) == 0) return false;
+        return ink.At<byte>(bounds.Y + 1, left) != 0;
     }
 
     internal static int? ReadFloor(string text)
@@ -567,26 +609,110 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             Math.Abs(p.Item1 - 100) < 15 && Math.Abs(p.Item2 - 191) < 15;
     }
 
-    private (ScreenPoint Point, string? Name)? JoinAvailableTeam(DateTimeOffset wall)
+    private void SearchTeams(FrameStamp frame, TouchLoop touch, FamilyAbyssTeamList.View list, DateTimeOffset wall)
     {
-        foreach (var count in OcrLabels.Find(words, @"(?<!\d)[1-9]/10", new(205, 648, 1070, 70)))
+        progress = Qpc.Now;
+        readySince = null;
+        if (roomSeen || leavingRoom)
         {
-            if (!OcrLabels.SameGlyphs(evidence, bgra, count.Bounds)) continue;
-            string? name = Find(".+", new(Math.Max(0, count.Center.X - 120), 609, 245, 49))?.Text;
-            if (wall < avoidUntil && name is not null && (name == avoidLeader || name == avoidListing)) continue;
-            // The white plus is on the right edge of the same team card as its capacity.
-            for (int x = count.Center.X + 120; x <= Math.Min(1250, count.Center.X + 164); x++)
-            {
-                if (White(x, 665) && White(x - 12, 665) && White(x + 12, 665) &&
-                    White(x, 653) && White(x, 677) && !White(x - 12, 653) && !White(x + 12, 677))
-                    return (new(x, 665), name);
-            }
+            previousListingId = joinedListingId;
+            previousLeader = roomAvatar;
+            joinedListingId = roomAvatar = null;
+            roomSeen = leavingRoom = false;
+            if (cardMenu) cardMenu = checkedCards = false;
+            if (pendingSettlement) checkedAttempts = pendingSettlement = false;
         }
-        return null;
-        bool White(int x, int y)
+        if (list.NoAttempts)
         {
-            var p = rgba.At<Vec4b>(y, x);
-            return Math.Min(Math.Min(p.Item0, p.Item1), p.Item2) >= 234;
+            Report("深渊剩余可失败次数为零。");
+            completion.TrySetResult();
+            return;
+        }
+        var screen = new GameScreen(frame, GameScene.Unknown);
+        bool Tap(ScreenPoint point, int delay)
+        {
+            if (!screen.TapAt(point, touch, holdMs: 40)) return false;
+            nextTap = Qpc.Now + Qpc.Milliseconds(delay);
+            return true;
+        }
+        if (options.PercentMode == "completed" && !checkedAttempts && syncChallenges is not null)
+        {
+            Tap(new(1100, 50), 600); // The challenge-count chest on the recognized list.
+            return;
+        }
+
+        FamilyAbyssTeamList.Team? oldTeam = null;
+        foreach (var team in list.Teams)
+        {
+            if (team.Join is not { } join) continue;
+            bool previous = previousListingId is { } former ? former == team.ListingId :
+                previousLeader is { } leader && FamilyAbyssTeamList.SameAvatar(leader, team.Avatar);
+            if (previous)
+            {
+                if (wall >= avoidUntil) oldTeam = team;
+                continue;
+            }
+            Join(team.ListingId, join);
+            return;
+        }
+        sawPreviousTeam |= oldTeam.HasValue;
+        if (swipedTeamPages.Count == 0) searchLeftAfterEnd |= list.CanScrollLeft;
+        bool lookingLeft = teamSearch == TeamSearch.EarlierPages;
+        bool returning = teamSearch == TeamSearch.ReturnToPrevious;
+        bool scanned = swipedTeamPages.Contains((!lookingLeft, list.Signature));
+        if (!lookingLeft && list.CanScrollRight && !scanned && !(returning && oldTeam.HasValue))
+        {
+            Swipe(leftward: true);
+            return;
+        }
+        if (oldTeam is { Join: { } fallback } old && (!searchLeftAfterEnd || returning || lookingLeft && scanned))
+        {
+            Join(old.ListingId, fallback);
+            return;
+        }
+        // If the first page was clipped, or we passed the previous team, search back towards the left.
+        if (!returning && (sawPreviousTeam || searchLeftAfterEnd) && (!lookingLeft || !scanned))
+        {
+            if (Swipe(leftward: false)) teamSearch = TeamSearch.EarlierPages;
+            return;
+        }
+        if (lookingLeft && sawPreviousTeam && searchLeftAfterEnd)
+        {
+            // Both ends have been searched. Revisit the old card and tap it only if it is still available.
+            if (Swipe(leftward: true))
+            {
+                swipedTeamPages.Clear();
+                swipedTeamPages.Add((true, list.Signature));
+                teamSearch = TeamSearch.ReturnToPrevious;
+            }
+            return;
+        }
+        if (Tap(new(145, 685), 1400))
+        {
+            // Refresh can retain the scroll position. Include the pages to its left on the next search.
+            searchLeftAfterEnd = !lookingLeft && swipedTeamPages.Count > 0;
+            swipedTeamPages.Clear();
+            teamSearch = TeamSearch.LaterPages;
+            sawPreviousTeam = false;
+            Report("正在刷新家族深渊队伍。");
+        }
+
+        bool Swipe(bool leftward)
+        {
+            int from = leftward ? 1050 : 325, to = leftward ? 325 : 1050;
+            if (!touch.Swipe(frame, new(from, 659), new(to, 659), durationMs: 250)) return false;
+            swipedTeamPages.Add((leftward, list.Signature));
+            nextTap = Qpc.Now + Qpc.Milliseconds(600);
+            return true;
+        }
+        void Join(ulong listingId, ScreenPoint point)
+        {
+            if (!Tap(point, 600)) return;
+            joinedListingId = listingId;
+            swipedTeamPages.Clear();
+            teamSearch = TeamSearch.LaterPages;
+            searchLeftAfterEnd = sawPreviousTeam = false;
+            Report("加入可用的家族深渊队伍。");
         }
     }
 
@@ -600,6 +726,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
 
     public void Dispose()
     {
+        cardVision.Dispose();
         battle.Dispose();
         navigation.Dispose();
         rgba.Dispose();

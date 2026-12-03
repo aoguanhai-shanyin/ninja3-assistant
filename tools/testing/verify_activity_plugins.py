@@ -10,6 +10,7 @@ import uuid
 from xml.etree import ElementTree as ET
 
 from tools.build.build_activity import worker_abi, write_project
+from tools.testing.worker_replay import select_runner
 
 
 PROJECT = """<Project Sdk="Microsoft.NET.Sdk">
@@ -83,9 +84,11 @@ def verify_boss_replacement(worker, dotnet, project, host_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', required=True, type=Path)
+    parser.add_argument('--runner', type=Path, help='Published Ninja3Worker.Tests executable for this Worker')
     parser.add_argument('--dotnet', default='dotnet')
     args = parser.parse_args()
     worker = args.worker.resolve(strict=True)
+    runner = select_runner(worker, args.runner)
     host_id = worker_abi(worker)
     with tempfile.TemporaryDirectory(prefix='ninja-plugin-test-') as temp:
         root = Path(temp)
@@ -107,7 +110,7 @@ def main():
         output = root / 'mail'
         subprocess.run([args.dotnet, 'build', str(project), '-c', 'Release', '-o', str(output),
                         '-p:NuGetAudit=false', '--nologo'], check=True)
-        subprocess.run([worker, '--mode', 'verify-activity-plugins', '--first', versions[0],
+        subprocess.run([runner, '--mode', 'verify-activity-plugins', '--first', versions[0],
                         '--second', versions[1], '--incompatible', versions[2],
                         '--mail', output / 'Ninja3.Activity.dll'], check=True)
         verify_boss_replacement(worker, args.dotnet, project, host_id)

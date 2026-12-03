@@ -18,8 +18,8 @@ SOURCES = {
     "bounty": ("DailyBounty",),
     "bounty_s": ("DailyBounty",),
     "bounty-invite": ("DailyBounty",),
-    "family-abyss": ("FamilyAbyssChallenge", "FamilyAbyssCards", "FamilyAbyssBattle"),
-    "family-abyss-rewards": ("FamilyAbyssChallenge", "FamilyAbyssCards", "FamilyAbyssBattle"),
+    "family-abyss": ("FamilyAbyssChallenge", "FamilyAbyssTeamList", "FamilyAbyssCards", "FamilyAbyssCardVision", "FamilyAbyssBattle", "FamilyAbyssNinjutsu", "BloodShadowLayout", "HayabusaWeapons", "AbyssScreen", "HayabusaRelayNinjutsu", "RopeBossAvoidance", "XumiCrow"),
+    "family-abyss-rewards": ("FamilyAbyssChallenge", "FamilyAbyssTeamList", "FamilyAbyssCards", "FamilyAbyssCardVision", "FamilyAbyssBattle", "FamilyAbyssNinjutsu", "BloodShadowLayout", "HayabusaWeapons", "AbyssScreen", "HayabusaRelayNinjutsu", "RopeBossAvoidance", "XumiCrow"),
     "family-war": ("FamilyWarActivity",),
     "mail": ("MailboxRewards",),
     "monthly": ("MonthlySignIn",),
@@ -87,6 +87,10 @@ def write_project(project, worker, activity, abi):
         ET.SubElement(ref, "Private").text = "false"
     for source in SOURCES[activity]:
         ET.SubElement(items, "Compile", Include=str(ROOT / "worker" / (source + ".cs")))
+    if activity == "family-abyss":
+        for icon in sorted((ROOT / "assets" / "abyss" / "ninjutsu").glob("*.png")):
+            ET.SubElement(items, "EmbeddedResource", Include=str(icon),
+                          LogicalName="Ninja3.Abyss.Ninjutsu." + icon.name)
     ET.indent(xml)
     ET.ElementTree(xml).write(project, encoding="utf-8", xml_declaration=True)
 

@@ -30,11 +30,14 @@ tools/
   testing/               核心验证与本地素材回放入口
 
 worker/                  .NET 11 Worker、游戏页面、任务、视觉与触控调度
+tests/Ninja3Worker.Tests/ C# xUnit 用例与测试程序入口
+  Replays/               活动、协议、帧循环的离线回放与固定输入定义
+  Devices/               模拟帧源、触控设备和 SDK 会话验证
 winui/                   Windows 界面
 native_touch/            独立 C++ NinjaTouch 诊断程序及协议
 ```
 
-`tests/` 按 `activities/`、`combat/`、`device/`、`runtime/`、`scheduling/`、`vision/`、`entrypoints/` 和 `tools/` 对应分组。本地固定回放证据放在 `tests/fixtures/`，保留原有相对目录结构。例如原 `data/evidence/<日期>/<活动>/` 改为 `tests/fixtures/evidence/<日期>/<活动>/`。该目录由 Git 忽略，不随源码发布。
+`tests/` 下的 Python 测试按 `activities/`、`combat/`、`device/`、`runtime/`、`scheduling/`、`vision/`、`entrypoints/` 和 `tools/` 对应分组。本地固定回放证据放在 `tests/fixtures/`，保留原有相对目录结构。例如原 `data/evidence/<日期>/<活动>/` 改为 `tests/fixtures/evidence/<日期>/<活动>/`。该目录由 Git 忽略，不随源码发布。
 
 正式 Worker 位于 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`，由 C# 直接调用 MuMu SDK 执行实时输入，同目录的 `assets/` 存放识别资源。发布根目录下的 `NinjaTouch.exe` 用于独立诊断与协议工具。
 

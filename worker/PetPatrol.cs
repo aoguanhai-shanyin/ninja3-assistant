@@ -9,7 +9,7 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         new PetPatrol(assets, ocr, reward, materialsLeft);
 
     internal const int DailyLimit = 25;
-    private static readonly Rect HomeCountdown = new(110, 296, 84, 30);
+    private static readonly Rect HomeCountdown = new(96, 294, 101, 32);
     private static readonly Rect PatrolCountdown = new(825, 625, 238, 92);
     private static readonly Rect Title = new(110, 15, 235, 75);
     private static readonly Rect MainAction = new(915, 625, 300, 91);
@@ -82,6 +82,12 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         }
         if (now < nextAction)
             return;
+        if (screen.Is(GameScene.Home) && reader.FindHomePetEntry() is { } pet)
+        {
+            if (screen.TapAt(pet, touch, holdMs: 70))
+                Defer(now);
+            return;
+        }
         if (screen.Is(GameScene.Reward) && screen.Tap(GameControl.ConfirmResult, touch, holdMs: 70) ||
             screen.Scene is not (GameScene.Home or GameScene.Unknown) && screen.Tap(GameControl.Back, touch, holdMs: 70))
         {
@@ -121,6 +127,8 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
                 Cv2.CvtColor(stockImage, stockImage, ColorConversionCodes.GRAY2BGRA);
                 ocr.Submit(stamp, "pet-food-stock", stockImage);
             }
+            else if (screen.Is(GameScene.Home))
+                ocr.Submit(stamp, "pet-home-countdown", bgra, HomeCountdown);
             else
                 ocr.Submit(stamp, "pet-patrol", bgra);
             request = stamp;
@@ -132,12 +140,7 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         if (screen.Is(GameScene.Home))
         {
             var timer = Label(words, Countdown, HomeCountdown);
-            if (timer is not null || HomeTimer(rgba))
-                return ConfirmPatrol(timer?.Text);
-            var pet = Label(words, "通灵兽", new(50, 130, 295, 480));
-            if (pet is { } entry)
-                return Tap(entry.Center);
-            return Label(words, "通", new(108, 297, 24, 28)) is not null && Tap(new(143, 280));
+            return (timer is not null || HomeTimer(rgba)) && ConfirmPatrol(timer?.Text);
         }
 
         if (Label(words, "通灵兽巡逻", Title) is not { } routeTitle)

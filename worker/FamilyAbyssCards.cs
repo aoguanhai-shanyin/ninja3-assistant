@@ -1,155 +1,279 @@
-using System.Text.RegularExpressions;
 using OpenCvSharp;
+using static Ninja3Worker.FamilyAbyssCardVision;
 
 namespace Ninja3Worker;
 
 internal sealed partial class FamilyAbyssChallenge
 {
-    private static readonly Rect CardButton = new(770, 523, 300, 98), Inventory = new(8, 655, 1257, 50);
-    private const string SeasonCard = "顽爆全场|頑爆全場|嘭叽水弹|化雷一闪";
-    private readonly Dictionary<string, bool> percentCards = new();
-    private readonly HashSet<string> equippedThisVisit = [];
-    private int checkedSlot, targetSlot;
-    private bool selectingSlot, triedAutoEquip, scannedInventory, closingCards;
-    private string? inspecting, inventorySignature, awaitingEquip;
+    private readonly FamilyAbyssCardVision cardVision = new(assets);
+    internal readonly record struct Loadout(bool Mixed, bool Guard, bool Percent);
+    private Loadout cardGoal, preparedGoal;
+    private bool adventureCards, preparedAtEntrance, useEntranceLoadout, closingCards, triedAutoEquip, triedClear;
+    private Card? pickedCard;
+    private int pickedSlotX;
+    private long cardTransitionUntil, lastCardFrame;
+    private Card[]? scrolledFrom, settlingInventory;
+    private long stableInventorySince, retryCardInputAt, stockRefillUntil;
+    private PageKind lastInputPage;
+    private bool slotTapped, finishAfterSlot;
+    private Task<bool>? cardPress;
+    private bool scrollingBack, firstSwipeRight, fillingShortage, equipSubmitted;
+    private readonly List<Card> rejected = [];
 
-    private void BeginCards()
+    private Loadout DesiredCards(bool open)
     {
-        checkedSlot = 0;
-        targetSlot = -1;
-        selectingSlot = triedAutoEquip = scannedInventory = closingCards = false;
-        inspecting = inventorySignature = awaitingEquip = null;
-        equippedThisVisit.Clear();
+        bool mixed = open && floor >= options.CardFloor;
+        bool percent = mixed && (options.PercentMode == "floor" ? floor <= options.PercentValue : PercentEnabled());
+        return new(mixed, open && remaining is > 0 and < 5, percent);
     }
 
-    private bool CardPanel(FrameStamp frame, TouchLoop touch, Func<ScreenPoint?, int, bool> tap)
+    private void BeginCards(Loadout goal, bool atEntrance = false)
     {
-        if (floor is not { } depth) return false;
-        // A detail dialog sits on top of both rows. Only the central action belongs to it.
-        if (Find("品质", new(490, 233, 200, 91)) is not null)
+        cardVision.RequireTemplates();
+        cardGoal = goal;
+        adventureCards = atEntrance;
+        cardMenu = true;
+        closingCards = triedAutoEquip = triedClear = scrollingBack = false;
+        scrolledFrom = settlingInventory = null;
+        lastInputPage = PageKind.Unknown;
+        slotTapped = finishAfterSlot = false;
+        cardPress = null;
+        pickedCard = null;
+        fillingShortage = equipSubmitted = false;
+        lastCardFrame = stockRefillUntil = 0;
+        rejected.Clear();
+        request = null;
+        nextTap = Qpc.Now + Qpc.Milliseconds(55);
+        cardTransitionUntil = Qpc.Now + Qpc.Milliseconds(1200);
+    }
+
+    private static bool IsGuard(Kind kind) => kind is Kind.Wind or Kind.Shield;
+
+    // A white Wind Blade takes one purple place when the player has no coloured protection card.
+    internal static (int Guard, int Colours, int Percent, int PreferredGuard, int Eligible, int Filled) Fit(Card[] slots, Loadout goal)
+    {
+        int white = 0, purple = 0, yellow = 0, guards = 0, percent = 0, ordinary = 0;
+        bool whiteGuard = false, colouredGuard = false;
+        foreach (var card in slots)
         {
-            var takeOff = Find("^卸下$", CardButton);
-            if (depth < options.CardFloor && takeOff is { } remove) tap(remove.Center, 380);
-            else if (inspecting is not null && takeOff is not null)
+            if (card.Quality == Grade.Empty) continue;
+            if (card.Quality == Grade.White) white++;
+            if (card.Quality == Grade.Purple) purple++;
+            if (card.Quality == Grade.Yellow) yellow++;
+            if (IsGuard(card.Special))
             {
-                if (Find(".+", new(515, 326, 540, 183)) is not { } effect) return true;
-                percentCards[inspecting] = Regex.IsMatch(effect.Text,
-                    "(?i)(?:BOSS|首领|目标|敌人).{0,28}(?:最大生命|生命上限|血量上限|总血量|生命值.{0,12}%)|(?:%|百分比).{0,8}(?:最大生命|生命上限|总血量)");
-                if (tap(new(1130, 420), 320)) inspecting = null;
+                guards++;
+                whiteGuard |= card.Quality == Grade.White;
+                colouredGuard |= card.Quality != Grade.White;
             }
-            else if (targetSlot >= 0 && Find("^装备$", CardButton) is { } equip && tap(equip.Center, 400))
-                selectingSlot = true;
+            else if (card.Special == Kind.Percent) percent++;
+            else ordinary++;
+        }
+        bool substitute = goal.Mixed && goal.Guard && whiteGuard && !colouredGuard;
+        int colours = goal.Mixed ? Math.Min(purple, substitute ? 4 : 5) + Math.Min(yellow, 1) + (substitute ? 1 : 0) : white;
+        int guard = goal.Guard ? Math.Min(guards, 1) : 0;
+        int seasonal = goal.Percent ? Math.Min(percent, 1) : 0;
+        return (guard, colours, seasonal, guard == 1 && !substitute ? 1 : 0,
+            ordinary + guard + seasonal, white + purple + yellow);
+    }
+
+    private bool CardPanel(FrameStamp frame, TouchLoop touch)
+    {
+        var view = cardVision.Read(bgra);
+        // Animations and the duplicate-card toast can briefly mask the panel. Don't send those frames to OCR.
+        if (view.Page == PageKind.Unknown)
+        {
+            if (closingCards) return false;
+            return Qpc.Now < cardTransitionUntil || !closingCards && Qpc.Now - lastCardFrame < Qpc.Milliseconds(2500);
+        }
+        lastCardFrame = Qpc.Now;
+        bool Tap(int x, int y, int wait = 35)
+        {
+            // The previous touch can be delivered while the emulator still renders its old page.
+            if (view.Page == lastInputPage && view.Page is PageKind.Detail or PageKind.SelectSlot && Qpc.Now < retryCardInputAt)
+                return false;
+            var receipt = view.Page is PageKind.Detail or PageKind.SelectSlot
+                ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            if (!new GameScreen(frame, GameScene.Unknown).TapAt(new(x, y), touch, holdMs: 25, pressed: receipt)) return false;
+            cardPress = receipt?.Task;
+            lastInputPage = view.Page;
+            retryCardInputAt = Qpc.Now + Qpc.Milliseconds(1000);
+            nextTap = Qpc.Now + Qpc.Milliseconds(wait);
+            cardTransitionUntil = Qpc.Now + Qpc.Milliseconds(1000);
             return true;
         }
-        if (Find("深[渊淵]卡只能|每张卡只能使用一次", new(130, 393, 1015, 65)) is null) return false;
+
+        if (cardPress is { IsCompletedSuccessfully: true, Result: false })
+        {
+            if (slotTapped) slotTapped = false;
+            else equipSubmitted = false;
+            cardPress = null;
+        }
+        if (view.Page == PageKind.Detail)
+        {
+            if (!equipSubmitted && !slotTapped && pickedCard.HasValue && view.Action == DetailAction.Equip && Tap(920, 570)) equipSubmitted = true;
+            return true;
+        }
+        if (view.Page == PageKind.SelectSlot)
+        {
+            if (!slotTapped && equipSubmitted && pickedCard is {} selected && view.Inventory[0].Quality == selected.Quality &&
+                view.Inventory[0].Special == selected.Special && Tap(pickedSlotX, 205, finishAfterSlot ? 200 : 35))
+                slotTapped = true;
+            return true;
+        }
+        if (view.Page != PageKind.Panel) return false;
         if (closingCards)
         {
-            tap(new(1220, 45), 600);
+            if (Qpc.Now >= retryCardInputAt) Tap(1220, 45);
             return true;
         }
-        if (selectingSlot)
+        if (pickedCard is {} picked)
         {
-            if (targetSlot >= 0 && tap(new(Slots[targetSlot], 205), 450))
+            if (slotTapped)
             {
-                selectingSlot = false;
-                targetSlot = -1;
+                pickedCard = null;
+                scrolledFrom = null;
+                scrollingBack = false;
+                progress = Qpc.Now;
+                stockRefillUntil = progress + Qpc.Milliseconds(1000);
+                if (finishAfterSlot) return Close();
             }
+            else if (Qpc.Now < cardTransitionUntil) return true;
+            else
+            {
+                if (equipSubmitted) rejected.Add(picked);
+                pickedCard = null;
+            }
+        }
+
+        if (settlingInventory is not null)
+        {
+            if (!SameInventory(settlingInventory, view.Inventory))
+            {
+                settlingInventory = view.Inventory;
+                stableInventorySince = Qpc.Now;
+                return true;
+            }
+            if (Qpc.Now - stableInventorySince < Qpc.Milliseconds(50)) return true;
+            settlingInventory = null;
+        }
+
+        if (!cardGoal.Mixed && !cardGoal.Guard && !triedClear && !triedAutoEquip &&
+            view.Auto == DetailAction.Remove && view.Slots.Count(c => c.Quality != Grade.White) >= 3 &&
+            view.Slots.All(c => c.Quality != Grade.Empty))
+        {
+            triedClear = Tap(1145, 370, 350);
             return true;
         }
-        var equipAll = Find("一键装配", new(1030, 336, 210, 70));
-        var removeAll = Find("一键卸下", new(1030, 336, 210, 70));
-        if (equipAll is null && removeAll is null) return true;
-        var names = new string?[Slots.Length];
-        for (int i = 0; i < Slots.Length; i++)
+        if (!cardGoal.Mixed && !triedAutoEquip && view.Slots.All(c => c.Quality == Grade.Empty) &&
+            view.Auto == DetailAction.Equip)
         {
-            int x = Slots[i];
-            if (Find("未选择", new(x - 95, 165, 190, 95)) is not null) continue;
-            if (Find(".+", new(x - 95, 281, 190, 58)) is not { } name) return true;
-            names[i] = name.Text;
+            triedAutoEquip = Tap(1145, 370, 450);
+            return true;
         }
-        if (awaitingEquip is not null)
+        var fit = Fit(view.Slots, cardGoal);
+        int guard = cardGoal.Guard ? 1 : 0;
+        if (fit != (guard, 6, cardGoal.Percent ? 1 : 0, guard, 6, 6))
         {
-            equippedThisVisit.Add(awaitingEquip);
-            awaitingEquip = null;
-        }
-        int empty = Array.IndexOf(names, null);
-        if (depth < options.CardFloor)
-        {
-            if (names.Any(name => name is not null))
+            var best = fit;
+            int slot = -1;
+            Card candidate = default;
+            foreach (var card in view.Inventory)
             {
-                if (removeAll is { } clear) tap(clear.Center, 500);
-                else tap(new(Slots[Array.FindIndex(names, name => name is not null)], 205), 380);
+                if (rejected.Any(card.SameArt) || view.Slots.Any(card.SameArt)) continue;
+                bool targetColour = cardGoal.Mixed ? card.Quality is Grade.Purple or Grade.Yellow : card.Quality == Grade.White;
+                if (!fillingShortage && !targetColour && !(cardGoal.Guard && IsGuard(card.Special))) continue;
+                for (int i = 0; i < view.Slots.Length; i++)
+                {
+                    var before = view.Slots[i];
+                    view.Slots[i] = card;
+                    var improved = Fit(view.Slots, cardGoal);
+                    view.Slots[i] = before;
+                    if (improved.CompareTo(fit) <= 0 || improved.CompareTo(best) < 0 ||
+                        improved == best && (before.Quality != Grade.Empty || view.Slots[slot].Quality == Grade.Empty))
+                        continue;
+                    (best, slot, candidate) = (improved, i, card);
+                }
+            }
+            if (slot >= 0)
+            {
+                if (Tap(candidate.X, 565))
+                {
+                    equipSubmitted = false;
+                    pickedCard = candidate;
+                    finishAfterSlot = best.Colours == 6 && best.Guard == guard && best.Percent == (cardGoal.Percent ? 1 : 0) &&
+                        best.PreferredGuard == guard && best.Eligible == 6;
+                    slotTapped = false;
+                    pickedSlotX = view.Slots[slot].X;
+                }
+                return true;
+            }
+            // All required slots have been filled. Don't tour the bag to audit an existing loadout.
+            if (fit.Colours == 6 && fit.Guard == guard && fit.Percent == (cardGoal.Percent ? 1 : 0) &&
+                (fit.PreferredGuard == guard || scrollingBack))
+                return Close();
+            // The bag animates back in after placement. A useful visible card can be tapped immediately.
+            if (view.Inventory.Length == 0 && Qpc.Now < stockRefillUntil) return true;
+            bool edge = scrolledFrom is {} previous && SameInventory(previous, view.Inventory);
+            if (!edge || !scrollingBack)
+            {
+                if (edge) scrollingBack = true;
+                // Stock runs from yellow on the left to white on the right. Start towards the missing grade,
+                // then scan the other direction if the first end has no usable card.
+                if (scrolledFrom is null && !scrollingBack)
+                {
+                    bool needYellow = cardGoal.Mixed && !view.Slots.Any(c => c.Quality == Grade.Yellow);
+                    firstSwipeRight = view.Inventory.Length > 0 &&
+                        (needYellow && view.Inventory.All(c => c.Quality != Grade.Yellow) ||
+                         cardGoal.Mixed && view.Inventory.All(c => c.Quality == Grade.White));
+                }
+                int from = firstSwipeRight != scrollingBack ? 250 : 1050;
+                if (touch.Swipe(frame, new(from, 565), new(1300 - from, 565), durationMs: 210))
+                {
+                    scrolledFrom = view.Inventory;
+                    // Check for two stable observations after the SDK has lifted the finger.
+                    settlingInventory = [];
+                    nextTap = Qpc.Now + Qpc.Milliseconds(225);
+                    stableInventorySince = nextTap;
+                }
+                return true;
+            }
+            if (view.Slots.Any(c => c.Quality == Grade.Empty))
+            {
+                if (fillingShortage)
+                    throw new InvalidOperationException("深渊卡已扫描全部库存，可装备的不同卡牌不足六张。");
+                fillingShortage = true;
+                scrollingBack = false;
+                scrolledFrom = null;
                 return true;
             }
         }
-        else
-        {
-            bool preparePercent = options.PercentMode == "floor" ? depth <= options.PercentValue : PercentEnabled();
-            if (preparePercent && !scannedInventory && !names.Any(IsSeasonCard))
-            {
-                if (Find(SeasonCard, Inventory) is { } season && !equippedThisVisit.Contains(season.Text))
-                {
-                    Equip(season, empty < 0 ? Slots.Length - 1 : empty);
-                    return true;
-                }
-                // Card stock is a horizontal strip. Equal labels after a full swipe mark its end.
-                string signature = Find(".+", Inventory)?.Text ?? "";
-                if (signature.Length > 0 && signature != inventorySignature)
-                {
-                    if (touch.Swipe(frame, new(1110, 575), new(250, 575), durationMs: 400))
-                    {
-                        inventorySignature = signature;
-                        nextTap = Qpc.Now + Qpc.Milliseconds(880);
-                    }
-                    return true;
-                }
-                scannedInventory = true;
-            }
-            if (empty >= 0)
-            {
-                foreach (var hit in OcrLabels.Find(words,
-                    "(?:真[·・.]?)?群体(?:冰晶|风刃|火球|伏魔咒|麻痹符|[火水风雷]精灵)|真[·・.]?一文字|冰锥术|火球术", Inventory))
-                {
-                    if (equippedThisVisit.Contains(hit.Text) || names.Contains(hit.Text) ||
-                        !OcrLabels.SameGlyphs(evidence, bgra, hit.Bounds, dark: true)) continue;
-                    Equip(hit, empty);
-                    return true;
-                }
-                if (!triedAutoEquip && equipAll is { } fill)
-                {
-                    triedAutoEquip = tap(fill.Center, 500);
-                    return true;
-                }
-            }
-            for (; checkedSlot < Slots.Length; checkedSlot++)
-            {
-                if (names[checkedSlot] is not { } name) continue;
-                bool percent = IsSeasonCard(name);
-                if (!percent && !percentCards.TryGetValue(name, out percent) &&
-                    !Regex.IsMatch(name, "战鼓|纸人|疾风步|雷盾|冥思|眩晕符|冰晶|火球|风刃|伏魔咒|一文字|精灵|麻痹符|通灵号角"))
-                {
-                    if (tap(new(Slots[checkedSlot], 205), 350)) inspecting = name;
-                    return true;
-                }
-                battle.RememberCard(rgba, new Rect(Slots[checkedSlot] - 35, 170, 70, 70), percent);
-            }
-        }
-        if (tap(new(1220, 45), 600))
-        {
-            closingCards = true;
-            preparedFloor = depth;
-            Report(depth < options.CardFloor ? $"第 {depth} 层低于装卡层数，已核对空卡槽。" :
-                $"已核对第 {depth} 层卡牌：{string.Join("、", names.Where(n => n is not null))}。");
-        }
-        return true;
+        return Close();
 
-        void Equip(OcrLabels.Hit hit, int slot)
+        bool Close()
         {
-            if (!tap(new(hit.Center.X, 564), 400)) return;
-            targetSlot = slot;
-            awaitingEquip = hit.Text;
+            if (!Tap(1220, 45)) return true;
+            bool rememberGuard = cardGoal.Guard;
+            foreach (var card in view.Slots)
+            {
+                bool guardCard = IsGuard(card.Special);
+                if (guardCard && !rememberGuard) continue;
+                battle.RememberCard(rgba, new Rect(card.X - 35, 170, 70, 70), card.Special == Kind.Percent, guardCard);
+                if (guardCard) rememberGuard = false;
+            }
+            closingCards = true;
+            preparedFloor = floor ?? 0;
+            preparedGoal = cardGoal;
+            Report("深渊配卡操作完成。");
+            return true;
         }
     }
+    private static bool SameInventory(Card[] first, Card[] second)
+    {
+        if (first.Length != second.Length) return false;
+        for (int i = 0; i < first.Length; i++)
+            if (Math.Abs(first[i].X - second[i].X) > 2 || !first[i].SameArt(second[i])) return false;
+        return true;
+    }
 
-    private static bool IsSeasonCard(string? name) => name is not null && Regex.IsMatch(name, SeasonCard);
 }

@@ -1,11 +1,17 @@
 """Check direct capture and touch calls against a temporary recording MuMu SDK."""
 import argparse
+import base64
 from collections import Counter
 import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+
+import cv2
+import numpy as np
+
+from tools.testing.worker_replay import select_runner
 
 
 FIXTURES = Path(__file__).with_name('fixtures').resolve()
@@ -28,13 +34,30 @@ def verify_calls(log, *, capture, down=0, up=0, pending=0):
     print(dict(counts), flush=True)
 
 
+def verify_screenshot(command, root, env):
+    expected = np.zeros((720, 1280, 3), dtype=np.uint8)
+    expected[:120, :200] = (50, 100, 220)
+    expected[-60:, -100:] = (230, 10, 40)
+    pixels = root / 'synthetic.rgba'
+    pixels.write_bytes(cv2.cvtColor(expected, cv2.COLOR_BGR2RGBA)[::-1].tobytes())
+    output = subprocess.check_output([*command, '--mode', 'screenshot'], cwd=root,
+                                     env={**env, 'NINJA_TEST_SDK_FRAME': str(pixels)}, timeout=20)
+    events = [json.loads(line) for line in output.splitlines()]
+    image = next(event['value'] for event in events if event['event'] == 'screenshot')
+    png = np.frombuffer(base64.b64decode(image, validate=True), dtype=np.uint8)
+    if not np.array_equal(cv2.imdecode(png, cv2.IMREAD_COLOR), expected):
+        raise AssertionError('Worker screenshot did not match the simulated SDK frame.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', required=True, type=Path)
+    parser.add_argument('--runner', type=Path, help='Replay executable built against the selected Worker')
     parser.add_argument('--dotnet', help=argparse.SUPPRESS)  # Accepted by older callers.
     parser.add_argument('--preset-image', type=Path, help='Optional local preset screenshot for the production OCR flow')
     args = parser.parse_args()
     worker = args.worker.resolve(strict=True)
+    runner = select_runner(worker, args.runner)
     with tempfile.TemporaryDirectory(prefix='ninja-sdk-') as temp:
         root = Path(temp)
         sdk = root / 'nx_main' / 'sdk'
@@ -43,8 +66,9 @@ def main():
         subprocess.run(['cmd.exe', '/d', '/c', 'build_mumu_sdk.cmd', str(sdk)], cwd=FIXTURES, check=True)
         log = root / 'calls.log'
         env = {**os.environ, 'NINJA_TEST_SDK_LOG': str(log)}
-        command = [str(worker), '--folder', str(root), '--index', '1']
-        sdk_check = [*command, '--mode', 'verify-sdk-session']
+        device = ['--folder', str(root), '--index', '1']
+        command = [worker, *device]
+        sdk_check = [runner, *device, '--mode', 'verify-sdk-session']
         subprocess.run(sdk_check, cwd=root, env=env, timeout=120, check=True)
         verify_calls(log, capture=True, down=2, up=2)
         log.unlink()
@@ -56,6 +80,9 @@ def main():
         stopped = [line.split() for line in log.read_text().splitlines()]
         if [op for _, op, _ in stopped] != ['connect', 'display-pending', 'disconnect'] or len({h for _, _, h in stopped}) != 1:
             raise AssertionError(f'Stopped startup retained a connection or attempted input: {stopped}')
+        log.unlink()
+        verify_screenshot(command, root, env)
+        verify_calls(log, capture=True)
         log.unlink()
         failure = subprocess.run([*command, '--mode', 'screenshot'], cwd=root, capture_output=True,
                                  env={**env, 'NINJA_TEST_SDK_FAIL_CAPTURE': '1'}, timeout=20)
@@ -72,7 +99,6 @@ def main():
                 raise AssertionError(f'Touch failure was not reported: {events!r}')
             verify_calls(log, capture=True, down=1, up=int(operation == 'UP'))
         if args.preset_image:
-            import cv2
             image = cv2.imread(str(args.preset_image))
             if image is None or image.shape != (720, 1280, 3):
                 raise ValueError('Preset fixture must be a 1280x720 image.')

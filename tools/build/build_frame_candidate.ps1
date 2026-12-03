@@ -21,6 +21,7 @@ try {
         'training-title.png', 'training-parameters.png', 'startup-home.png', 'battle-slide.png',
         'battle-down.png', 'battle-jump.png', 'battle-up.png', 'startup-network.png', 'startup-login.png',
         'startup-server.png', 'startup-hall-title.png', 'startup-hall-bounty.png',
+        'startup-update-title.png', 'startup-update-download.png', 'startup-update-confirm.png',
         'board-title.png', 'refresh.png', 'prepared.png', 'ready.png', 'result-title.png',
         'result-confirm.png', 'rank-s.png', 'rank-s.onnx', 'hayabusa-player.onnx', 'hayabusa-player.json',
         'hayabusa-detector.onnx', 'hayabusa-detector.json',
@@ -43,7 +44,7 @@ try {
         'daily-cleanup/friend-inbox-entry.png', 'daily-cleanup/friend-rice-title.png',
         'daily-cleanup/friend-rice-return.png', 'daily-cleanup/friend-rice-collect.png',
         'daily-cleanup/friend-rice-envelope.png', 'daily-cleanup/friend-rice-claim.png', 'daily-cleanup/friend-row-gift.png',
-        'daily-cleanup/pet-exp-reward.png',
+        'daily-cleanup/pet-exp-reward.png', 'daily-cleanup/pet-home-label.png',
         'daily-cleanup/rank.png', 'daily-cleanup/rank-preview.png',
         'daily-cleanup/hall.png', 'daily-cleanup/trial-hall-title.png', 'daily-cleanup/trial.png',
         'daily-cleanup/food-4.png', 'daily-cleanup/food-9.png',
@@ -104,6 +105,10 @@ try {
         ForEach-Object { "intelligence-battle/$([IO.Path]::GetFileName($_))" }
     $assets += [IO.Directory]::EnumerateFiles((Join-Path $root 'assets/xumi'), '*.png') |
         ForEach-Object { "xumi/$([IO.Path]::GetFileName($_))" } | Where-Object { $_ -notin $assets }
+    foreach ($group in 'cards', 'ninjutsu') {
+        $assets += [IO.Directory]::EnumerateFiles((Join-Path $root "assets/abyss/$group"), '*.png') |
+            ForEach-Object { "abyss/$group/$([IO.Path]::GetFileName($_))" }
+    }
     foreach ($asset in $assets) {
         $target = Join-Path $worker "assets/$asset"
         $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))

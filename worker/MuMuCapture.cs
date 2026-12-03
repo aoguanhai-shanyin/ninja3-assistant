@@ -22,16 +22,7 @@ internal sealed unsafe partial class MuMuCapture : IFrameSource, IDisposable
     {
         string root = Installation = Path.GetFullPath(installation);
         Instance = index;
-        string path = Path.Combine(root, "nx_device", "12.0", "shell", "sdk", "external_renderer_ipc.dll");
-        if (!File.Exists(path))
-            path = Path.Combine(root, "nx_main", "sdk", "external_renderer_ipc.dll");
-        if (!File.Exists(path))
-            throw new FileNotFoundException("找不到 MuMu 截图 SDK。", path);
-
-        const uint searchDllLoadDirAndDefaultDirs = 0x1100;
-        library = LoadLibraryEx(path, 0, searchDllLoadDirAndDefaultDirs);
-        if (library == 0)
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        library = LoadSdk(root);
         try
         {
             var connect = (delegate* unmanaged[Cdecl]<char*, int, int>)Export("nemu_connect");
@@ -73,6 +64,19 @@ internal sealed unsafe partial class MuMuCapture : IFrameSource, IDisposable
             Dispose();
             throw;
         }
+    }
+
+    internal static nint LoadSdk(string root)
+    {
+        string path = Path.Combine(root, "nx_device", "12.0", "shell", "sdk", "external_renderer_ipc.dll");
+        if (!File.Exists(path))
+            path = Path.Combine(root, "nx_main", "sdk", "external_renderer_ipc.dll");
+        if (!File.Exists(path))
+            throw new FileNotFoundException("找不到 MuMu 截图 SDK。", path);
+
+        const uint searchDllLoadDirAndDefaultDirs = 0x1100;
+        nint module = LoadLibraryEx(path, 0, searchDllLoadDirAndDefaultDirs);
+        return module != 0 ? module : throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
     private nint Export(string name) => NativeLibrary.GetExport(library, name);

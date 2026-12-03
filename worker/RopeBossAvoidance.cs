@@ -8,6 +8,8 @@ internal sealed class RopeBossAvoidance(string assets) : IDisposable
     private readonly XumiGhost ghost = new(assets);
     private long entered, until;
 
+    public bool CanFlipUp(Mat rgba) => crow.CanFlipUp(rgba);
+
     public bool Update(BountyBattleScreen screen, Mat rgba, TouchLoop touch, Action? interrupt = null)
     {
         var frame = screen.Frame;

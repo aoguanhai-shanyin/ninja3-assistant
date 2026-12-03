@@ -64,7 +64,7 @@ internal enum GameScene
     ShopPurchase,
     BattlePass,
     SquadDeployment,
-    CreativeWorkshop, OniActivity, VillageRewardTooltip, Mailbox
+    CreativeWorkshop, OniActivity, VillageRewardTooltip, Mailbox, ClientUpdate
 }
 
 internal enum GameControl
@@ -193,7 +193,7 @@ internal sealed class GameScreenReader : IDisposable
         bool arena = false, bool bountyBoard = false, bool reverseBounty = false, bool dailyBounty = false,
         HayabusaObjectModel? attacks = null, bool intelligence = false, bool bossOnly = false, bool systemControlsOnly = false,
         bool mailbox = false, bool regionalChat = false, bool familyBossRoom = false, bool abyssResult = false,
-        bool workshop = false, bool weekendOni = false, bool teamInviteButtons = false)
+        bool workshop = false, bool weekendOni = false, bool teamInviteButtons = false, bool rewardSplash = false)
     {
         this.navigation = navigation;
         this.bossOnly = bossOnly;
@@ -213,6 +213,10 @@ internal sealed class GameScreenReader : IDisposable
                 Add("startup-server", new(620, 390, 230, 80), .93, 25);
                 if (systemControlsOnly)
                 {
+                    // The source capture shows the game at half the SDK resolution.
+                    Add("startup-update-title", new(440, 218, 375, 142), .74, 43, scale: 2);
+                    Add("startup-update-download", new(385, 295, 350, 145), .78, 43, scale: 2);
+                    Add("startup-update-confirm", new(680, 443, 265, 135), .80, 30, scale: 2);
                     Add("intelligence/navigation-home", new(730, 570, 270, 135), .94, 28);
                     Add("intelligence/navigation-home-summon", new(180, 600, 590, 120), .94, 28);
                     Add("invite-family-boss-title", new(495, 182, 307, 64), .94, 25);
@@ -277,8 +281,9 @@ internal sealed class GameScreenReader : IDisposable
                 Add("daily-cleanup/mail-bulk", new(244, 596, 154, 66), .93, 26);
                 Add("daily-cleanup/mail-no-attachment", new(474, 220, 343, 79), .94, 28);
                 Add("daily-cleanup/mail-payout", new(495, 64, 292, 108), .94, 27);
-                Add("daily-cleanup/mail-confirm", new(577, 606, 122, 75), .94, 26);
             }
+            if (mailbox || rewardSplash)
+                Add("daily-cleanup/mail-confirm", new(577, 606, 122, 75), .94, 26);
             Add("battle-slide", new(110, 570, 170, 130), .85);
             Add("battle-down", new(110, 570, 170, 130), .90);
             Add("battle-jump", new(1010, 550, 180, 150), .85);
@@ -331,7 +336,10 @@ internal sealed class GameScreenReader : IDisposable
                 Add("daily-cleanup/limited-check", new(0, 0, 1, 1), .9, 28);
             }
             if (petPatrol)
+            {
+                Add("daily-cleanup/pet-home-label", new(50, 130, 295, 480), .93, 22);
                 Add("daily-cleanup/pet-exp-reward", new(239, 595, 108, 109), .96, 28);
+            }
             if (arena)
             {
                 Add("daily-cleanup/duel-arena-menu", new(275, 105, 330, 145), .92, 28);
@@ -1082,6 +1090,8 @@ internal sealed class GameScreenReader : IDisposable
             Math.Min(90, FrameLoop.Height - y))) is not null;
     }
 
+    public ScreenPoint? FindHomePetEntry() => Match("daily-cleanup/pet-home-label") is { } label
+        ? new(label.X, label.Y - 29) : null; // The clickable icon is above the idle label.
     public bool HasPetExperienceReward() => Match("daily-cleanup/pet-exp-reward") is not null;
     public ScreenPoint? FindGoldVaultCard() => Match("daily-cleanup/gold-vault-entry");
     public ScreenPoint? FindSilverVaultCard() => Match("daily-cleanup/weapon-entry");
@@ -1147,6 +1157,29 @@ internal sealed class GameScreenReader : IDisposable
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
         return LoginPage.Read(frame, this);
     }
+    public static unsafe bool MayShowResourceUpdate(Mat bottomUpRgba)
+    {
+        Vec4b* panel = (Vec4b*)bottomUpRgba.Ptr(FrameLoop.Height - 1 - 350);
+        if (!DarkPanel(panel[180]) || !DarkPanel(panel[1090])) return false;
+        for (int y = 455; y <= 565; y += 8)
+        {
+            Vec4b* row = (Vec4b*)bottomUpRgba.Ptr(FrameLoop.Height - 1 - y);
+            if ((Blue(row[425]) || Blue(row[475])) && (Gold(row[750]) || Gold(row[850])))
+                return true;
+        }
+        return false;
+
+        static bool DarkPanel(Vec4b p) => p.Item0 < 65 && p.Item1 < 65 && p.Item2 < 75 && p.Item2 > p.Item0;
+        static bool Blue(Vec4b p) => p.Item2 > p.Item0 + 65 && p.Item1 > p.Item0 + 35;
+        static bool Gold(Vec4b p) => p.Item0 > 195 && p.Item1 > p.Item2 + 65;
+    }
+
+    public ScreenPoint? ReadResourceUpdate(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("startup-update-title") is not null && Match("startup-update-download") is not null
+            ? Match("startup-update-confirm") : null;
+    }
     public bool ReadLoginHome(Mat upright, bool allowDailyVariant = false)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
@@ -1202,6 +1235,20 @@ internal sealed class GameScreenReader : IDisposable
     public bool IsReverseSettlement() => Match("result-boss") is not null;
     public void AcceptHayabusaAdvice(GameScreen screen, HayabusaAdvice action, Task<bool>? pressed = null) =>
         guidance?.Accepted(action, screen.Frame, pressed);
+
+    internal GameScreen? ReadRewardSplash(FrameStamp frame, Mat upright)
+    {
+        // The item tiles and heading vary, but the blue splash and its button stay in place.
+        static bool Blue(Vec4b p) => p.Item2 >= 85 && p.Item2 - p.Item0 >= 38 && p.Item2 - p.Item1 >= 22;
+        if (WeekendVision.Share(upright, new(150, 309, 205, 130), Blue, step: 8) < .65 ||
+            WeekendVision.Share(upright, new(925, 309, 205, 130), Blue, step: 8) < .65 ||
+            WeekendVision.Share(upright, new(588, 324, 104, 80), Blue, step: 8) < .70 ||
+            WeekendVision.Share(upright, new(150, 535, 205, 65), static p => p.Item2 < 78, step: 8) < .70)
+            return null;
+        PrepareUprightGray(upright);
+        return Match("daily-cleanup/mail-confirm") is { } confirm
+            ? new(frame, GameScene.Reward, ConfirmResult: confirm) : null;
+    }
 
     private GameScreen? ReadReward(FrameStamp frame)
     {

@@ -561,6 +561,12 @@
       "source": "data/runtime/daily-cleanup/runs/20261119-115110-740100-pet_feed/0004-pet-routes-swipe.png crop (268, 631, 318, 674)"
     },
     {
+      "path": "daily-cleanup/pet-home-label.png",
+      "bytes": 2367,
+      "sha256": "37578ae5c4757a568ec3681a39ba64682b1c5f09915c7edb32587bdfddfc0e67",
+      "source": "tests/fixtures/runtime/daily-cleanup/runs/20261122-073457-400800-pet_feed/0001-home-tap.png crop (114, 302, 168, 317)"
+    },
+    {
       "path": "daily-cleanup/prayer.png",
       "bytes": 21511,
       "sha256": "cc3975d754a718791b59bb35b98b1bed2feac56d4ea78ccf3d62701917cf487c"
@@ -2252,6 +2258,108 @@
       "source": "tests/fixtures/experiments/2026-11-30/dual-stall/185-initial.png crop (319, 573, 642, 621)"
     },
     {
+      "path": "abyss/cards/room-cards.png",
+      "bytes": 3650,
+      "sha256": "dd5a2af2d5eb0ab96d55976a996d7ef55922639742d11d0f31cf639306c75f26",
+      "source": "152 family abyss 194152-abyss152-room.png crop (862,624,67,44)"
+    },
+    {
+      "path": "abyss/cards/collapse-deployment.png",
+      "bytes": 2101,
+      "sha256": "f05afed5f56913e891b345f6b0715b1d0332307b5d6087a6b0e6082f173de073",
+      "source": "152 family abyss 194207-abyss152-deploy.png crop (994,638,30,44)"
+    },
+    {
+      "path": "abyss/cards/detail-equip.png",
+      "bytes": 4071,
+      "sha256": "9e2d4e98b031742ffbf9a1fffcbc4b1852d9e6333ac5910f269931206ba4062a",
+      "source": "185 family abyss special/shield-group-detail.png crop (882,550,80,42)"
+    },
+    {
+      "path": "abyss/cards/detail-remove.png",
+      "bytes": 3113,
+      "sha256": "6784394902c901195eb60d1bb275f2bbe72bebd126db5beca5ec8edb436e340f",
+      "source": "185 family abyss special/detail-remove.png crop (882,550,80,42)"
+    },
+    {
+      "path": "abyss/cards/auto-equip.png",
+      "bytes": 5515,
+      "sha256": "69c553fa4c1630c6193959ef9a57a1a0e48833060d0002b81d04c857bda03442",
+      "source": "185 family abyss cards-live.png crop (1090,351,117,40)"
+    },
+    {
+      "path": "abyss/cards/auto-remove.png",
+      "bytes": 4987,
+      "sha256": "719aa090f2797b91cceda12e20432e7b81d151570504f24baab50184890741a0",
+      "source": "185 family abyss full-live.png crop (1090,351,117,40)"
+    },
+    {
+      "path": "abyss/cards/shield-group.png",
+      "bytes": 7296,
+      "sha256": "aa08293dd98b7c9dca2d2f7b0f37bfe6942636e0d87f8d340adcfe56a67b5ff4",
+      "source": "185 family abyss special/inv0.png crop (486,531,64,64)"
+    },
+    {
+      "path": "abyss/cards/percent-monkey.png",
+      "bytes": 8335,
+      "sha256": "7540402d0be4c9b9f40b4716d767b81502f4cec79cd35554fa6feb3eb884aeb0",
+      "source": "185 family abyss special/pet-talent.png crop (484,579,42,42) resized to 64x64 (Huoliao Yuan final talent)"
+    },
+    {
+      "path": "abyss/cards/wind-blade.png",
+      "bytes": 6811,
+      "sha256": "5abb2d0d20f7d1870e6a651218e2b327349e33075e197ff52ecc3978d619229a",
+      "source": "185 family abyss special/wind-back.png crop (522,531,64,64)"
+    },
+    {
+      "path": "abyss/ninjutsu/blood.png",
+      "bytes": 3075,
+      "sha256": "d0c5c685d70dc3d7222a3c2872efd256065bd88fe2463c3138e36a0080d5694a",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/blood-primary-source.jpg crop (62, 318, 102, 358)"
+    },
+    {
+      "path": "abyss/ninjutsu/blood-first.png",
+      "bytes": 2850,
+      "sha256": "09cc474837675600985417baa2945635a952dbb070d2dea6ee7c1cb0b7154060",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/blood-branches-source.png crop (77, 514, 117, 554)"
+    },
+    {
+      "path": "abyss/ninjutsu/blood-second.png",
+      "bytes": 3608,
+      "sha256": "52e4bdeebec3a6211175440838d8c4ecb02b640477d991ea1d2c80b2854869fe",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/blood-branches-source.png crop (1170, 513, 1210, 553)"
+    },
+    {
+      "path": "abyss/ninjutsu/hayabusa.png",
+      "bytes": 2391,
+      "sha256": "b98ab3c3fc50b85b4e2aa54d62739a059bd987020f202cb3374f452bf7a7035e",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/hayabusa-primary-source.png crop (62, 318, 102, 358)"
+    },
+    {
+      "path": "abyss/ninjutsu/pepper.png",
+      "bytes": 3480,
+      "sha256": "ceeca8ba1dba553c4889a057b3f0f32b4aab5f77dc02555c8ddf850863c992a0",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/pepper-primary-source.jpg crop (62, 318, 102, 358)"
+    },
+    {
+      "path": "abyss/ninjutsu/pepper-upper.png",
+      "bytes": 3690,
+      "sha256": "c48d092916deb3821f0dfc9639fc1f59a3a5e4081f5e0de13b57046c6a70eb05",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/pepper-upper-source.jpg crop (159, 237, 201, 279)"
+    },
+    {
+      "path": "abyss/ninjutsu/weili.png",
+      "bytes": 3015,
+      "sha256": "755815c5969618518eb39915b0e13bbc8ba8147a12c9b1ee5e792f7d1ba5f371",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/weili-primary-source.png crop (62, 318, 102, 358)"
+    },
+    {
+      "path": "abyss/ninjutsu/weili-sword.png",
+      "bytes": 2903,
+      "sha256": "3f65a5663909d6436c9274ac9ef17a7125215b60874f47f399a5ee24e95abd7b",
+      "source": "tests/fixtures/evidence/2026-12-03/185-ninjutsu/weili-sword-source.png crop (198, 329, 238, 369)"
+    },
+    {
       "path": "abyss/result-continue.png",
       "bytes": 10689,
       "sha256": "ff03b6263f629d4747bb5bfa1c7bafd510e39400ff31be90f75a5781bf569046",
@@ -2394,6 +2502,24 @@
       "bytes": 6357,
       "sha256": "840b8e558be1bc0b7e644c0a30ca590ef62857b4768e5b9725b8ee297a2a7d70",
       "source": "tests/fixtures/evidence/2026-11-29/ocr-static/23-bounty-channel.png crop (992, 586, 1104, 620)"
+    },
+    {
+      "path": "startup-update-title.png",
+      "bytes": 3388,
+      "sha256": "01a0aecabf90f44ffe2e3205dcd904e1edb419018b3d00d208dbaaf8301d312c",
+      "source": "tests/fixtures/evidence/2026-12-03/client-update/resource-download.png crop (252, 123, 348, 145)"
+    },
+    {
+      "path": "startup-update-download.png",
+      "bytes": 1970,
+      "sha256": "62e0ab2fb8afda736b5d0b8fef5c2c7fbb06d62585a74cdee22a3e19b234d56c",
+      "source": "tests/fixtures/evidence/2026-12-03/client-update/resource-download.png crop (245, 164, 300, 183)"
+    },
+    {
+      "path": "startup-update-confirm.png",
+      "bytes": 965,
+      "sha256": "4077be32ffd7dcd6dfb2c339a345802b46aeb89ddf329f2439ecd0ddebdd56ce",
+      "source": "tests/fixtures/evidence/2026-12-03/client-update/resource-download.png crop (376, 230, 407, 249)"
     }
   ]
 }

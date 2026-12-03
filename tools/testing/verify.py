@@ -14,22 +14,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--dotnet', default='dotnet', help='Path to the .NET 11 SDK executable')
     args = parser.parse_args()
-    worker = root / 'build' / 'core-worker'
+    worker = root / 'build/core-worker/Ninja3Worker.exe'
+    runner = root / 'build/worker-tests/Ninja3Worker.Tests.exe'
+    test_project = 'tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj'
+    targets = ['--worker', worker, '--runner', runner]
+    replay = [sys.executable, '-m', 'tools.testing.worker_replay', *targets]
     steps = (
         ('Compile NinjaTouch', ['cmd.exe', '/d', '/c', r'native_touch\build.cmd']),
         ('Publish frame Worker', [args.dotnet, 'publish', 'worker/Ninja3Worker.csproj', '-c', 'Release',
-                                  '-o', str(worker)]),
-        ('Frame-loop and SDK timing regression', [str(worker / 'Ninja3Worker.exe'), '--mode', 'verify']),
+                                  '-o', worker.parent]),
+        ('Publish C# replay runner', [args.dotnet, 'publish', test_project, '-c', 'Release', '-o', runner.parent]),
+        ('C# Worker tests', [args.dotnet, 'test', test_project, '-c', 'Release', '--no-build']),
+        ('Frame-loop and SDK timing regression', [*replay, '--mode', 'verify']),
         ('Replace, reject and unload activity DLLs', [sys.executable, '-m', 'tools.testing.verify_activity_plugins',
-                                                     '--worker', str(worker / 'Ninja3Worker.exe'), '--dotnet', args.dotnet]),
+                                                     *targets, '--dotnet', args.dotnet]),
         ('Build and bind every registered activity', [sys.executable, '-m', 'tools.build.build_activity', '--all',
                                                      '--output-dir', str(root / 'build' / 'core-activities'),
-                                                     '--worker', str(worker / 'Ninja3Worker.exe'), '--dotnet', args.dotnet]),
-        ('Slow control reader regression', [str(worker / 'Ninja3Worker.exe'), '--mode', 'verify-output']),
-        ('Family abyss schedule, settings and progress', [str(worker / 'Ninja3Worker.exe'),
-                                                        '--mode', 'verify-family-abyss-schedule']),
+                                                     '--worker', worker, '--dotnet', args.dotnet]),
+        ('Slow control reader regression', [*replay, '--mode', 'verify-output']),
+        ('Family abyss schedule, settings and progress', [*replay, '--mode', 'verify-family-abyss-schedule']),
         ('Shared SDK capture and touch connection', [sys.executable, '-m', 'tools.testing.verify_sdk_session',
-                                                   '--worker', str(worker / 'Ninja3Worker.exe')]),
+                                                   *targets]),
         ('Portable regression', [sys.executable, '-m', 'tools.testing.run_portable_tests']),
         ('Native mock regression', [
             sys.executable, '-m', 'unittest',

@@ -7,7 +7,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     Func<bool>? keepPreparedSquad = null)
     : IFramePolicy, IDisposable
 {
-    private enum Modal { None, Preset, Update, Network, Login, LoginTransition, FamilyBossInvite }
+    private enum Modal { None, Preset, Update, ResourceDownload, Network, Login, LoginTransition, FamilyBossInvite }
 
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
@@ -24,9 +24,11 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private readonly GameScreenReader? controls = systemAssets is null ? null : new(systemAssets, systemControlsOnly: true);
     private LoginPage? loginPage;
     private ScreenPoint? declineButton;
+    private ScreenPoint? downloadButton;
     private (Modal Dialog, Task<bool> Pressed, bool SwitchedPreset)? pendingPress;
     private bool acceptingFamilyBoss;
     private bool waitingForGame;
+    private bool waitingForUpdate;
     private long nextMenuCheck;
     private long loginRetryAt;
 
@@ -39,17 +41,24 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         fixed (byte* address = pixels)
         {
             using var raw = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, (nint)address);
-            current = networkOnly ? (BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None) :
+            downloadButton = null;
+            if (!networkOnly && downstream is not null && controls is not null && GameScreenReader.MayShowResourceUpdate(raw))
+            {
+                Cv2.Flip(raw, rgba, FlipMode.X);
+                downloadButton = controls.ReadResourceUpdate(rgba);
+            }
+            current = downloadButton.HasValue ? Modal.ResourceDownload :
+                networkOnly ? (BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None) :
                 PresetSwitch.IsVisible(raw, rgba: true, bottomUp: true) ? Modal.Preset :
                 downstream is null ? Modal.None :
                 BannerVisible(raw, 259, 265, 452, 457) ? Modal.Update :
                 BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None;
-            if (current != Modal.None)
+            if (current is not (Modal.None or Modal.ResourceDownload))
             {
                 Cv2.Flip(raw, rgba, FlipMode.X);
                 Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
             }
-            else if (controls is not null && TeamInviteButtonsVisible(pixels))
+            else if (current == Modal.None && controls is not null && TeamInviteButtonsVisible(pixels))
             {
                 Cv2.Flip(raw, rgba, FlipMode.X);
                 if ((declineButton = controls.ReadFamilyBossDecline(rgba)).HasValue)
@@ -69,7 +78,9 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 if ((loginPage = controls.ReadLoginPage(stamp, rgba)).HasValue)
                     current = Modal.Login;
             }
-            if (current == Modal.None && waitingForGame && controls is not null)
+            if (current == Modal.None && pendingPress is { Dialog: Modal.ResourceDownload or Modal.Update })
+                current = Modal.LoginTransition;
+            if (current == Modal.None && (waitingForGame || waitingForUpdate) && controls is not null)
             {
                 if (stamp.CapturedAt >= nextMenuCheck)
                 {
@@ -78,12 +89,13 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                     if (home || downstream is DailySequence daily && daily.HasLoginDestination(stamp, pixels))
                     {
                         waitingForGame = false;
+                        waitingForUpdate = false;
                         loginRetryAt = 0;
                         if (home) status?.Invoke("已进入游戏主页。");
                     }
                     nextMenuCheck = stamp.CapturedAt + Qpc.Milliseconds(250);
                 }
-                if (waitingForGame && downstream is DailySequence)
+                if (waitingForUpdate || waitingForGame && downstream is DailySequence)
                     current = Modal.LoginTransition;
             }
         }
@@ -100,7 +112,14 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             {
                 if (sentAction.SwitchedPreset && !pressed) presetChanged?.Invoke();
                 pressed = true;
-                if (sentAction.Dialog == Modal.Login)
+                if (sentAction.Dialog is Modal.ResourceDownload or Modal.Update)
+                {
+                    waitingForUpdate = true;
+                    nextMenuCheck = 0;
+                    status?.Invoke(sentAction.Dialog == Modal.ResourceDownload
+                        ? "已确认下载更新资源，等待进入游戏。" : "已确认重启客户端，等待游戏更新。");
+                }
+                else if (sentAction.Dialog == Modal.Login)
                 {
                     waitingForGame = true;
                     nextMenuCheck = 0;
@@ -119,7 +138,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 }
                 nextAction = now + Qpc.Milliseconds(sentAction.Dialog switch
                 {
-                    Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
+                    Modal.ResourceDownload => 0, Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
                 });
             }
             pendingPress = null;
@@ -140,7 +159,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         }
 
         clearFrames = 0;
-        if (current is Modal.Login or Modal.LoginTransition or Modal.Network or Modal.Update && downstream is DailySequence daily)
+        if (current is Modal.Login or Modal.LoginTransition or Modal.Network or Modal.Update or Modal.ResourceDownload && downstream is DailySequence daily)
             daily.WaitForLogin();
         if (owned != current)
         {
@@ -149,7 +168,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             request = null;
             startedAt = now;
             nextAction = 0;
-            if (current is Modal.Network or Modal.Update)
+            if (current is Modal.Network or Modal.Update or Modal.ResourceDownload)
                 loginRetryAt = 0;
             touch.ChangeScene(stamp);
             return;
@@ -158,6 +177,16 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             current == Modal.Login && loginRetryAt != 0 &&
             (now < loginRetryAt || now - startedAt < Qpc.Milliseconds(1500)))
             return;
+        if (current == Modal.ResourceDownload)
+        {
+            if (!pressed && downloadButton is { } confirm)
+            {
+                var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (new GameScreen(stamp, GameScene.ClientUpdate).TapAt(confirm, touch, holdMs: 70, pressed: receipt))
+                    pendingPress = (current, receipt.Task, false);
+            }
+            return;
+        }
         if (current is Modal.Login or Modal.FamilyBossInvite)
         {
             ScreenPoint? familyButton = declineButton;
@@ -209,7 +238,11 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         if (result is { } observed && DialogPoint(observed.Words, keepSquad) is { } point)
         {
             var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (new GameScreen(stamp, current == Modal.Network ? GameScene.NetworkError : GameScene.DefaultPreset)
+            var scene = current switch
+            {
+                Modal.Network => GameScene.NetworkError, Modal.Update => GameScene.ClientUpdate, _ => GameScene.DefaultPreset
+            };
+            if (new GameScreen(stamp, scene)
                 .TapAt(point, touch, holdMs: 70, pressed: receipt))
                 pendingPress = (current, receipt.Task, current == Modal.Preset && !keepSquad);
             return;

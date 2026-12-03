@@ -10,7 +10,6 @@ internal static partial class ProtocolOutput
     private static ProtocolWriter? outputWriter;
     public static void Publish(string name, object value) => outputWriter!.Publish(name, value);
     public static void Complete() => outputWriter!.Complete();
-    public static object Verify() => ProtocolOutputReplay.Verify();
 
     public static void Start()
     {

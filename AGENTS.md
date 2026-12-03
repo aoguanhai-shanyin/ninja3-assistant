@@ -12,7 +12,7 @@
 | --- | --- |
 | Python lint | `python -m ruff check src tests tools` 检查运行代码、测试和工具。 |
 | 公开资源 | `python -m tools.build.check_assets --tracked-only` 核对随源码分发的资源。 |
-| Windows 验证 | `python -m tools.testing.verify` 构建 Worker 和 NinjaTouch，验证活动 DLL 加载和绑定、帧循环、慢输出、调度、模拟 SDK 会话，并运行 Python 核心与原生协议测试。 |
+| Windows 验证 | `python -m tools.testing.verify` 构建 Worker、C# 测试程序和 NinjaTouch，运行 xUnit、帧循环、慢输出、调度和模拟 SDK 回归，校验活动 DLL 的加载和绑定，并运行 Python 核心与原生协议测试。 |
 
 - 在 Git for Windows 中，先用 `git config --get core.hooksPath` 查看已有配置，并检查现有本地钩子。确认所需钩子已保留后，运行 `git config --local core.hooksPath .githooks` 启用本仓库的 `pre-commit` 钩子。钩子检查暂存差异中的空白错误，并用 Ruff 检查 `src/`、`tests/` 和 `tools/` 中暂存的 Python 内容。
 - GitHub 的 `Core tests` 工作流在推送和拉取请求时运行上述 lint 和 Windows 验证。按改动补做私有素材回归、WinUI 或实机检查，并报告实际通过、未通过及因环境缺失无法执行的检查。
@@ -37,6 +37,7 @@
 | `assets/` | 固定运行资源、清单和 OCR 脚本；自研且可分发的资源纳入 Git，游戏派生模板和训练权重在本地准备 |
 | `configs/` | 项目配置；用户本地设置不混入源码 |
 | `tests/` | 自动化测试；读取固定证据，不得启动正式游戏任务 |
+| `tests/Ninja3Worker.Tests/` | C# xUnit 工程，引用 `worker/Ninja3Worker.csproj`。活动回放放在 `Replays/`，模拟设备放在 `Devices/` |
 | `tests/fixtures/` | 本地固定回放、训练及诊断输入，从 `data/` 归档时保留相对目录。已共享的 S 级悬赏固定帧见[回放说明](tests/README.md#s-级悬赏的三帧回放) |
 | `tools/` | 构建、离线分析、诊断和显式实测工具；导入工具不得自动操作游戏 |
 | `docs/` | 架构、目录说明、历史记录 |
@@ -74,13 +75,13 @@
 | Boss 调试 | WinML 分割红色攻击特效 |
 | 普通悬赏等级、固定按钮和弹窗 | 优先用小范围 OpenCV 模板匹配和颜色规则 |
 | 须弥幻境的入口、编队、装备与日常进度 | 局部模板与 OnnxOCR，战斗复用实时内核 |
-| 答题、商品名称、活动和客户端更新提示等文字 | C# OnnxOCR（PP-OCRv6 small），按任务规则校验识别结果 |
+| 答题、商品名称、活动文字和“游戏有更新”的重启提示 | C# OnnxOCR（PP-OCRv6 small），按任务规则校验识别结果 |
 
 - 正式 Worker 的 ONNX 会话统一通过 `worker/WinMlSession.cs` 创建。GPU 目前经由 Windows ML 加载已安装的 TensorRT RTX 提供程序。只在调用方明确允许的场景使用 CPU，离线回放可显式选 CPU。
 - OnnxOCR 明确使用 CPU；首次加载和预热在启动帧循环前完成。日常 OCR 空闲 20 秒后释放会话，下一次加载和预热在 OCR 后台线程完成，不阻塞帧循环。GPU 的小图及缓存重载正确性未通过，不能直接启用。OCR 模型与字典位于 `assets/ocr/ppocrv6-small/`，通过 `python -m tools.models.stage_ocr_models` 准备。
 - 批量识别或高频战斗检测适合评估 WinML。新增模型前用相同实测帧对照识别结果、首次加载和稳定运行耗时，确认对实际流程有收益。耗时的加载和预热应避开实时帧循环。
 - 查找入口、滚动方向、购买确认、领取判断、维护和重试由任务流程处理。根据截图和日志修复状态判断与退出条件。
-- 客户端更新弹窗优先于背景任务处理。确认提示和重启按钮后，用新帧复核再点击，待客户端恢复后继续调度未完成的任务。
+- 客户端更新弹窗优先于背景任务处理。“游戏有更新”沿用文字识别，点击“重启客户端”。“确认更新”用局部模板匹配标题、“需要下载”和右侧“确定”，在新帧复核后点击一次。下载期间等待，回到游戏后继续未完成的任务。
 
 ## 游戏实测
 
@@ -114,8 +115,9 @@ python -m tools.diagnostics.assistant_control --command exit
 ## 按改动补充验证与构建
 
 - 快速回归按改动领域运行对应测试。只跑无需素材的核心 Python 测试时使用 `python -m tools.testing.run_portable_tests`。本地截图、模型与历史数据齐备时，运行 `python -m unittest discover -s tests -t . -q` 做完整回归。遇到失败先定位原因，保持测试断言与预期行为一致。
+- C# 测试用 `dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release`。回放使用固定画面和模拟输入，按活动选择命令见[活动调试索引](docs/ACTIVITY_DEBUGGING.md)。
 - 单独构建 C++ 使用 `cmd /c native_touch\build.cmd`，输出 `build/ninja-touch/NinjaTouch.exe`。
-- 完整构建前检查 `assets/asset-manifest.json` 列出的本地资源。用 `tools/build/build_assistant.ps1 -StageOnly -Python <python.exe>` 生成候选包，脚本用候选 Worker 运行 `verify` 和 `verify-output`，并记录整包文件与源码哈希。切换 `dist` 时先退出旧助手，再用同一脚本的 `-Promote` 指定已验收的候选目录。
+- 完整构建前检查 `assets/asset-manifest.json` 列出的本地资源。用 `tools/build/build_assistant.ps1 -StageOnly -Python <python.exe>` 生成候选包。脚本校验测试程序所用的 `Ninja3Worker.dll` 与候选包一致后运行 `verify` 和 `verify-output`，并记录整包文件与源码哈希。切换 `dist` 时先退出旧助手，再用同一脚本的 `-Promote` 指定已验收的候选目录。
 
 ## 公开仓库边界
 

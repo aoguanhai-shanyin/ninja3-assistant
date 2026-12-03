@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 from ninja3_assistant.paths import project_root, published_worker
+from tools.testing.worker_replay import select_runner
 
 
 def bounty_s_115602(assets):
@@ -80,6 +81,7 @@ def cases(assets):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', type=Path, default=published_worker())
+    parser.add_argument('--runner', type=Path, help='Published Ninja3Worker.Tests executable for this Worker')
     parser.add_argument('--assets', type=Path, help='Worker assets directory; defaults to the packaged sibling directory')
     parser.add_argument('--tasks', nargs='+', help='Run selected daily task IDs or the extra bounty_s_115602 recording')
     args = parser.parse_args()
@@ -89,6 +91,7 @@ def main():
     selected = args.tasks or checklist
     if missing := set(selected) - checklist.keys() - {'bounty_s_115602'}:
         parser.error(f'unknown tasks: {sorted(missing)}')
+    runner = select_runner(worker, args.runner)
     passed = True
     for task in selected:
         try:
@@ -97,7 +100,7 @@ def main():
             print(json.dumps({'task': task, 'passed': False, 'result': str(error)}, ensure_ascii=False), flush=True)
             passed = False
             continue
-        command = [str(worker), '--mode', *map(str, options), '--assets', str(assets)]
+        command = [str(runner), '--mode', *map(str, options), '--assets', str(assets)]
         run = subprocess.run(command, cwd=project_root(), capture_output=True, encoding='utf-8', timeout=90)
         events = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
         result = next((event['value'] for event in events if event.get('event') == 'verification'), {})

@@ -29,8 +29,17 @@ try {
             if ($LASTEXITCODE) { throw 'Native diagnostic build failed.' }
             [IO.File]::Copy((Join-Path $root 'build/ninja-touch/NinjaTouch.exe'), (Join-Path $stage 'NinjaTouch.exe'))
         }
+        $workerDll = Join-Path $stage 'worker/Ninja3Worker.dll'
+        $workerHash = (Get-FileHash -LiteralPath $workerDll -Algorithm SHA256).Hash.ToLowerInvariant()
+        $tests = Join-Path $build "replay/$workerHash"
+        & $DotNet publish tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release -o $tests
+        if ($LASTEXITCODE) { throw 'Worker test runner publish failed.' }
+        # UI-only builds can reuse a Worker built by a different SDK. Run the tests against those exact bytes.
+        if ($ReuseWorker) {
+            [IO.File]::Copy($workerDll, (Join-Path $tests 'Ninja3Worker.dll'), $true)
+        }
         foreach ($mode in 'verify','verify-output') {
-            & (Join-Path $stage 'worker/Ninja3Worker.exe') --mode $mode
+            & $Python -m tools.testing.worker_replay --worker (Join-Path $stage 'worker/Ninja3Worker.exe') --runner (Join-Path $tests 'Ninja3Worker.Tests.exe') --mode $mode
             if ($LASTEXITCODE) { throw "Published Worker $mode failed." }
         }
         & $Python -m tools.build.frame_release_manifest $stage --built-from $sourceId

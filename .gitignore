@@ -24,6 +24,9 @@ tools/testing/tray_host_fixture/bin/
 tools/testing/tray_host_fixture/obj/
 worker/bin/
 worker/obj/
+tests/Ninja3Worker.Tests/bin/
+tests/Ninja3Worker.Tests/obj/
+TestResults/
 data/
 tests/fixtures/
 configs/*

@@ -17,14 +17,16 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     private const int JoinFinger = 3;
     private const int IdleWatchRate = 30;
     private const int BattleHudGraceMs = 120;
-    private enum View { Unknown, Home, Chat, Room, Battle, Victory, Settlement, Defeat, Leave }
+    private enum View { Unknown, Home, Chat, Room, Battle, Victory, Settlement, Reward, Defeat, Leave }
+    private enum RoundOutcome { Unknown, Victory, Defeat }
     private readonly record struct Recruitment(ScreenPoint Point, RecruitmentIdentity Identity);
     private readonly record struct RecruitmentIdentity(int Content, int? Time)
     {
         public bool Matches(RecruitmentIdentity other) =>
             Content == other.Content && (Time is null || other.Time is null || Time == other.Time);
     }
-    private readonly GameScreenReader reader = new(assets, navigation: true, bountyBoard: true, dailyBounty: true, regionalChat: true);
+    private readonly GameScreenReader reader = new(assets, navigation: true, bountyBoard: true, dailyBounty: true,
+        regionalChat: true, rewardSplash: true);
     private readonly RegionalBossResultReader results = new(assets);
     private readonly RegionalWatch watch = new(assets);
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
@@ -42,7 +44,8 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     private JoinFeedback joinFeedback;
     private bool regionSelected;
     private long nextTap, sceneSince, joinStartedAt, lastJoinTap, unconfirmedSettlementSince;
-    private bool awaitingRoom, joined, fought, victory, recorded, leaveRoom, returning, reportedListening;
+    private bool awaitingRoom, joined, fought, recorded, leaveRoom, returning, reportedListening;
+    private RoundOutcome outcome;
     private long? lastBattleHudAt;
     internal bool BattleOwnsFrames => lastBattleHudAt.HasValue;
     private string? battleId;
@@ -106,6 +109,17 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
                 return;
             }
             Cv2.Flip(raw, rgba, FlipMode.X);
+        }
+        if (!invitation && reader.ReadRewardSplash(frame, rgba) is { } reward)
+        {
+            // The popup can appear without a separate victory page, over a fading battle HUD.
+            screen = reward;
+            confirm = reward.ConfirmResult;
+            decline = null;
+            view = View.Reward;
+            lastBattleHudAt = null;
+            battleReader.Reset();
+            return;
         }
         if (lastBattleHudAt is { } lastHud && !invitation &&
             !PresetSwitch.IsVisible(rgba, rgba: true) && ContinueBattle(frame, lastHud))
@@ -214,10 +228,10 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
             battleId = Guid.NewGuid().ToString("N");
             status?.Invoke($"地区首领已入战，今日成功 {wins}/10。");
         }
-        if (joined && fought && !victory && !leaveRoom && view == View.Battle && decline is null && battle.Active)
+        if (joined && fought && outcome != RoundOutcome.Victory && !leaveRoom && view == View.Battle && decline is null && battle.Active)
             lastBattleHudAt = clock?.Invoke() ?? frame.CapturedAt;
-        if (joined && fought && view == View.Victory) victory = true;
-        if (view == View.Defeat) victory = false;
+        if (joined && fought && view == View.Victory) outcome = RoundOutcome.Victory;
+        if (view == View.Defeat) outcome = RoundOutcome.Defeat;
         if (view != previous)
         {
             previous = view;
@@ -283,9 +297,10 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
 
         if (unconfirmedSettlementSince != 0 && now - unconfirmedSettlementSince >= Qpc.Milliseconds(15_000))
             throw new InvalidOperationException("地区首领结算持续十五秒未找到确认按钮，保留今日已成功结算次数。");
-        if (view is View.Victory or View.Settlement)
+        if (view is View.Victory or View.Settlement or View.Reward)
         {
-            if (joined && fought && victory && !recorded && battleId is { } id && confirm is not null)
+            bool successful = outcome == RoundOutcome.Victory || view == View.Reward && outcome == RoundOutcome.Unknown;
+            if (joined && fought && successful && !recorded && battleId is { } id && confirm is not null)
             {
                 // Save at the successful settlement, including if this round crossed 05:00.
                 DateOnly settledDay = DailyProgress.GameDay(DateTimeOffset.UtcNow);
@@ -397,7 +412,8 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     private void ResetRound()
     {
         ClearAttempt();
-        joined = fought = victory = recorded = leaveRoom = false;
+        joined = fought = recorded = leaveRoom = false;
+        outcome = RoundOutcome.Unknown;
         lastBattleHudAt = null;
         reportedListening = false;
         battleId = null;

@@ -11,6 +11,7 @@
   <ItemGroup>
     <!-- Activity updates are built against the exact installed managed Worker. -->
     <InternalsVisibleTo Include="Ninja3.Activity" />
+    <InternalsVisibleTo Include="Ninja3Worker.Tests" />
     <PackageReference Include="Microsoft.Windows.AI.MachineLearning" Version="2.4.89" />
     <PackageReference Include="OpenCvSharp4" Version="4.13.0.20261107" />
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20261107" />

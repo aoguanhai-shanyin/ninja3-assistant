@@ -32,7 +32,7 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
     private readonly Mat white = new();
 
     public static bool AdventureLayout(Mat rgba) =>
-        Ratio(rgba, new(395, 8, 170, 76), Dark) >= .95 &&
+        Ratio(rgba, new(395, 8, 170, 58), Dark) >= .95 &&
         Ratio(rgba, new(298, 553, 30, 28), Gold) >= .9 &&
         Ratio(rgba, new(956, 553, 30, 28), Gold) >= .9;
 
@@ -138,7 +138,7 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
     }
 
     private static readonly (int X, int Y, int Radius)[] FamilyGauges =
-        [(64, 68, 50), (64, 220, 50), (64, 362, 50), (82, 338, 64), (75, 374, 58)];
+        [(64, 68, 50), (64, 220, 50), (64, 362, 50), (75, 334, 57), (82, 338, 64), (75, 374, 58)];
 
     public static ScreenPoint? FullFamilyGauge(Mat rgba, bool knownLowerSkill = false)
     {
@@ -152,6 +152,8 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
                 filled = Lit(rgba.At<Vec4b>(y - (int)Math.Round(radius * Math.Cos(Math.PI / 30)),
                     x + (int)Math.Round(radius * Math.Sin(Math.PI / 30))));
             if (!filled) continue;
+            // The blue primary turns solid white during its cutscene. Its ready ring has a gold arc.
+            if (y == 334 && Ring(rgba, x, y, r, Gold) < .1) continue;
             if (Ring(rgba, x, y, r, Lit) >= .96 &&
                 Ring(rgba, x, y, r - 8, Dark) >= .90 && Ring(rgba, x, y, r + 8, Dark) >= .90)
                 return new(x, y);
@@ -159,6 +161,12 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
         return null;
 
         static bool Lit(Vec4b p) => Gold(p) || Minimum(p) > 190 && Maximum(p) - Minimum(p) < 52;
+    }
+
+    internal static bool FamilyGaugeHasGold(Mat rgba, ScreenPoint center)
+    {
+        int r = Array.Find(FamilyGauges, g => g.X == center.X && g.Y == center.Y).Radius;
+        return r > 0 && Ring(rgba, center.X, center.Y, r, Gold) >= .1;
     }
 
     internal static unsafe bool IsFreeRelay(Mat rgba, int x, Mat white)

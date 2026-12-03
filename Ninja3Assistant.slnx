@@ -1,0 +1,11 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="assistant_host/Ninja3AssistantHost.csproj" />
+  <Project Path="tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj" />
+  <Project Path="winui/Ninja3Assistant.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="worker/Ninja3Worker.csproj" />
+</Solution>

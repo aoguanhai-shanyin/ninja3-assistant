@@ -26,7 +26,10 @@ internal sealed class HayabusaWeapons
     private readonly Slot[] slots = [new(), new(), new(), new()];
     private long lastObservation;
 
-    public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, bool outerSlotsOnly = false)
+    public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, bool outerSlotsOnly = false) =>
+        Observe(pixels, first, now, innerY: outerSlotsOnly ? null : Second.Y);
+
+    public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, int? innerY)
     {
         bool continuous = lastObservation > 0 && now > lastObservation && now - lastObservation <= Qpc.Milliseconds(350);
         lastObservation = now;
@@ -48,8 +51,7 @@ internal sealed class HayabusaWeapons
             {
                 0 when first.HasValue => first,
                 0 when HasReadyRim(pixels, First, LargeRim) => First,
-                1 when !outerSlotsOnly && HasReadyRim(pixels, Second, SmallRim) => Second,
-                2 when !outerSlotsOnly && HasReadyRim(pixels, Third, SmallRim) => Third,
+                1 or 2 when innerY is { } y => InnerReady(index == 1 ? Second.X : Third.X, y),
                 3 when HasReadyRim(pixels, Fourth, LargeRim) => Fourth,
                 _ => null
             };
@@ -67,6 +69,12 @@ internal sealed class HayabusaWeapons
             }
         }
         return next;
+
+        ScreenPoint? InnerReady(int x, int y)
+        {
+            var center = new ScreenPoint(x, y);
+            return HasReadyRim(pixels, center, SmallRim) ? center : null;
+        }
     }
 
     public void Accepted(ScreenPoint point, Task<bool>? pressed)

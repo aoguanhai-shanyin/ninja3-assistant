@@ -1,5 +1,43 @@
 # 验证范围
 
+## C# Worker 测试
+
+[Ninja3Worker.Tests](Ninja3Worker.Tests/Ninja3Worker.Tests.csproj) 引用正式 Worker 工程。xUnit 用例在工程根目录，[Replays/](Ninja3Worker.Tests/Replays/) 存放活动与时序回放，[Devices/](Ninja3Worker.Tests/Devices/) 存放模拟设备和 SDK 会话验证。[模拟设备](Ninja3Worker.Tests/Devices/ReplayDevice.cs)提供合成帧或固定截图，校验点击位置和滑动终点，在预期触点释放后切换下一帧。SDK 会话的集成检查使用临时编译的模拟 SDK。
+
+```powershell
+dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release
+dotnet publish tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release -o build/worker-tests
+build/worker-tests/Ninja3Worker.Tests.exe --mode verify-family-abyss-schedule
+```
+
+最后一条命令只检查家族深渊调度，无需游戏截图。测试程序的 `--help` 列出全部回放模式。指定正式或候选 Worker 做回放时，使用 `python -m tools.testing.worker_replay --worker <Worker.exe> --mode <回放模式>`。整包构建会把对应的测试程序保存到 `build/ninja3-net11/replay/<Worker SHA-256>/`。工具优先查找该目录，其次使用 `build/worker-tests/Ninja3Worker.Tests.exe`，也接受 `--runner <路径>`，并校验两边 `Ninja3Worker.dll` 的 SHA-256。各活动的模式、素材和参数见[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)。
+
+## 常用回放模式
+
+在仓库根目录执行 `build/worker-tests/Ninja3Worker.Tests.exe --mode <模式>`。按案例传入 `--repository .` 和 `--assets <识别资源目录>`。
+
+| 模式 | 用途 |
+| --- | --- |
+| `verify` | 断言慢识别、慢 OCR、GC、慢 SDK、换场、撤回、期限和释放失败的边界。 |
+| `verify-ocr` | 用 `--repository` 和 `--assets` 回放本地 20 组 OCR 证据，核对文字及日期、费用的独立位置；缺少私有证据时报告跳过。 |
+| `verify-regional-boss-progress` | 验证地区首领成功次数跨进程保存、重复结算去重、失败不计、每日10次上限与05:00重置。 |
+| `verify-regional-boss` | 用 `--repository` 和 `--assets` 回放地区聊天加入卡及失效卡，验证真实OCR文字和当前画面复核。 |
+| `verify-regional-boss-policy` | 使用用户招募卡、共用悬赏帧及派生成功页回放加入、配队、战斗和计数边界。加 `--settlement-only` 回放 `tests/fixtures/evidence/2026-12-01/regional-settlement/` 的实机地区战败和悬赏胜利，以及 `tests/fixtures/experiments/2026-11-29/family-war-live/152-20-53-47-346.png` 的同款奖励弹窗，验证直接结算、去重和恢复监听。 |
+| `verify-regional-boss-scheduling` | 验证地区挂机排在其他任务之后、保留重试顺序、战斗后让出到期任务和日界重排。 |
+| `verify-regional-watch` | 用 `--repository` 和 `--assets` 验证实机双模板匹配、首帧模拟点击、满员重试，以及失败提示后停点。MuMu 原帧保存在本地 `tests/fixtures/experiments/2026-11-30/`，包括 `regional-boss-missed/live-card.png`、`regional-boss-followup/instance1-175617.png`、`regional-boss-followup/room-join-failed.png` 和家族邀请负例 `family-invite-misrecognition/instance1-172911.png`。原图不提交。 |
+| `verify-preset` | 用 `--before`、`--after` 回放弹窗出现和消失的证据，断言恰好一次触控。 |
+| `verify-invite` | 用 `--home`、`--invite` 回放邀请，验证按来源和等级接受或拒绝。 |
+| `verify-activity-settlement` | 用 `--activity` 指定回放场景，例如 `bounty`、`intelligence-match` 或 `task-navigation`，复核活动动作、结算或跨活动返回。 |
+| `verify-output` | 模拟消费者停止读取大截图，验证决策回调、计数和退出的输出顺序。 |
+| `verify-hayabusa` | 检查板型目录与动作时序，指定 `--recording` 可以复核逐帧轨迹。 |
+| `verify-xumi-combat` | 指定 `--runs` 回放须弥的战斗、编队与日常页面。 |
+| `verify-bounty-battle` | 依次回放地面、绳索和 Boss 画面，在模拟触控上检查滑步、撤回和技能。 |
+| `verify-activity-settlement --activity bounty-coin-movement` | 用两台实例的地面帧检查进入低位币带时撤回跳跃、离开后恢复滑步及上绳后释放触点。 |
+| `verify-activity-settlement --activity bounty-ninjutsu` | 比对未满、充满和分段忍术画面，复核首段与后续冰羽的实际点击位置。 |
+| `verify-activity-settlement --activity hall-invite` | 重放集会所里好友邀请逐渐出现的连续画面，检查同意和进队交接。 |
+
+## Python 与 Windows 验证
+
 在项目根目录运行便携 Python 测试。
 
 ```powershell
@@ -8,7 +46,7 @@ python -m tools.testing.run_portable_tests
 
 这些测试覆盖任务规划、活动状态机、实时帧与动作计划、取消、预算组合选牌、未知卡证据归档、策略及模拟输入，无需游戏素材和模拟器。
 
-Windows 提交验证使用 `python -m tools.testing.verify`。它编译 NinjaTouch，将 Worker 发布到 `build/core-worker/`，检查帧循环、慢输出、家族深渊调度和模拟 SDK 会话，再运行便携 Python 测试和原生输入协议模拟测试。插件检查覆盖替换、拒绝与卸载，并针对这个 Worker 编译、绑定全部活动 DLL，输出到 `build/core-activities/`。按模块验证策略行为时，从[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)选择对应的回放。
+Windows 提交验证使用 `python -m tools.testing.verify`。它编译 NinjaTouch，将 Worker 和测试程序分别发布到 `build/core-worker/`、`build/worker-tests/`，运行 xUnit、帧循环、慢输出、家族深渊调度和模拟 SDK 回归，再运行便携 Python 测试和原生输入协议模拟测试。插件检查覆盖替换、拒绝与卸载，并针对这个 Worker 编译、绑定全部活动 DLL，输出到 `build/core-activities/`。
 
 GitHub Actions 还运行 `python -m ruff check src tests tools` 和 `python -m tools.build.check_assets --tracked-only`。从准备开发环境到打包验收的步骤见[开发指南](../CONTRIBUTING.md)。
 

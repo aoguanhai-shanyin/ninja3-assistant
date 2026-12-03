@@ -14,7 +14,8 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private static readonly Rect AbyssInviteTitle = new(430, 170, 415, 70);
     private readonly GameScreenReader reader = new(assets, navigation: true, monthly: true, freeAttempts: true,
         limited: true, friends: true, petPatrol: true, village: true, shops: true, arena: true,
-        bountyBoard: true, reverseBounty: true, dailyBounty: true, intelligence: true, familyBossRoom: true, workshop: true, weekendOni: true);
+        bountyBoard: true, reverseBounty: true, dailyBounty: true, intelligence: true, familyBossRoom: true, workshop: true, weekendOni: true,
+        rewardSplash: true);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
     private readonly Mat evidence = new();
@@ -138,7 +139,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             back = boss.Back;
             return;
         }
-        if ((reader.ReadIntelligenceScore(frame) ?? reader.ReadDrawReward(frame)) is { } result)
+        if ((reader.ReadRewardSplash(frame, rgba) ?? reader.ReadIntelligenceScore(frame) ?? reader.ReadDrawReward(frame)) is { } result)
         {
             screen = result;
             back = result.ConfirmResult;

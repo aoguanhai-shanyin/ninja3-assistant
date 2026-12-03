@@ -84,7 +84,8 @@ internal static class ProtocolJson
         Justification = "Worker result and snapshot properties are rooted by the worker project. External OpenCV coordinate types are explicitly rooted above.")]
     private static (string, PropertyInfo)[] GetProperties(Type type)
     {
-        if (type.Assembly != typeof(ProtocolJson).Assembly && type != typeof(Rect) && type != typeof(Point) && type != typeof(Size) &&
+        if (type.Assembly != typeof(ProtocolJson).Assembly && type.Assembly != Assembly.GetEntryAssembly() &&
+            type != typeof(Rect) && type != typeof(Point) && type != typeof(Size) &&
             AssemblyLoadContext.GetLoadContext(type.Assembly) is not ActivityLoadContext)
             throw new NotSupportedException($"Unsupported Worker protocol payload type: {type}.");
         return type.GetProperties(BindingFlags.Public | BindingFlags.Instance)

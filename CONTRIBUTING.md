@@ -29,18 +29,22 @@ $sdk = if (Test-Path .\build\dotnet11\dotnet.exe) { (Resolve-Path .\build\dotnet
 
 ```powershell
 & $sdk publish worker/Ninja3Worker.csproj -c Release -o build/agent-worker
+& $sdk publish tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release -o build/worker-tests
 $worker = (Resolve-Path .\build\agent-worker\Ninja3Worker.exe).Path
+$runner = (Resolve-Path .\build\worker-tests\Ninja3Worker.Tests.exe).Path
 $assets = '.\dist\Ninja3Assistant\worker\assets'
 & $worker --mode activity-abi
 ```
 
+`Ninja3Assistant.slnx` 是 IDE 中打开 C# 工程的入口。运行 `& $sdk test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release` 执行 xUnit 用例。下表中的回放入口会先比对测试程序和所选 Worker 的 `Ninja3Worker.dll` SHA-256。
+
 | 要调的模块 | 首先运行 | 观察结果 |
 | --- | --- | --- |
 | 单个活动，如 `bounty_s` 或 `boss-profile` | 在[活动索引](docs/ACTIVITY_DEBUGGING.md)找到该 ID，选择专用回放。构建该活动可用 `python -m tools.build.build_activity bounty_s --worker $worker --dotnet $sdk --output-dir build/agent-activities` | 构建检查 DLL 与指定 Worker 的绑定。索引另列行为回放及其执行的策略版本。 |
-| 日常调度、帧循环、触控时序 | `& $worker --mode verify` | 检查失败重试、过期动作、负载下的最新帧、暂停及释放触点。 |
-| JSON 行输出、慢消费者 | `& $worker --mode verify-output` | 回放输出拥塞，核对控制和结束事件。 |
-| MuMu SDK 连接与原生输入 | `python -m tools.testing.verify_sdk_session --worker $worker` | 模拟 SDK 检查连接复用、启动时取消和调用错误。独立 C++ 协议回归见[测试说明](tests/README.md)。 |
-| OCR 识别、空闲释放 | `& $worker --mode verify-ocr --repository . --assets $assets`，空闲释放用 `verify-ocr-idle` | 核对回执的 `verified`。缺少 OCR 案例清单时，`verify-ocr` 会返回 `skipped=true`，退出码仍可为 0。 |
+| 日常调度、帧循环、触控时序 | `python -m tools.testing.worker_replay --worker $worker --runner $runner --mode verify` | 检查失败重试、过期动作、负载下的最新帧、暂停及释放触点。 |
+| JSON 行输出、慢消费者 | `python -m tools.testing.worker_replay --worker $worker --runner $runner --mode verify-output` | 回放输出拥塞，核对控制和结束事件。 |
+| MuMu SDK 连接与原生输入 | `python -m tools.testing.verify_sdk_session --worker $worker --runner $runner` | 模拟 SDK 检查连接复用、启动时取消和调用错误。独立 C++ 协议回归见[测试说明](tests/README.md)。 |
+| OCR 识别、空闲释放 | `python -m tools.testing.worker_replay --worker $worker --runner $runner --mode verify-ocr --repository . --assets $assets`，空闲释放用 `verify-ocr-idle` | 核对回执的 `verified`。缺少 OCR 案例清单时，`verify-ocr` 会返回 `skipped=true`，退出码仍可为 0。 |
 | Python 控制接口 | `python -m unittest tests.tools.test_assistant_control -q` | 检查参数、状态和控制命令。其他 Python 改动按测试包、类或单个方法指定。 |
 | WinUI 与托盘宿主 | 按 [WinUI 约定](winui/AGENTS.md)编译，启停及窗口重连用[托盘隔离验证](tools/testing/tray_host_fixture/README.md) | 在发布包的独立副本中用模拟 Worker 检查暂停、恢复和退出。布局改动另查实际窗口。 |
 

@@ -7,6 +7,7 @@ internal sealed class XumiCrow : IDisposable
 {
     internal enum Dodge { None, FlipDown, JumpCharge, Feather }
     internal readonly record struct Action(Dodge Kind, int ReturnDelay = 0, int Wave = 0);
+    private static readonly Rect RightControl = new(1035, 575, 110, 110);
     private readonly Mat down;
     private readonly Mat up;
     private readonly Mat jump;
@@ -51,8 +52,8 @@ internal sealed class XumiCrow : IDisposable
         Cv2.CvtColor(frame, gray, ColorConversionCodes.RGBA2GRAY);
         if (Score(new(135, 575, 110, 110), down) < .92)
             return default;
-        bool below = Score(new(1035, 575, 110, 110), up) >= .92;
-        bool above = !below && Score(new(1035, 575, 110, 110), jump) >= .68;
+        bool below = Score(RightControl, up) >= .92;
+        bool above = !below && Score(RightControl, jump) >= .68;
         if (atOpening)
         {
             opening = below;
@@ -138,9 +139,21 @@ internal sealed class XumiCrow : IDisposable
         waves.Clear();
     }
 
+    internal bool CanFlipUp(Mat rgba)
+    {
+        using var control = new Mat(rgba, RightControl);
+        Cv2.CvtColor(control, gray, ColorConversionCodes.RGBA2GRAY);
+        return ScoreRegion(gray, up) >= .92;
+    }
+
     private double Score(Rect box, Mat template)
     {
         using var region = new Mat(gray, box);
+        return ScoreRegion(region, template);
+    }
+
+    private double ScoreRegion(Mat region, Mat template)
+    {
         Cv2.InRange(region, new Scalar(200), new Scalar(255), glyph);
         Cv2.MatchTemplate(glyph, template, scores, TemplateMatchModes.CCoeffNormed);
         Cv2.MinMaxLoc(scores, out _, out double value);

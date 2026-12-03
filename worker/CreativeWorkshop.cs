@@ -3,7 +3,8 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<string> status, DailyProgress? progress = null)
+internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<string> status, DailyProgress? progress = null,
+    Func<DateTimeOffset>? clock = null)
     : IActivityStatus
 {
     public static IActivityStatus Create(string assets, OcrQueue ocr, Action<string> status, DailyProgress? progress = null) =>
@@ -31,7 +32,19 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
     public CaptureContext CaptureMode => roundAt != 0 ? CaptureContext.Combat : CaptureContext.Work;
     public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
     public string CompletionStatus { get; private set; } = "创意工坊单人游玩 10/10 奖励已确认。";
-    internal static DateOnly ChallengeWeek(DateTimeOffset now) => DateOnly.FromDateTime(NextWeek(now).AddDays(-7).Date);
+    public static bool IsOpen(DateTimeOffset now)
+    {
+        var local = now.ToOffset(TimeSpan.FromHours(8));
+        return local.DayOfWeek == DayOfWeek.Sunday || local.DayOfWeek == DayOfWeek.Saturday && local.Hour >= 9;
+    }
+
+    internal static DateOnly ChallengeWeek(DateTimeOffset now)
+    {
+        var day = DailyProgress.GameDay(now);
+        int sinceRefresh = ((int)day.DayOfWeek - (int)DayOfWeek.Thursday + 7) % 7;
+        // Thursday refreshes the tasks. Existing progress files identify each cycle by its Saturday.
+        return day.AddDays(2 - sinceRefresh);
+    }
 
     public static DateTimeOffset NextWeek(DateTimeOffset now)
     {
@@ -60,6 +73,13 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
             if (started.IsCompletedSuccessfully && started.Result)
                 attempts = progress?.ConfirmWorkshopAttempt(attemptWeek!.Value, lastCount) ?? Math.Max(attempts, lastCount) + 1;
             else roundAt = 0;
+        }
+        var wall = clock?.Invoke() ?? DateTimeOffset.UtcNow;
+        if (!IsOpen(wall) && (roundAt == 0 || navigation.ReadWorkshop(rgba) != WorkshopPanel.None))
+        {
+            CompletionStatus = "创意工坊挑战未开放，等到周六 09:00 再检查。";
+            completion.TrySetResult();
+            return;
         }
         if (roundAt != 0 && WorkshopCourse.RelayVisible(rgba))
         {
@@ -146,24 +166,25 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         }
 
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
-        var result = ocr.TakeConfirmed(frame, item => item.Frame == request && item.Region == "creative-workshop");
+        string region = progressRow.HasValue ? "workshop-progress" : "creative-workshop";
+        var result = ocr.TakeConfirmed(frame, item => item.Frame == request && item.Region == region);
         if (result is not null)
         {
             request = null;
             if (result.Error is { } error) throw new InvalidOperationException("读取创意工坊失败。", error);
             if (progressRow is { } row)
             {
-                if (result.Region == "workshop-progress" && ReadProgressRow(result.Words, evidence, bgra, row) is { } progressValue &&
-                    ApplyProgress(progressValue)) return;
+                if (ReadProgressRow(result.Words, evidence, bgra, row) is { } progressValue && ApplyProgress(progressValue))
+                    return;
             }
-            else if (result.Region == "creative-workshop" && Act(result.Words)) return;
+            else if (Act(result.Words)) return;
         }
         if (request is { } sent && ocr.RequestExpired(sent, now, 1400)) request = null;
         if (request is null && now >= nextRead)
         {
             bgra.CopyTo(evidence);
-            if (progressRow is { } row) ocr.Submit(frame, "workshop-progress", bgra, row);
-            else ocr.Submit(frame, "creative-workshop", bgra);
+            if (progressRow is { } row) ocr.Submit(frame, region, bgra, row);
+            else ocr.Submit(frame, region, bgra);
             request = frame;
             nextRead = now + Qpc.Milliseconds(roundAt == 0 ? 300 : 1500);
         }
@@ -270,7 +291,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
                 return true;
             }
             if (row.Count is not { } count || count == AttemptLimit) return false;
-            var week = ChallengeWeek(DateTimeOffset.UtcNow);
+            var week = ChallengeWeek(wall);
             if (attemptWeek != week)
             {
                 attemptWeek = week;
@@ -291,7 +312,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         {
             if (needProgress || returning) return Tap(new(660, 600));
             if (roundAt != 0 && now - roundAt < Qpc.Milliseconds(10_000)) return true;
-            if (attempts >= AttemptLimit || attemptWeek != ChallengeWeek(DateTimeOffset.UtcNow))
+            if (!IsOpen(wall) || attempts >= AttemptLimit || attemptWeek != ChallengeWeek(wall))
             {
                 needProgress = true;
                 roundAt = 0;
