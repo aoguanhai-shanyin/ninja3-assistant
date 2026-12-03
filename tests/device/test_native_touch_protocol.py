@@ -171,15 +171,14 @@ class NativeTouchProtocol(unittest.TestCase):
 
     def test_native_timeline_executes_multiple_frames_without_parent_renewals(self):
         captured = self.plan(4,1,[(30,380,630,10),(95,900,630,10),(160,740,630,10)])
-        starts = []
+        # Each press is timed from the captured frame. A late first press can
+        # shorten the span between presses while all three meet their deadlines.
         for i,offset in enumerate((30,95,160)):
             fields = self.wait(f'PLAN_PRESSED 4 1 {i} ').split()
             started = int(fields[4])
             self.assertGreaterEqual(started,captured+offset*1000)
             self.assertLess(started,captured+(offset+20)*1000)
-            starts.append(started)
         self.wait('PLAN_RELEASED 4 1 2 ')
-        self.assertGreater(starts[-1]-starts[0],120000)
         self.send('STOP')
         self.wait('STOPPED')
         self.assert_released()
