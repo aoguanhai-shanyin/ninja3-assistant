@@ -19,6 +19,7 @@ public sealed class FamilyAbyssFridayRoomTests
     [InlineData("family-abyss-card-prestart")]
     [InlineData("family-abyss-card-attempt-drop")]
     [InlineData("family-abyss-card-slow-frames")]
+    [InlineData("family-abyss-card-stock-exhausted")]
     public Task FridayRoomInputsMatchRecording(string scenario) =>
         ActivitySettlementReplay.Verify(scenario, Repository!, Path.Combine(Repository!, "assets"));
 

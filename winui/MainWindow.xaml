@@ -84,7 +84,7 @@
                                           SelectionChanged="Instance_SelectionChanged" />
                                 <Button x:Name="RefreshInstancesButton" Grid.Column="1" Content="刷新" Click="Scan_Click" />
                             </Grid>
-                            <TextBlock x:Name="StatusText" Text="启动助手后自动打开所选模拟器和游戏，并识别当前场景。"
+                            <TextBlock x:Name="StatusText" Text="启动助手后自动打开所选模拟器和游戏，执行已开启的任务。"
                                        Foreground="#D6DDF0" TextWrapping="Wrap" MaxLines="3" />
                             <Grid Margin="0,4,0,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -115,6 +115,7 @@
                             <SelectorBar x:Name="ActivityTabs" AutomationProperties.Name="限时活动">
                                 <SelectorBarItem x:Name="IntelligenceTab" Text="情报模拟战" />
                                 <SelectorBarItem x:Name="XumiTab" Text="须弥幻境" />
+                                <SelectorBarItem x:Name="ReverseBountyTab" Text="逆袭悬赏" AutomationProperties.AutomationId="ReverseBountyTab" />
                             </SelectorBar>
                             <Grid>
                                 <StackPanel x:Name="IntelligenceOptions" Spacing="10">
@@ -129,7 +130,13 @@
                                 <StackPanel x:Name="XumiOptions" Spacing="10" Visibility="Collapsed">
                                     <ToggleSwitch x:Name="XumiEnabledSwitch" AutomationProperties.Name="启用须弥幻境"
                                                   OffContent="关闭" OnContent="开启" />
-                                    <TextBlock Text="先手动配好方寸和大千的两支队伍，并为大千装备武器。助手从当前开放的第一重或第二重开战，结算后复查日常奖励。" Foreground="#B9C5D9" TextWrapping="Wrap" />
+                                    <TextBlock Text="请先配好方寸和大千的队伍及武器。沿用已选重数，每种试炼满 5 万分停手，第三重每种最多两局。" Foreground="#B9C5D9" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel x:Name="ReverseBountyOptions" Spacing="10" Visibility="Collapsed">
+                                    <ToggleSwitch x:Name="ReverseBountyEnabledSwitch" AutomationProperties.Name="启用逆袭悬赏"
+                                                  AutomationProperties.AutomationId="ReverseBountyEnabledSwitch" OffContent="关闭" OnContent="开启" />
+                                    <TextBlock Text="自动刷新 S 级队伍、抢队、准备与结算。有其他任务待执行时，在安全页面让出顺序。"
+                                               Foreground="#B9C5D9" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
                             <TextBlock Text="可同时开启多个活动，助手按计划依次执行。"
@@ -144,6 +151,7 @@
                                 <SelectorBarItem x:Name="MultiplayerTab" Text="多人竞速" />
                                 <SelectorBarItem x:Name="SameScreenTab" Text="同屏竞速" />
                                 <SelectorBarItem x:Name="OniTab" Text="讨伐鬼族" />
+                                <SelectorBarItem x:Name="BrawlTab" Text="忍界乱斗" />
                             </SelectorBar>
                             <Grid>
                                 <StackPanel x:Name="MultiplayerOptions" Spacing="10">
@@ -189,10 +197,22 @@
                                 <StackPanel x:Name="OniOptions" Spacing="10" Visibility="Collapsed">
                                     <ToggleSwitch x:Name="OniEnabledSwitch" AutomationProperties.Name="启用讨伐鬼族"
                                                   OffContent="关闭" OnContent="开启" />
-                                    <TextBlock Text="依次挑战 1–3 星，3 星先邀队友。配队沿用设置中的悬赏小队。"
+                                    <TextBlock Text="依次挑战 1–3 星，3 星先邀队友。"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel x:Name="BrawlOptions" Spacing="10" Visibility="Collapsed">
+                                    <ToggleSwitch x:Name="BrawlEnabledSwitch" AutomationProperties.Name="启用忍界乱斗"
+                                                  OffContent="关闭" OnContent="开启" />
+                                    <ComboBox x:Name="BrawlGoalBox" Header="停止条件" AutomationProperties.Name="忍界乱斗停止条件" SelectedIndex="0">
+                                        <ComboBoxItem Content="领满 3 个积分宝箱后停止" />
+                                        <ComboBoxItem Content="领到银箱后停止" />
+                                        <ComboBoxItem Content="不限场次" />
+                                    </ComboBox>
+                                    <TextBlock Text="自动装卡、放牌和避障。"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </Grid>
+                            <ComboBox x:Name="WeekendSquadBox" Header="周末小队" MinWidth="160" />
                             <TextBlock Text="自动识别本周开放的活动，仅运行已开启的项目。页签只用于设置。"
                                        Foreground="#91A1BC" FontSize="12" TextWrapping="Wrap" />
                         </StackPanel>
@@ -200,7 +220,12 @@
 
                     <Border Background="#172238" BorderBrush="#2D3D5B" BorderThickness="1" CornerRadius="16" Padding="24">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="家族" FontSize="21" FontWeight="SemiBold" />
+                            <ToggleSwitch x:Name="FamilyEnabledSwitch" Header="家族任务总开关"
+                                          OffContent="关闭" OnContent="开启" Toggled="FamilyEnabled_Toggled" />
+                            <TextBlock Text="关闭后不运行深渊备战、家族深渊、家族战、家族首领和家族祈福，保留各子项设置。"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                            <ContentControl x:Name="FamilyTaskOptions" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="12">
                             <ToggleSwitch x:Name="FamilyBossHelpSwitch" Header="接受族员的家族首领邀请"
                                           OffContent="关闭" OnContent="开启" />
                             <SelectorBar x:Name="FamilyTabs" AutomationProperties.Name="家族">
@@ -252,6 +277,8 @@
                                 <TextBlock Text="独立开关。只在倒计时最后 5 秒内确认无人占位时补位。"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             </StackPanel>
+                            </StackPanel>
+                            </ContentControl>
                         </StackPanel>
                     </Border>
 
@@ -273,8 +300,13 @@
                                 <CheckBox Grid.Column="1" Grid.Row="3" Content="小屋：领取碎片并续练" Tag="house" IsChecked="True" />
                                 <CheckBox x:Name="BountyTaskOption" Grid.Column="1" Grid.Row="4" Content="每日悬赏清理" Tag="bounty" IsChecked="True"
                                           Checked="BountyTask_Changed" Unchecked="BountyTask_Changed" />
-                                <CheckBox x:Name="SBountyTaskOption" Grid.Row="5" Grid.ColumnSpan="2" Content="S级悬赏：清理累计次数（最多7次）" Tag="bounty_s" IsChecked="True"
+                                <CheckBox x:Name="SBountyTaskOption" Grid.Row="5" Content="S 级悬赏：抢队清次数" Tag="bounty_s" IsChecked="True"
                                           Checked="BountyTask_Changed" Unchecked="BountyTask_Changed" />
+                                <CheckBox x:Name="OwnedBountyTaskOption" Grid.Row="5" Grid.Column="1" Tag="bounty_order"
+                                          AutomationProperties.Name="清理自己的 S 级召令悬赏" AutomationProperties.AutomationId="OwnedBountyTaskOption"
+                                          Checked="BountyTask_Changed" Unchecked="BountyTask_Changed">
+                                    <TextBlock Text="清理自己的 S 级召令悬赏" TextWrapping="Wrap" />
+                                </CheckBox>
                                 <CheckBox Grid.Row="6" Grid.ColumnSpan="2" Content="忍阶：每日任务与每周道具" Tag="rank" IsChecked="True" />
                                 <CheckBox x:Name="PetFeedTaskOption" Grid.Row="7" Content="通灵兽每日喂养" Tag="pet_feed" IsChecked="True"
                                           Checked="PetFeedTask_Changed" Unchecked="PetFeedTask_Changed" />
@@ -323,7 +355,7 @@
                                                        TextWrapping="Wrap" Foreground="#91A1BC" FontSize="12" />
                                         </StackPanel>
                                     </ContentControl>
-                                    <TextBlock Text="普通悬赏只清理所选等级，S级单独勾选。地面滑步，绳索保持不动；Boss血条出现后释放忍术并持续攻击。"
+                                    <TextBlock Text="普通悬赏只清理所选等级。S 级抢队清累计次数（最多 7 次），清理自己持有的 S 级召令需另行勾选。"
                                                TextWrapping="Wrap" Foreground="#91A1BC" FontSize="12" />
                                 </StackPanel>
                                 <CheckBox Grid.Row="10" Grid.ColumnSpan="2" Content="战令经验与奖励领取" Tag="battle_pass" IsChecked="True" />
@@ -352,7 +384,13 @@
                     <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="16" Padding="24">
                         <StackPanel Spacing="12">
-                            <TextBlock Text="采集帧率" FontSize="21" FontWeight="SemiBold" />
+                            <TextBlock Text="通用配置" FontSize="21" FontWeight="SemiBold" />
+                            <NumberBox x:Name="JoinIntervalBox" Header="抢队连点间隔（毫秒）" Minimum="20" Maximum="1000" Value="30"
+                                       SmallChange="10" SpinButtonPlacementMode="Inline" HorizontalAlignment="Left" MinWidth="188"
+                                       AutomationProperties.Name="抢队连点间隔（毫秒）" AutomationProperties.AutomationId="JoinIntervalBox" />
+                            <TextBlock Text="用于 S 级悬赏、逆袭悬赏和地区首领抢队。停止当前任务后可修改。"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                            <TextBlock Text="采集帧率" FontSize="16" FontWeight="SemiBold" Margin="0,4,0,0" />
                             <TextBlock Text="普通日常、地区首领挂机监听和进入战斗后分别使用对应的帧率。"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             <NumberBox x:Name="WorkFpsBox" Header="默认工作帧率（FPS）" Minimum="1" Maximum="60" Value="1"
@@ -366,35 +404,14 @@
                                        AutomationProperties.Name="战斗帧率（FPS）" AutomationProperties.AutomationId="CombatFpsBox" />
                             <TextBlock Text="输入 1 到 60 之间的整数。设置按实例保存，下次启动任务时生效。"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" FontSize="12" TextWrapping="Wrap" />
-                            <Button x:Name="CaptureFpsSaveButton" Content="保存采集帧率" Click="Save_Click" HorizontalAlignment="Left"
+                            <Button x:Name="CaptureFpsSaveButton" Content="保存通用配置" Click="Save_Click" HorizontalAlignment="Left"
                                     AutomationProperties.AutomationId="CaptureFpsSaveButton" />
                         </StackPanel>
                     </Border>
 
                     <Border Background="#172238" BorderBrush="#2D3D5B" BorderThickness="1" CornerRadius="16" Padding="24">
                         <StackPanel Spacing="14">
-                            <TextBlock Text="自动助手  /  场景识别" Foreground="#A5B3FF" FontSize="12" FontWeight="SemiBold" />
-                            <TextBlock Text="自动识别当前场景" FontSize="21" FontWeight="SemiBold" />
-                            <TextBlock Text="逆袭 S：刷新、抢队、准备和结算；隼白战斗：识别攻击后按板子流程躲避。" Foreground="#B9C5D9" TextWrapping="Wrap" />
-                            <StackPanel Orientation="Horizontal" Spacing="10">
-                                <TextBlock Text="抢队连点间隔" VerticalAlignment="Center" Foreground="#B9C5D9" />
-                                <NumberBox x:Name="JoinIntervalBox" Width="140" Minimum="20" Maximum="1000" Value="30"
-                                           SmallChange="10" SpinButtonPlacementMode="Inline" />
-                                <TextBlock Text="毫秒" VerticalAlignment="Center" Foreground="#B9C5D9" />
-                            </StackPanel>
-                            <TextBlock Text="每次点击后立即识别画面；停止任务后可修改。" Foreground="#91A1BC" FontSize="12" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Background="#172238" BorderBrush="#2D3D5B" BorderThickness="1" CornerRadius="16" Padding="24">
-                        <StackPanel Spacing="14">
-                            <TextBlock Text="自动场景  /  隼白" Foreground="#A5B3FF" FontSize="12" FontWeight="SemiBold" />
-                            <TextBlock Text="识别到战斗后自动执行" FontSize="21" FontWeight="SemiBold" />
-                            <TextBlock Text="正常助手识别到隼白战斗后自动进入躲避流程，无需单独启用或切换。"
-                                       Foreground="#B9C5D9" TextWrapping="Wrap" />
-                            <TextBlock Text="识别攻击后锁定板子并按流程躲避，支持四连跳、主动下降和翻绳；角色与判定范围仍需实战校准。"
-                                       Foreground="#91A1BC" FontSize="12" TextWrapping="Wrap" />
-                            <TextBlock Text="场景调试" Foreground="#A5B3FF" FontSize="12" FontWeight="SemiBold" Margin="0,6,0,0" />
+                            <TextBlock Text="场景调试" FontSize="21" FontWeight="SemiBold" />
                             <TextBlock x:Name="DebugStatusText" Text="调试仅观察当前场景，输出识别、流程步骤和日志，不发送战斗动作。最长运行 10 分钟。"
                                        Foreground="#D6DDF0" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,4,0,0">

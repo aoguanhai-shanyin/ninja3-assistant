@@ -10,6 +10,8 @@ dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release
 
 使用 `tools/build/build_assistant.ps1 -DotNet <dotnet.exe> -Python <python.exe>` 构建和验证整包。正式 Worker 位于 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。Python 构建环境用于准备本地模型及模板。WinUI 的设置使用 `settings-v2.json`，Worker 按实例保存版本化进度。
 
+Worker 从 MuMu 的已安装应用中识别 `com.pandadastudio.ninjamustdie3` 及以该包名加点为前缀的 Android 渠道包，启动和截图使用同一个实际包名，不依赖模拟器实例名称。只装一个渠道时自动选中。同一实例装了多个渠道时，请先把要使用的游戏切到前台。
+
 正式运行（`--mode run`）可通过 `--work-fps`、`--regional-watch-fps`、`--combat-fps` 指定采集帧率。三者默认分别为 1、20、60，范围为 1–60 的整数。运行指标中的 `targetCaptureHz` 是当前目标，`captureHz` 是统计窗口内实测采集频率。独立调试和离线回放保留各自的采集节奏。
 
 本地素材齐备时，`python -m tools.testing.verify_daily_worker --tasks monthly` 用匹配所选 Worker 的测试程序和模拟触控回放月签案例。省略 `--tasks` 会运行该工具已登记的日常案例。其他模块的回放命令和实测参数见[按活动调试](../docs/ACTIVITY_DEBUGGING.md)。从开发到验证、打包的步骤见[开发指南](../CONTRIBUTING.md)。
@@ -20,7 +22,7 @@ dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release
 
 ## 独立更新 C# 活动策略
 
-每个活动标识可以安装一个 DLL。同一实现支持多个标识时也可分别发布，例如普通悬赏 `bounty`、S 级 `bounty_s` 和受邀悬赏 `bounty-invite`。构建工具的帮助列出完整标识，`SOURCES` 表列出每个 DLL 包含的 C# 文件。
+每个活动标识可以安装一个 DLL。同一实现支持多个标识时也可分别发布，例如普通悬赏 `bounty`、S 级 `bounty_s` 和受邀悬赏 `bounty-invite`。构建工具的帮助列出完整标识，`SOURCES` 表列出每个 DLL 包含的 C# 文件相对于 `worker/` 的路径。源码分组见[目录规范](../docs/DIRECTORY_LAYOUT.md)。
 
 ```powershell
 python -m tools.build.build_activity --help
@@ -33,7 +35,7 @@ python -m tools.build.build_activity --all
 
 Worker 在每次创建活动时检查对应文件，校验活动标识、宿主程序集的 ModuleVersionId、依赖及 `Create` 工厂签名，再切换到新版本。已开始的战斗、停驻待恢复的任务和已提交的输入计划继续由原活动处理。独立战斗模式在下一次启动该模式时加载。坏文件或不兼容的版本会在状态日志中报告，当前进程沿用最近成功加载的版本；新进程可以使用内置版本。删除覆盖文件可在下一次创建任务时恢复内置版本。策略开始执行后的业务异常仍由任务原有重试逻辑处理。
 
-调度、帧、触控、识别模型与跨程序集的进度类型由 Worker 提供，活动可替换自己的 C# 流程和包内辅助代码。新增活动时，在 `Activities.cs` 注册标识和强类型 `Create` 工厂，将实现文件加入构建工具的 `SOURCES`，调度入口通过注册的工厂创建实例。`--all` 会比对两侧标识，并逐一编译和绑定。
+调度、帧、触控、识别模型与跨程序集的进度类型由 Worker 提供，活动可替换自己的 C# 流程和包内辅助代码。新增活动时，在 [Activities/Activities.cs](Activities/Activities.cs) 注册标识和强类型 `Create` 工厂，将实现路径加入构建工具的 `SOURCES`，调度入口通过注册的工厂创建实例。`--all` 会比对两侧标识，并逐一编译和绑定。
 
 升级 Worker 后，需对新的发布包重新编译本地覆盖。离线验证单个已编译文件可运行：
 
@@ -67,7 +69,7 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 | `rank-probe` | 用 `--image`、`--x`、`--y` 指定 S 级徽记区域。可指定 `--require-gpu` 或 `--cpu`。 |
 | `ocr-probe` | 用 C# OnnxOCR / CPU 读取 `--image`，`--assets` 指向资源目录，`--words` 输出字符位置；可通过 `--require-package-identity` 验证包标识。 |
 | `run --daily-tasks <任务>` | 串行执行指定日常。可传多个任务 ID，例如 `monthly limited house`。 |
-| `run` | 从游戏主页进入逆袭 S 级悬赏流程。 |
+| `run` | 执行显式选择的日常和活动。逆袭悬赏使用 `--reverse-bounty-enabled`，清理自有 S 级召令使用 `--daily-tasks bounty_order`，两者默认关闭。 |
 | `confirm-preset` | 在所选实例仅处理当前的默认悬赏方案确认弹窗。 |
 | `training-probe` | 从当前画面进入隼白训练所，提交并撤回一次滑步计划。传入 `--measure-combat` 可单独测量最多 90 秒的战斗采集、识别和即时按下延迟。 |
 | `bounty-board-probe` | 回放列表，输出筛选、队伍按钮和入队提示。可用 `--frames 40` 记录重复识别耗时。 |

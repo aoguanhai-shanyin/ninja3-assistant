@@ -2438,6 +2438,294 @@
       "source": "tests/fixtures/evidence/2026-11-29/ocr-static/10-workshop-detail.png crop (1124, 665, 1233, 700)"
     },
     {
+      "path": "weekend-brawl/hall-card.png",
+      "bytes": 31582,
+      "sha256": "12414637ca6550abf433542ac2e54edd316d3b5764a1c9911b3b487f854b35e8",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/hall.png crop (1009, 134, 1229, 219)"
+    },
+    {
+      "path": "weekend-brawl/intro-title.png",
+      "bytes": 76732,
+      "sha256": "3af58c34995a947b01ae90149452836cd5c294e03746b20a6eb832032be21c51",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/intro.png crop (352, 137, 708, 268)"
+    },
+    {
+      "path": "weekend-brawl/intro-enter.png",
+      "bytes": 7991,
+      "sha256": "a1b03c1e6a640407645c1ba6aa604d2eed1f1311b7f097f43414624e9614884e",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/intro.png crop (997, 612, 1143, 659)"
+    },
+    {
+      "path": "weekend-brawl/guide-first.png",
+      "bytes": 8402,
+      "sha256": "82bb4eafe7cbe2f1b63c95687e9723fc7b003f3b9b8889ba234039d35604f3bb",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/guide-1.png crop (1015, 629, 1179, 677)"
+    },
+    {
+      "path": "weekend-brawl/guide-next.png",
+      "bytes": 8174,
+      "sha256": "0ba3cd1f492c217a9469affe57609aa0a6ffed5f3692691a19452815fe0ed5e2",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/guide-2.png crop (1015, 629, 1179, 677)"
+    },
+    {
+      "path": "weekend-brawl/lobby-title.png",
+      "bytes": 35552,
+      "sha256": "8c35f2fd990ccdc1cc9601e4d2ee713bbbfca705dfccef0ef37fa37c6c39309f",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/lobby.png crop (114, 18, 346, 110)"
+    },
+    {
+      "path": "weekend-brawl/start.png",
+      "bytes": 9190,
+      "sha256": "1e96245e791e172ca3568e4e2236de30b90046a3e74ffb3cb3d6b9ffc003250d",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/lobby.png crop (991, 644, 1151, 695)"
+    },
+    {
+      "path": "weekend-brawl/queue.png",
+      "bytes": 5471,
+      "sha256": "1554893638223619f3cfb72667705384ea70e033284a3c51b625b7b8c3141114",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/queue.png crop (535, 247, 635, 277)"
+    },
+    {
+      "path": "weekend-brawl/match-title.png",
+      "bytes": 12324,
+      "sha256": "7edda3a89edaa9e4b896bf6a69b98f20dcd811c2767c0ef45ca023782e2cc7c6",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/match-confirm.png crop (550, 262, 728, 323)"
+    },
+    {
+      "path": "weekend-brawl/match-confirm.png",
+      "bytes": 6113,
+      "sha256": "3b0df5bf3fb185dbf8d7e8a74fd890aab679854d3cbce3e58308de86f4051831",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/match-confirm.png crop (594, 480, 686, 512)"
+    },
+    {
+      "path": "weekend-brawl/prepare.png",
+      "bytes": 9081,
+      "sha256": "711a86c66a08b64c331a8cd8266504bd89a646b6248a5a08c9ee8b4b90e825de",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/prepare.png crop (213, 33, 358, 65)"
+    },
+    {
+      "path": "weekend-brawl/deck.png",
+      "bytes": 5783,
+      "sha256": "07583156e48178868a58e25f8a1c77bf64a2ec1e25da147e2a0327fea39a4d92",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck.png crop (590, 458, 684, 489)"
+    },
+    {
+      "path": "weekend-brawl/jump-rabbit.png",
+      "bytes": 10335,
+      "sha256": "7685fb54da96b68622129e5bb1cf17a41c30b79429642904a43b6b8d01853403",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-185-survival/spikes-near.png crop (1039, 585, 1141, 667)"
+    },
+    {
+      "path": "weekend-brawl/track-flag.png",
+      "bytes": 2941,
+      "sha256": "5b98f8144b0b51fbf38f5a87ce5a5a7fedd866c700ca71d6d182fddc661c9616",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/battle.png crop (908, 43, 956, 76)"
+    },
+    {
+      "path": "weekend-brawl/relay-title.png",
+      "bytes": 28643,
+      "sha256": "822b022ca71ec158825791f53d61437348db88b38971e6fe4d8044e9afe0e734",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/relay.png crop (503, 46, 779, 99)"
+    },
+    {
+      "path": "weekend-brawl/relay-skip.png",
+      "bytes": 4106,
+      "sha256": "ada9bd4f12ecbff0ec14d7e10d3b193a7c1623d7f65a29cc6922da2fb0bd3074",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/relay.png crop (610, 687, 668, 716)"
+    },
+    {
+      "path": "weekend-brawl/trail-finish.png",
+      "bytes": 7082,
+      "sha256": "d305d38188012b4328eac405545e84083f405685b5dc6945d62ad5eed18e7794",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/trail.png crop (1115, 124, 1241, 196)"
+    },
+    {
+      "path": "weekend-brawl/trail-return.png",
+      "bytes": 5925,
+      "sha256": "e8f262b680406ef77db1e773751c13916cdd97c51ae85bf3f3012dbae6fed64c",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/trail.png crop (598, 646, 683, 686)"
+    },
+    {
+      "path": "weekend-brawl/battle-end.png",
+      "bytes": 7690,
+      "sha256": "c9f2b64bbf2a5da2477df574baac9da137cfa95a80adbff6216f7f7df6e50a53",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/battle-end.png crop (571, 385, 710, 425)"
+    },
+    {
+      "path": "weekend-brawl/end-continue.png",
+      "bytes": 8271,
+      "sha256": "d669f8551449936a9f4529072086ea8d10ec2612d82dc857f5eaeead62093606",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/battle-end.png crop (546, 672, 735, 707)"
+    },
+    {
+      "path": "weekend-brawl/result-points.png",
+      "bytes": 6640,
+      "sha256": "b2d0fe71a8ab94e121b888400398a8bf3a1de7f585ce7c40d444d7fcc6db8cc7",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/result.png crop (786, 547, 908, 586)"
+    },
+    {
+      "path": "weekend-brawl/result-confirm.png",
+      "bytes": 5293,
+      "sha256": "730669367c31a07ff59bc37fa5e2c719fe90ca25d36c23fd4bd7664978462e3f",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/result.png crop (1011, 633, 1124, 682)"
+    },
+    {
+      "path": "weekend-brawl/deck-timer.png",
+      "bytes": 4651,
+      "sha256": "bce514addd7c35fe36abe1c0a885b69a3213b3d95e088b52e8c9837dcb89540b",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (28, 50, 118, 76)"
+    },
+    {
+      "path": "weekend-brawl/deck-empty.png",
+      "bytes": 2229,
+      "sha256": "5488266a643f0892ad09d014fbe1242708febd1cbb7cd8b47b154ba396a0230e",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (644, 300, 683, 338)"
+    },
+    {
+      "path": "weekend-brawl/equip-card.png",
+      "bytes": 4751,
+      "sha256": "be553c03cadf75ec4d2006ed40952794406501f3d6e3af1b66a7c4b025de83e7",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/card-ghost-detail.png crop (878, 550, 968, 590)"
+    },
+    {
+      "path": "weekend-brawl/card-shield.png",
+      "bytes": 3434,
+      "sha256": "cf8c411cf929e6007cbca1242cdc1947154fb0ca03100ce198dc78972b9c6a06",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (637, 605, 707, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-ice.png",
+      "bytes": 4696,
+      "sha256": "5c7bfbefad18ddb3d0e542803ac683df2a4141425cb4b5f31c4a6884917698a9",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck.png crop (628, 605, 716, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-substitute.png",
+      "bytes": 4693,
+      "sha256": "9b36ca403be3739d2ea7724c4cc24d58884a73bbd038555bfcd098417198cf5f",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea-one-left.png crop (916, 605, 1003, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-ghost.png",
+      "bytes": 4708,
+      "sha256": "2114739deb81310933c9c55d6fb65ea15914b3df45c8235c156131b7853243dd",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (772, 605, 859, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-charge.png",
+      "bytes": 3883,
+      "sha256": "9d6e6411b7a876eaccd5f0ada3af360da81dbfc27163f16daac241f465017595",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck.png crop (776, 605, 857, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-barrage.png",
+      "bytes": 4260,
+      "sha256": "394df984e49b809f8f8c83b6ddbfd20a6946937aff8e3eb495e3a20a422a1a41",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (916, 605, 1003, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-trap.png",
+      "bytes": 4227,
+      "sha256": "e281dad854ceaf66889215f018321cc126c786e42fe56a8075de92a4938dea55",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (1059, 605, 1145, 629)"
+    },
+    {
+      "path": "weekend-brawl/card-break.png",
+      "bytes": 4285,
+      "sha256": "17d43a98a53652243a2bad6dc460f8f6603508770a1463c6b9fdc456037a2bd7",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck.png crop (916, 605, 1003, 629)"
+    },
+    {
+      "path": "weekend-brawl/shop-title.png",
+      "bytes": 14682,
+      "sha256": "03a27ee9a5735bebefe128e7e9e093dda4c138b3f30326612cb411c0e8b8735b",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/shop-ready.png crop (558, 41, 723, 86)"
+    },
+    {
+      "path": "weekend-brawl/shop-coin.png",
+      "bytes": 2823,
+      "sha256": "c8bdfbcf441ed72f6dc136f99dd049f1673191aa8f2868b87b0c50d18ec4410b",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/shop-ready.png crop (100, 4, 134, 36)"
+    },
+    {
+      "path": "weekend-brawl/shop-card-strength.png",
+      "bytes": 4294,
+      "sha256": "65f73344a72178f843b2a53c76368713a1c38508e736f9a0e317c7453bdc89c7",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/shop-ready.png crop (310, 335, 362, 387)"
+    },
+    {
+      "path": "weekend-brawl/shop-card-regeneration.png",
+      "bytes": 6910,
+      "sha256": "4dac3a01312f592c9945e7a9dbc786f1d0010156cd13cdf1b6ad368094a40f6e",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-live-185/shop-affordable.jpg crop (267, 327, 327, 387)"
+    },
+    {
+      "path": "weekend-brawl/shop-card-shield.png",
+      "bytes": 8558,
+      "sha256": "f6afe3ad848ceabf2cf66d3eeb29f1d33e0a8bfbd4def6d02734e995b64bc4bf",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (650, 539, 694, 583) scaled 1.43"
+    },
+    {
+      "path": "weekend-brawl/shop-card-ice.png",
+      "bytes": 9162,
+      "sha256": "135ef6b39a21be725c499a1351a3f191389533e63cc08e7de220b37200cfd367",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck.png crop (650, 538, 694, 582) scaled 1.43"
+    },
+    {
+      "path": "weekend-brawl/shop-card-substitute.png",
+      "bytes": 8365,
+      "sha256": "1e05511a5361811b22124498c14d591ccd6a78b373c01b072523902040aa5362",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-live-185/152-defensive-deck.png crop (744, 295, 792, 343) scaled 1.30"
+    },
+    {
+      "path": "weekend-brawl/shop-card-ghost.png",
+      "bytes": 9813,
+      "sha256": "9a61e5f96b2166b13a625a11d1d6f4775cba74ccc6dcce2eed0932afa836fec9",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/deck-sea.png crop (792, 541, 836, 585) scaled 1.43"
+    },
+    {
+      "path": "weekend-brawl/shop-card-meditation.png",
+      "bytes": 7287,
+      "sha256": "d1ae99919363e619b8d4f02731028feda3c6161ee4847891cfb1b2823cd8bce3",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/shop-ready.png crop (510, 333, 562, 385)"
+    },
+    {
+      "path": "weekend-brawl/chest-help.png",
+      "bytes": 7117,
+      "sha256": "8846d7bed0fc924cc8de3ea0fdb0c8bb68ef2e0ac8ac3aca3a5fe06e839e999c",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/chest-ready.png crop (837, 76, 937, 105)"
+    },
+    {
+      "path": "weekend-brawl/chest-title.png",
+      "bytes": 8898,
+      "sha256": "b48917e7dcb0eb0e1fce87625eb2922d771663ab437414f7af1d43b475057f3d",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/chest-help.png crop (558, 90, 723, 132)"
+    },
+    {
+      "path": "weekend-brawl/chest-silver.png",
+      "bytes": 5260,
+      "sha256": "a85d3aba26879b45c620ba1031044484315ab83bc95e8bbbffd43354f11ee4d5",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/chest-help.png crop (244, 558, 360, 595)"
+    },
+    {
+      "path": "weekend-brawl/chest-ready.png",
+      "bytes": 14551,
+      "sha256": "f19b8d23504782e226561ebe2ca6643e09ab9f81218fff8d9145d29bc8a604f1",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/chest-ready.png crop (697, 637, 787, 706)"
+    },
+    {
+      "path": "weekend-brawl/chest-reward.png",
+      "bytes": 11761,
+      "sha256": "1e274fd61ed4780e26cdfeb1f8884c6019f172258e7dff1eb976c8fe55b217e5",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/chest-reward.png crop (554, 92, 724, 131)"
+    },
+    {
+      "path": "weekend-brawl/chest-confirm.png",
+      "bytes": 4007,
+      "sha256": "665a3a15611f8d6ed89a31fc499027f2769faf4ccf6404c014b9809bc2969df0",
+      "source": "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/chest-reward.png crop (599, 626, 683, 669)"
+    },
+    {
       "path": "weekend-oni/hall-card.png",
       "bytes": 31412,
       "sha256": "893613d6d21328f4d79129e06e05811dd41b7f5b7ac9783386df01a529fc3f4d",

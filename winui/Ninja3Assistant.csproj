@@ -16,8 +16,6 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <EnableMsixTooling>false</EnableMsixTooling>
     <EnableWinAppRunSupport>false</EnableWinAppRunSupport>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
@@ -47,7 +45,7 @@
 
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
-    <Compile Include="..\worker\MuMuManager.cs" Link="MuMuManager.cs" />
+    <Compile Include="..\worker\Device\MuMuManager.cs" Link="MuMuManager.cs" />
     <Compile Include="..\assistant_host\AssistantHostProtocol.cs" Link="AssistantHostProtocol.cs" />
   </ItemGroup>
 

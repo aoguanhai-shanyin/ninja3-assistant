@@ -29,13 +29,37 @@ tools/
   diagnostics/           控制端、网络与显式实测
   testing/               核心验证与本地素材回放入口
 
-worker/                  .NET 11 Worker、游戏页面、任务、视觉与触控调度
+worker/
+  Ninja3Worker.csproj    .NET 11 Worker 工程
+  Program.cs            Worker 入口和任务装配
+  Activities/           活动注册、插件契约及各玩法的策略和专用识别
+    Abyss/              深渊备战与家族深渊
+    BossProfile/        可配置 Boss 躲避
+    Bounty/             普通、S 级、应邀及逆袭悬赏
+    Daily/              签到、商店、邮件和其他日常
+    Family/             家族首领及家族战
+    Hayabusa/           隼白战斗、板型和视觉模型
+    Intelligence/       情报模拟战
+    Regional/           地区首领
+    Weekend/            周末轮换、竞速及鬼族玩法
+    Workshop/           创意工坊
+    Xumi/               须弥幻境
+  Combat/               跨玩法的战斗和避障组件
+  Device/               MuMu SDK 连接、采集和触控设备
+  Diagnostics/          训练探针、模拟帧与截图
+  Navigation/           共用页面、菜单、组队等待及弹窗
+  Protocol/             JSON 行控制、输出及序列化
+  Runtime/              帧循环、触控调度及计时
+  Scheduling/           日常任务选择、重试与持久进度
+  Vision/               共用 OCR 和 WinML 会话
 tests/Ninja3Worker.Tests/ C# xUnit 用例与测试程序入口
   Replays/               活动、协议、帧循环的离线回放与固定输入定义
   Devices/               模拟帧源、触控设备和 SDK 会话验证
 winui/                   Windows 界面
 native_touch/            独立 C++ NinjaTouch 诊断程序及协议
 ```
+
+Worker 按职责放置源码。活动专用识别和流程放在同一玩法目录，共用组件单独归类。目录与编译后的类型名独立，现有活动 DLL 仍按宿主完整类型名和 MVID 绑定。
 
 `tests/` 下的 Python 测试按 `activities/`、`combat/`、`device/`、`runtime/`、`scheduling/`、`vision/`、`entrypoints/` 和 `tools/` 对应分组。本地固定回放证据放在 `tests/fixtures/`，保留原有相对目录结构。例如原 `data/evidence/<日期>/<活动>/` 改为 `tests/fixtures/evidence/<日期>/<活动>/`。该目录由 Git 忽略，不随源码发布。
 

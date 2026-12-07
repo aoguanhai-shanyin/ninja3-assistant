@@ -63,7 +63,12 @@ public sealed partial class MainWindow : Window
         public bool SameScreenEnabled { get; set; }
         public string SameScreenMode { get; set; } = "daily";
         public bool OniEnabled { get; set; }
+        public bool BrawlEnabled { get; set; }
+        public string BrawlMode { get; set; } = "daily";
+        public int WeekendSquad { get; set; }
         public bool XumiEnabled { get; set; }
+        public bool ReverseBountyEnabled { get; set; }
+        public bool FamilyEnabled { get; set; } = true;
         public bool AbyssEnabled { get; set; }
         public bool FamilyAbyssEnabled { get; set; }
         public bool FamilyWarEnabled { get; set; }
@@ -160,7 +165,7 @@ public sealed partial class MainWindow : Window
         WeekendTabs.SelectedItem = MultiplayerTab;
         FamilyTabs.SelectionChanged += FamilyTabs_SelectionChanged;
         FamilyTabs.SelectedItem = AbyssTab;
-        foreach (var box in new[] { BountySquadBox, AbyssSquadBox })
+        foreach (var box in new[] { BountySquadBox, AbyssSquadBox, WeekendSquadBox })
         {
             box.Items.Add("沿用当前小队");
             foreach (int number in Enumerable.Range(1, 20)) box.Items.Add($"小队 {number}");
@@ -239,13 +244,19 @@ public sealed partial class MainWindow : Window
         SameScreenEnabledSwitch.IsOn = settings.SameScreenEnabled;
         ApplyWeekendGoal(SameScreenDailyGoal, SameScreenCountGoal, SameScreenCountSlider, settings.SameScreenMode);
         OniEnabledSwitch.IsOn = settings.OniEnabled;
+        BrawlEnabledSwitch.IsOn = settings.BrawlEnabled;
+        BrawlGoalBox.SelectedIndex = settings.BrawlMode switch { "silver" => 1, "unlimited" => 2, _ => 0 };
+        WeekendSquadBox.SelectedIndex = settings.WeekendSquad is >= 0 and <= 20 ? settings.WeekendSquad : 0;
         WeekendTabs.SelectedItem = settings.WeekendActivity switch
         {
             "samescreen" => SameScreenTab,
             "oni" => OniTab,
+            "brawl" => BrawlTab,
             _ => MultiplayerTab
         };
         XumiEnabledSwitch.IsOn = settings.XumiEnabled;
+        ReverseBountyEnabledSwitch.IsOn = settings.ReverseBountyEnabled;
+        FamilyEnabledSwitch.IsOn = settings.FamilyEnabled;
         AbyssEnabledSwitch.IsOn = settings.AbyssEnabled;
         FamilyAbyssEnabledSwitch.IsOn = settings.FamilyAbyssEnabled;
         FamilyWarEnabledSwitch.IsOn = settings.FamilyWarEnabled;
@@ -318,7 +329,8 @@ public sealed partial class MainWindow : Window
             ShowMessage("采集帧率请输入 1 到 60 之间的整数。");
             return false;
         }
-        if (FamilyAbyssEnabledSwitch.IsOn && (!ValidAbyssValue(AbyssCardFloorBox) || !ValidAbyssValue(AbyssPercentValueBox)))
+        if (FamilyEnabledSwitch.IsOn && FamilyAbyssEnabledSwitch.IsOn &&
+            (!ValidAbyssValue(AbyssCardFloorBox) || !ValidAbyssValue(AbyssPercentValueBox)))
         {
             ShowMessage("请在家族深渊中输入大于零的整数层数或次数。");
             return false;
@@ -353,9 +365,14 @@ public sealed partial class MainWindow : Window
         settings.SameScreenEnabled = SameScreenEnabledSwitch.IsOn;
         settings.SameScreenMode = ReadWeekendGoal(SameScreenCountGoal, SameScreenCountSlider);
         settings.OniEnabled = OniEnabledSwitch.IsOn;
-        settings.WeekendActivity = WeekendTabs.SelectedItem == OniTab ? "oni" :
+        settings.BrawlEnabled = BrawlEnabledSwitch.IsOn;
+        settings.BrawlMode = BrawlGoalBox.SelectedIndex switch { 1 => "silver", 2 => "unlimited", _ => "daily" };
+        settings.WeekendSquad = Math.Max(0, WeekendSquadBox.SelectedIndex);
+        settings.WeekendActivity = WeekendTabs.SelectedItem == BrawlTab ? "brawl" : WeekendTabs.SelectedItem == OniTab ? "oni" :
             WeekendTabs.SelectedItem == SameScreenTab ? "samescreen" : "multiplayer";
         settings.XumiEnabled = XumiEnabledSwitch.IsOn;
+        settings.ReverseBountyEnabled = ReverseBountyEnabledSwitch.IsOn;
+        settings.FamilyEnabled = FamilyEnabledSwitch.IsOn;
         settings.AbyssEnabled = AbyssEnabledSwitch.IsOn;
         settings.FamilyAbyssEnabled = FamilyAbyssEnabledSwitch.IsOn;
         settings.FamilyWarEnabled = FamilyWarEnabledSwitch.IsOn;
@@ -682,6 +699,18 @@ public sealed partial class MainWindow : Window
             ShowMessage("请至少选择一项每日清理任务。");
             return;
         }
+        string? weekend = WeekendOptions(settings);
+        bool family = settings.FamilyEnabled;
+        string[] dailyTasks = settings.DailyEnabled
+            ? settings.DailyTasks.Where(task => family || task is not ("blessing" or "family_boss")).ToArray()
+            : [];
+        if (mode == "run" && !(dailyTasks.Length > 0 || settings.ActivityEnabled || settings.XumiEnabled ||
+            settings.ReverseBountyEnabled || family && (settings.AbyssEnabled || settings.FamilyAbyssEnabled ||
+            settings.FamilyWarEnabled || settings.FamilyWarAutoFill || settings.FamilyBossHelp) || weekend is not null))
+        {
+            ShowMessage("请先开启至少一项任务。");
+            return;
+        }
         if (!PersistSettings(settings)) return;
         string executable = WorkerExecutable;
         if (!File.Exists(executable))
@@ -731,23 +760,30 @@ public sealed partial class MainWindow : Window
                 info.ArgumentList.Add("--activity-mode");
                 info.ArgumentList.Add(settings.ActivityMode);
             }
-            if (mode == "run" && WeekendOptions(settings) is { } weekend)
+            if (mode == "run" && weekend is not null)
             {
                 info.ArgumentList.Add("--weekend-rotation");
                 info.ArgumentList.Add(weekend);
+                if (settings.WeekendSquad > 0)
+                {
+                    info.ArgumentList.Add("--weekend-squad");
+                    info.ArgumentList.Add(settings.WeekendSquad.ToString(CultureInfo.InvariantCulture));
+                }
             }
 
             if (mode == "run" && settings.XumiEnabled)
                 info.ArgumentList.Add("--xumi-enabled");
-            if (mode == "run" && settings.AbyssEnabled)
+            if (mode == "run" && settings.ReverseBountyEnabled)
+                info.ArgumentList.Add("--reverse-bounty-enabled");
+            if (mode == "run" && family && settings.AbyssEnabled)
                 info.ArgumentList.Add("--abyss-enabled");
-            if (mode == "run" && settings.FamilyWarEnabled)
+            if (mode == "run" && family && settings.FamilyWarEnabled)
                 info.ArgumentList.Add("--family-war-enabled");
-            if (mode == "run" && settings.FamilyWarAutoFill)
+            if (mode == "run" && family && settings.FamilyWarAutoFill)
                 info.ArgumentList.Add("--family-war-autofill");
-            if (mode == "run" && settings.FamilyBossHelp)
+            if (mode == "run" && family && settings.FamilyBossHelp)
                 info.ArgumentList.Add("--family-boss-help");
-            if (mode == "run" && settings.FamilyAbyssEnabled)
+            if (mode == "run" && family && settings.FamilyAbyssEnabled)
             {
                 info.ArgumentList.Add("--family-abyss-enabled");
                 info.ArgumentList.Add("--abyss-squad");
@@ -768,17 +804,17 @@ public sealed partial class MainWindow : Window
                 info.ArgumentList.Add("--abyss-percent-value");
                 info.ArgumentList.Add(settings.AbyssPercentValue.ToString(CultureInfo.InvariantCulture));
             }
-            if (mode == "run" && settings.DailyEnabled)
+            if (mode == "run" && dailyTasks.Length > 0)
             {
                 info.ArgumentList.Add("--daily-tasks");
-                foreach (string task in settings.DailyTasks) info.ArgumentList.Add(task);
-                bool regularBounty = settings.DailyTasks.Contains("bounty");
+                foreach (string task in dailyTasks) info.ArgumentList.Add(task);
+                bool regularBounty = dailyTasks.Contains("bounty");
                 if (regularBounty)
                 {
                     info.ArgumentList.Add("--bounty-grade");
                     info.ArgumentList.Add(settings.BountyGrade);
                 }
-                if (regularBounty || settings.DailyTasks.Contains("bounty_s"))
+                if (regularBounty || dailyTasks.Contains("bounty_s") || dailyTasks.Contains("bounty_order"))
                 {
                     if (!settings.BountyActiveInvite) info.ArgumentList.Add("--no-bounty-active-invite");
                     else if (!string.IsNullOrWhiteSpace(settings.BountyAltName))
@@ -788,7 +824,7 @@ public sealed partial class MainWindow : Window
                     }
                     if (!settings.BountyPassiveInvite) info.ArgumentList.Add("--no-bounty-passive-invite");
                 }
-                if (settings.DailyTasks.Contains("pet_feed"))
+                if (dailyTasks.Contains("pet_feed"))
                 {
                     info.ArgumentList.Add("--pet-feed-reward");
                     info.ArgumentList.Add(settings.PetFeedReward);
@@ -1066,11 +1102,11 @@ public sealed partial class MainWindow : Window
         WorkFpsBox.IsEnabled = RegionalWatchFpsBox.IsEnabled = CombatFpsBox.IsEnabled =
             CaptureFpsSaveButton.IsEnabled = editable;
         ActivityEnabledSwitch.IsEnabled = WeekendEnabledSwitch.IsEnabled = SameScreenEnabledSwitch.IsEnabled =
-            OniEnabledSwitch.IsEnabled = editable;
-        XumiEnabledSwitch.IsEnabled = AbyssEnabledSwitch.IsEnabled = DailyEnabledSwitch.IsEnabled = editable;
-        FamilyAbyssOptions.IsEnabled = editable;
-        FamilyWarEnabledSwitch.IsEnabled = FamilyWarFillSwitch.IsEnabled = editable;
-        FamilyBossHelpSwitch.IsEnabled = editable;
+            OniEnabledSwitch.IsEnabled = BrawlEnabledSwitch.IsEnabled = BrawlGoalBox.IsEnabled =
+            WeekendSquadBox.IsEnabled = editable;
+        XumiEnabledSwitch.IsEnabled = FamilyEnabledSwitch.IsEnabled = DailyEnabledSwitch.IsEnabled = editable;
+        FamilyTaskOptions.IsEnabled = editable && FamilyEnabledSwitch.IsOn;
+        ReverseBountyEnabledSwitch.IsEnabled = editable;
         UpdateWeekendGoalAvailability(editable);
         ActivityModeBox.IsEnabled = editable && ActivityEnabledSwitch.IsOn;
         DailyOptionsControl.IsEnabled = editable && DailyEnabledSwitch.IsOn;
@@ -1082,15 +1118,24 @@ public sealed partial class MainWindow : Window
             DailyOptionsControl.IsEnabled = DailyEnabledSwitch.IsOn && SelectedSession is { Running: false } && !_scanning;
     }
 
+    private void FamilyEnabled_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (FamilyTaskOptions is not null)
+            FamilyTaskOptions.IsEnabled = FamilyEnabledSwitch.IsOn && SelectedSession is { Running: false } && !_scanning;
+    }
+
     private void BountyTask_Changed(object sender, RoutedEventArgs e) => UpdateBountyOptions();
 
     private void UpdateBountyOptions()
     {
         bool regularBounty = BountyTaskOption?.IsChecked == true;
+        bool acceptsInvites = regularBounty || SBountyTaskOption?.IsChecked == true;
         if (BountyGradeSlider is not null)
             BountyGradeSlider.IsEnabled = regularBounty;
         if (BountyInviteOptionsControl is not null)
-            BountyInviteOptionsControl.IsEnabled = regularBounty || SBountyTaskOption?.IsChecked == true;
+            BountyInviteOptionsControl.IsEnabled = acceptsInvites || OwnedBountyTaskOption?.IsChecked == true;
+        if (BountyPassiveInviteOption is not null)
+            BountyPassiveInviteOption.IsEnabled = acceptsInvites;
     }
 
     private void PetFeedTask_Changed(object sender, RoutedEventArgs e)
@@ -1115,6 +1160,7 @@ public sealed partial class MainWindow : Window
     {
         IntelligenceOptions.Visibility = sender.SelectedItem == IntelligenceTab ? Visibility.Visible : Visibility.Collapsed;
         XumiOptions.Visibility = sender.SelectedItem == XumiTab ? Visibility.Visible : Visibility.Collapsed;
+        ReverseBountyOptions.Visibility = sender.SelectedItem == ReverseBountyTab ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void WeekendTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -1122,6 +1168,7 @@ public sealed partial class MainWindow : Window
         MultiplayerOptions.Visibility = sender.SelectedItem == MultiplayerTab ? Visibility.Visible : Visibility.Collapsed;
         SameScreenOptions.Visibility = sender.SelectedItem == SameScreenTab ? Visibility.Visible : Visibility.Collapsed;
         OniOptions.Visibility = sender.SelectedItem == OniTab ? Visibility.Visible : Visibility.Collapsed;
+        BrawlOptions.Visibility = sender.SelectedItem == BrawlTab ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void FamilyTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -1197,6 +1244,7 @@ public sealed partial class MainWindow : Window
         if (settings.WeekendEnabled) options.Add($"multiplayer={settings.WeekendMode}");
         if (settings.SameScreenEnabled) options.Add($"samescreen={settings.SameScreenMode}");
         if (settings.OniEnabled) options.Add("oni=daily");
+        if (settings.BrawlEnabled) options.Add($"brawl={settings.BrawlMode}");
         return options.Count == 0 ? null : string.Join(",", options);
     }
 

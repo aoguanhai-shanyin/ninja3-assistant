@@ -1,0 +1,11 @@
+root = true
+
+[*.cs]
+indent_style = space
+indent_size = 4
+dotnet_diagnostic.IDE0065.severity = error
+csharp_using_directive_placement = outside_namespace
+
+[winui/MainWindow.xaml.cs]
+# Keep the existing picker visible in normal builds without changing UI behavior.
+dotnet_diagnostic.WUI1001.severity = suggestion

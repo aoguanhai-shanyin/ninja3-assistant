@@ -12,7 +12,7 @@ from tools.testing.worker_replay import select_runner
 def bounty_s_115602(assets):
     manifest = json.loads((Path(__file__).parent/'fixtures/bounty_s_115602.json').read_text(encoding='utf-8'))
     directory = project_root()/'tests/fixtures'/manifest['directory']
-    command = ['verify-daily-bounty', '--rank-board-model', assets/'rank-s-board.onnx',
+    command = ['verify-daily-bounty', '--rapid', '--rank-board-model', assets/'rank-s-board.onnx',
                '--expected-taps', json.dumps(manifest['expectedTaps'])]
     errors = []
     for role, frame in manifest['frames'].items():

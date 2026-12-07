@@ -13,7 +13,7 @@ public sealed class FamilyAbyssNinjutsuTests : IDisposable
     private readonly TouchLoop touch;
     private readonly Mat frame = new(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, Scalar.All(20));
     private readonly BloodShadowLayout layout = new();
-    private readonly FamilyAbyssNinjutsu policy;
+    private readonly CharacterNinjutsu policy;
     private long sequence;
 
     public FamilyAbyssNinjutsuTests()
@@ -42,6 +42,31 @@ public sealed class FamilyAbyssNinjutsuTests : IDisposable
         Assert.False(Update(Ultimate));
         Assert.False(Update(null));
         Assert.Empty(device.Presses);
+    }
+
+    [Fact]
+    public async Task BountyKeepsItsQuotaDelayAndRearmsAfterTheReadyIconDisappears()
+    {
+        await touch.Initialized;
+        using var shared = new BattleNinjutsu(NinjutsuMode.Bounty, directory.FullName);
+        Feed(Ultimate, ago: 9950, capped: true);
+        Feed(Ultimate, ago: 15, capped: true);
+        await Task.Delay(60);
+        Assert.Empty(device.Presses);
+        Feed(Ultimate, capped: true);
+        await Observe(150, Ultimate, point => Feed(point, capped: true));
+        Assert.Equal(Ultimate, Assert.Single(device.Presses));
+        Feed(null);
+        Feed(null);
+        await Observe(150, Ultimate, point => Feed(point));
+        Assert.Equal(new[] { Ultimate, Ultimate }, device.Presses.ToArray());
+
+        void Feed(ScreenPoint? ready, int ago = 0, bool capped = false)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            stamp = stamp with { CapturedAt = stamp.CapturedAt - Qpc.Milliseconds(ago) };
+            shared.Update(new(stamp, GameScene.Battle), touch, ready, null, frame, rewardQuotaExhausted: capped);
+        }
     }
 
     [Fact]
@@ -83,11 +108,18 @@ public sealed class FamilyAbyssNinjutsuTests : IDisposable
         Assert.All(device.Presses.Skip(1), p => Assert.Equal(sword, p));
     }
 
-    [Fact]
-    public async Task PepperPressesTheUpperBranchExactlyTwiceIncludingAfterAnExpiredTouch()
+    [Theory]
+    [InlineData("Abyss")]
+    [InlineData("Bounty")]
+    [InlineData("Oni")]
+    [InlineData("Brawl")]
+    [InlineData("Race")]
+    public async Task PepperConfirmsTwoUpperChoicesThenFinishesAtThePrimaryIconOnce(string mode)
     {
         await touch.Initialized;
+        using var shared = new BattleNinjutsu(Enum.Parse<NinjutsuMode>(mode), directory.FullName, layout);
         Draw("pepper", Ultimate);
+        if (mode == "Brawl") Draw("pepper", new(64, 220)); // Adjacent style-switch artwork is never the finisher.
         await Until(() => device.DownCount == 1, Ultimate);
         var upper = new ScreenPoint(170, 254);
         Draw("pepper-upper", upper);
@@ -100,8 +132,32 @@ public sealed class FamilyAbyssNinjutsuTests : IDisposable
         await ObserveFor(300);
         Draw("pepper-upper", upper);
         await Until(() => device.DownCount >= 3);
-        await ObserveFor(550);
+        await ObserveFor(250);
         Assert.Equal(new[] { Ultimate, upper, upper }, device.Presses.ToArray());
+
+        using (var cooling = new Mat(frame, new Rect(upper.X - 16, upper.Y - 16, 32, 32)))
+            cooling.ConvertTo(cooling, cooling.Type(), .45);
+        if (mode == "Brawl")
+        {
+            using var original = new Mat(frame, new Rect(Ultimate.X - 16, Ultimate.Y - 16, 32, 32));
+            original.SetTo(Scalar.All(20));
+            await ObserveFor(270);
+            Assert.Equal(3, device.DownCount);
+            Draw("pepper", Ultimate);
+        }
+        device.ExpireOnce!.Add(Ultimate);
+        await Until(() => device.DownCount == 4);
+        await ObserveFor(550);
+        Assert.Equal(new[] { Ultimate, upper, upper, Ultimate }, device.Presses.ToArray());
+
+        void Feed(ScreenPoint? ready)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            shared.Update(new(stamp, GameScene.Battle), touch, ready, null, frame);
+        }
+
+        Task Until(Func<bool> condition, ScreenPoint? ready = null) => WaitFor(condition, ready, Feed);
+        Task ObserveFor(int ms, ScreenPoint? ready = null) => Observe(ms, ready, Feed);
     }
 
     [Fact]
@@ -174,22 +230,28 @@ public sealed class FamilyAbyssNinjutsuTests : IDisposable
         return policy.Update(new(stamp, GameScene.Battle), frame, touch, ready);
     }
 
-    private async Task ObserveFor(int milliseconds, ScreenPoint? ready = null)
+    private Task ObserveFor(int milliseconds, ScreenPoint? ready = null) =>
+        Observe(milliseconds, ready, point => Update(point));
+
+    private static async Task Observe(int milliseconds, ScreenPoint? ready, Action<ScreenPoint?> update)
     {
         var timer = Stopwatch.StartNew();
         do
         {
-            Update(ready);
+            update(ready);
             await Task.Delay(25);
         } while (timer.ElapsedMilliseconds < milliseconds);
     }
 
-    private async Task Until(Func<bool> condition, ScreenPoint? ready = null)
+    private Task Until(Func<bool> condition, ScreenPoint? ready = null) =>
+        WaitFor(condition, ready, point => Update(point));
+
+    private async Task WaitFor(Func<bool> condition, ScreenPoint? ready, Action<ScreenPoint?> update)
     {
         var timer = Stopwatch.StartNew();
         while (!condition() && timer.ElapsedMilliseconds < 3000)
         {
-            Update(ready);
+            update(ready);
             await Task.Delay(25);
         }
         Assert.True(condition(), "Expected input missing. Actual: " + string.Join(", ", device.Presses));

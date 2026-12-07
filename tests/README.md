@@ -48,7 +48,7 @@ python -m tools.testing.run_portable_tests
 
 Windows 提交验证使用 `python -m tools.testing.verify`。它编译 NinjaTouch，将 Worker 和测试程序分别发布到 `build/core-worker/`、`build/worker-tests/`，运行 xUnit、帧循环、慢输出、家族深渊调度和模拟 SDK 回归，再运行便携 Python 测试和原生输入协议模拟测试。插件检查覆盖替换、拒绝与卸载，并针对这个 Worker 编译、绑定全部活动 DLL，输出到 `build/core-activities/`。
 
-GitHub Actions 还运行 `python -m ruff check src tests tools` 和 `python -m tools.build.check_assets --tracked-only`。从准备开发环境到打包验收的步骤见[开发指南](../CONTRIBUTING.md)。
+GitHub Actions 还运行 `python -m tools.testing.lint_csharp`、`python -m ruff check src tests tools` 和 `python -m tools.build.check_assets --tracked-only`。从准备开发环境到打包验收的步骤见[开发指南](../CONTRIBUTING.md)。
 
 `python -m unittest discover -s tests -t . -q` 是本地完整回归入口。历史回放所需的截图和记录放在 `tests/fixtures/`，从旧 `data/` 恢复时保留其下的相对路径（例如 `data/evidence/...` 改为 `tests/fixtures/evidence/...`）。这些本地证据以及游戏识别模型不随公开仓库分发，也不依赖当前 `data/`。缺少证据时，不能把完整回归失败当成核心逻辑回归，也不能宣称完整套件已通过。
 
@@ -75,4 +75,4 @@ Expand-Archive -LiteralPath $pack -DestinationPath .
 python -m tools.testing.verify_daily_worker --tasks bounty_s_115602 --worker build/core-worker/Ninja3Worker.exe --assets dist/Ninja3Assistant/worker/assets
 ```
 
-成功时，`passed` 为 `true`，四次点击依次为 `(155,675)`、`(1025,155)`、`(930,400)`、`(401,307)`。旧用例 `--tasks bounty_s` 对应另一次 14:47 的录制，最后一次点击预期为 `(382,307)`，需要该批次的原始三帧。
+成功时，`passed` 为 `true`。前三次点击打开任务并进入列表，首次抢队点击 `(401,307)`。后续复用列表帧并叠加本地提示模板，验证同一队伍连续点击、解散或已开战后才刷新，以及加入成功后不再点击。旧用例 `--tasks bounty_s` 对应另一次 14:47 的录制，首次抢队预期为 `(382,307)`，需要该批次的原始三帧。

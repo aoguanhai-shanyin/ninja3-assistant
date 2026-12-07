@@ -29,13 +29,16 @@ def verify_native_aot(executable, *, require_framework_marker=True):
 
 def source_hashes(root):
     sources = set()
-    for pattern in ('worker/*.cs', 'worker/*.csproj', 'worker/*.xml', 'worker/*.LICENSE', 'winui/*.cs', 'winui/*.xaml', 'winui/*.csproj',
+    for pattern in ('worker/**/*.cs', 'worker/*.csproj', 'worker/*.xml', 'worker/**/*.LICENSE',
+                    'Directory.Build.props', 'global.json', 'winui/*.cs', 'winui/*.xaml', 'winui/*.csproj',
                     'winui/*.manifest', 'winui/Assets/*', 'assistant_host/*.cs', 'assistant_host/*.csproj', 'native_touch/*.cpp', 'native_touch/*.h',
                     'native_touch/build.cmd', 'assets/asset-manifest.json', 'assets/template-match.onnx',
                     'tools/build/build*.ps1', 'tools/build/frame_release_manifest.py',
                     'tools/build/build_intelligence_portrait_batch.py', 'src/ninja3_assistant/vision/template_match.py',
-                    'tools/models/stage_*.py', 'tools/models/batch_rank_model.py', 'tools/models/weekend_templates.json'):
-        sources.update(path for path in root.glob(pattern) if path.is_file())
+                    'tools/models/stage_*.py', 'tools/models/batch_rank_model.py', 'tools/models/weekend_templates.json',
+                    'tools/models/weekend_activity_templates.json'):
+        sources.update(path for path in root.glob(pattern) if path.is_file()
+                       and not {'bin', 'obj'}.intersection(path.relative_to(root).parts))
     return {p.relative_to(root).as_posix(): digest(p) for p in sorted(sources)}
 
 
@@ -44,6 +47,7 @@ def stage_existing_worker(installed, stage, sources):
 
     def worker_input(name):
         return name.startswith(('worker/', 'native_touch/', 'assets/', 'tools/models/')) or name in (
+            'Directory.Build.props', 'global.json',
             'tools/build/build_intelligence_portrait_batch.py', 'src/ninja3_assistant/vision/template_match.py')
 
     old = {name: value for name, value in manifest['sources'].items() if worker_input(name)}
@@ -76,9 +80,15 @@ def main():
         stage_existing_worker(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sources)
         return
     stage = Path(sys.argv[1]).resolve()
+    for profile in ('weekend-brawl-hud', 'weekend-brawl-ui', 'weekend-oni-ui'):
+        for entry in ('template-match.onnx', 'weekend-matcher.json'):
+            if not (stage / 'worker/assets' / profile / entry).is_file():
+                raise FileNotFoundError(f'{profile}/{entry}')
     for relative in ('Ninja3Assistant.exe', 'Ninja3AssistantHost.exe', 'Ninja3Assistant.pri', 'MainWindow.xbf', 'App.xbf',
                      'worker/Ninja3Worker.exe', 'worker/Ninja3Worker.dll', 'worker/coreclr.dll',
                      'worker/clrjit.dll', 'worker/Ninja3Worker.runtimeconfig.json', 'NinjaTouch.exe',
+                     'worker/assets/weekend-obstacles/spike.png', 'worker/assets/weekend-brawl/jump-rabbit.png',
+                     'worker/assets/weekend-rope/platform-grass.png', 'worker/assets/weekend-rope/platform-snow.png',
                      'worker/assets/hayabusa-boards.json', 'worker/assets/rank-s-board.onnx',
                      'worker/assets/ocr/ppocrv6-small/det.onnx', 'worker/assets/ocr/ppocrv6-small/rec.onnx',
                      'worker/assets/ocr/ppocrv6-small/characters.txt', 'worker/assets/ocr/ppocrv6-small/LICENSE',

@@ -12,44 +12,72 @@ from xml.etree import ElementTree as ET
 from ninja3_assistant.paths import project_root, published_worker
 
 ROOT = project_root()
+FAMILY_ABYSS_SOURCES = (
+    "Activities/Abyss/FamilyAbyssChallenge.cs",
+    "Activities/Abyss/FamilyAbyssTeamList.cs",
+    "Activities/Abyss/FamilyAbyssCards.cs",
+    "Activities/Abyss/FamilyAbyssCardVision.cs",
+    "Activities/Abyss/FamilyAbyssBattle.cs",
+    "Activities/Hayabusa/HayabusaWeapons.cs",
+    "Activities/Abyss/AbyssScreen.cs",
+    "Activities/Hayabusa/HayabusaRelayNinjutsu.cs",
+    "Combat/RopeBossAvoidance.cs",
+    "Activities/Xumi/XumiCrow.cs",
+)
+FAMILY_COURTYARD_SOURCE = "Activities/Family/FamilyCourtyardNavigation.cs"
 SOURCES = {
-    "family-boss": ("FamilyBoss",),
-    "family-boss-invite": ("FamilyBoss",),
-    "bounty": ("DailyBounty",),
-    "bounty_s": ("DailyBounty",),
-    "bounty-invite": ("DailyBounty",),
-    "family-abyss": ("FamilyAbyssChallenge", "FamilyAbyssTeamList", "FamilyAbyssCards", "FamilyAbyssCardVision", "FamilyAbyssBattle", "FamilyAbyssNinjutsu", "BloodShadowLayout", "HayabusaWeapons", "AbyssScreen", "HayabusaRelayNinjutsu", "RopeBossAvoidance", "XumiCrow"),
-    "family-abyss-rewards": ("FamilyAbyssChallenge", "FamilyAbyssTeamList", "FamilyAbyssCards", "FamilyAbyssCardVision", "FamilyAbyssBattle", "FamilyAbyssNinjutsu", "BloodShadowLayout", "HayabusaWeapons", "AbyssScreen", "HayabusaRelayNinjutsu", "RopeBossAvoidance", "XumiCrow"),
-    "family-war": ("FamilyWarActivity",),
-    "mail": ("MailboxRewards",),
-    "monthly": ("MonthlySignIn",),
-    "limited": ("LimitedSignIn",),
-    "blessing": ("FreeDailyAttempt",),
-    "weapon": ("FreeDailyAttempt",),
-    "curse": ("FreeDailyAttempt",),
-    "bounty_shop": ("CoinShop",),
-    "daily_shop": ("CoinShop",),
-    "house": ("HouseTraining",),
-    "friend_rice": ("FriendRice",),
-    "village": ("VillageSweep",),
-    "rank": ("RankRewards",),
-    "pet_feed": ("PetPatrol",),
-    "arena_reward": ("ArenaRewards",),
-    "landlady_quiz": ("LandladyQuiz",),
-    "abyss": ("AbyssPreparation",),
-    "xumi": ("XumiTrials", "XumiScreen", "XumiCombat", "RopeBossAvoidance", "XumiCrow", "XumiGhost"),
-    "weekend-rotation": ("WeekendRotation",),
-    "oni": ("WeekendOni", "WeekendOniPages", "WeekendOniBattle", "WeekendOniLobby"),
-    "multiplayer": ("WeekendRace", "WeekendScreen", "RaceAvoidance"),
-    "samescreen": ("WeekendRace", "WeekendScreen", "RaceAvoidance"),
-    "intelligence": ("IntelligenceActivity", "IntelligenceStrategy"),
-    "battle_pass": ("BattlePassRewards",),
-    "workshop": ("CreativeWorkshop", "WorkshopCourse"),
-    "regional_boss": ("RegionalBoss", "RegionalWatch"),
-    "boss-profile": ("BossDodgePolicy",),
-    "hayabusa": ("HayabusaTrial", "HayabusaTimedDodge", "HayabusaTeachingDodge", "HayabusaRelayNinjutsu"),
-    "reverse-bounty": ("ReverseBounty",),
-    "training-probe": ("TrainingProbe",),
+    "family-boss": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE),
+    "family-boss-invite": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE),
+    "bounty": ("Activities/Bounty/DailyBounty.cs",),
+    "bounty_s": ("Activities/Bounty/DailyBounty.cs",),
+    "bounty_order": ("Activities/Bounty/DailyBounty.cs",),
+    "bounty-invite": ("Activities/Bounty/DailyBounty.cs",),
+    "family-abyss": FAMILY_ABYSS_SOURCES,
+    "family-abyss-rewards": FAMILY_ABYSS_SOURCES,
+    "family-war": ("Activities/Family/FamilyWarActivity.cs", FAMILY_COURTYARD_SOURCE),
+    "mail": ("Activities/Daily/MailboxRewards.cs",),
+    "monthly": ("Activities/Daily/MonthlySignIn.cs",),
+    "limited": ("Activities/Daily/LimitedSignIn.cs",),
+    "blessing": ("Activities/Daily/FreeDailyAttempt.cs",),
+    "weapon": ("Activities/Daily/FreeDailyAttempt.cs",),
+    "curse": ("Activities/Daily/FreeDailyAttempt.cs",),
+    "bounty_shop": ("Activities/Daily/CoinShop.cs",),
+    "daily_shop": ("Activities/Daily/CoinShop.cs",),
+    "house": ("Activities/Daily/HouseTraining.cs",),
+    "friend_rice": ("Activities/Daily/FriendRice.cs",),
+    "village": ("Activities/Daily/VillageSweep.cs",),
+    "rank": ("Activities/Daily/RankRewards.cs",),
+    "pet_feed": ("Activities/Daily/PetPatrol.cs",),
+    "arena_reward": ("Activities/Daily/ArenaRewards.cs",),
+    "landlady_quiz": ("Activities/Daily/LandladyQuiz.cs",),
+    "abyss": ("Activities/Abyss/AbyssPreparation.cs",),
+    "xumi": (
+        "Activities/Xumi/XumiTrials.cs", "Activities/Xumi/XumiScreen.cs", "Activities/Xumi/XumiCombat.cs",
+        "Combat/RopeBossAvoidance.cs", "Activities/Xumi/XumiCrow.cs", "Activities/Xumi/XumiGhost.cs",
+    ),
+    "weekend-rotation": ("Activities/Weekend/WeekendRotation.cs",),
+    "brawl": ("Activities/Weekend/WeekendBrawl.cs", "Activities/Weekend/RaceAvoidance.cs", "Activities/Weekend/WeekendRopeTraversal.cs"),
+    "oni": (
+        "Activities/Weekend/WeekendOni.cs", "Activities/Weekend/WeekendOniPages.cs",
+        "Activities/Weekend/WeekendOniBattle.cs", "Activities/Weekend/WeekendOniLobby.cs",
+    ),
+    "multiplayer": (
+        "Activities/Weekend/WeekendRace.cs", "Activities/Weekend/WeekendScreen.cs", "Activities/Weekend/RaceAvoidance.cs",
+    ),
+    "samescreen": (
+        "Activities/Weekend/WeekendRace.cs", "Activities/Weekend/WeekendScreen.cs", "Activities/Weekend/RaceAvoidance.cs",
+    ),
+    "intelligence": ("Activities/Intelligence/IntelligenceActivity.cs", "Activities/Intelligence/IntelligenceStrategy.cs"),
+    "battle_pass": ("Activities/Daily/BattlePassRewards.cs",),
+    "workshop": ("Activities/Workshop/CreativeWorkshop.cs", "Activities/Workshop/WorkshopCourse.cs"),
+    "regional_boss": ("Activities/Regional/RegionalBoss.cs", "Activities/Regional/RegionalWatch.cs"),
+    "boss-profile": ("Activities/BossProfile/BossDodgePolicy.cs",),
+    "hayabusa": (
+        "Activities/Hayabusa/HayabusaTrial.cs", "Activities/Hayabusa/HayabusaTimedDodge.cs",
+        "Activities/Hayabusa/HayabusaTeachingDodge.cs", "Activities/Hayabusa/HayabusaRelayNinjutsu.cs",
+    ),
+    "reverse-bounty": ("Activities/Bounty/ReverseBounty.cs",),
+    "training-probe": ("Diagnostics/TrainingProbe.cs",),
 }
 
 
@@ -86,11 +114,7 @@ def write_project(project, worker, activity, abi):
         ET.SubElement(ref, "HintPath").text = str(worker.with_name(name + ".dll"))
         ET.SubElement(ref, "Private").text = "false"
     for source in SOURCES[activity]:
-        ET.SubElement(items, "Compile", Include=str(ROOT / "worker" / (source + ".cs")))
-    if activity == "family-abyss":
-        for icon in sorted((ROOT / "assets" / "abyss" / "ninjutsu").glob("*.png")):
-            ET.SubElement(items, "EmbeddedResource", Include=str(icon),
-                          LogicalName="Ninja3.Abyss.Ninjutsu." + icon.name)
+        ET.SubElement(items, "Compile", Include=str(ROOT / "worker" / source))
     ET.indent(xml)
     ET.ElementTree(xml).write(project, encoding="utf-8", xml_declaration=True)
 

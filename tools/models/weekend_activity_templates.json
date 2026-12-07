@@ -1,0 +1,30 @@
+{
+  "weekend-brawl-hud": [
+    ["frame-marker", "weekend-brawl/track-flag.png", [900, 25, 72, 58], 0.82],
+    ["battle-down", "battle-down.png", [110, 570, 170, 130], 0.84, 1],
+    ["battle-slide", "battle-slide.png", [110, 570, 170, 130], 0.83, 1],
+    ["battle-jump", "battle-jump.png", [1010, 550, 180, 150], 0.83, 1],
+    ["weekend-brawl/jump-rabbit", "weekend-brawl/jump-rabbit.png", [1010, 560, 165, 145], 0.79, 1],
+    ["weekend-brawl/rope-up", "hayabusa-right-up.png", [1010, 550, 180, 165], 0.82, 1]
+  ],
+  "weekend-brawl-ui": [
+    ["frame-marker", "weekend-brawl/track-flag.png", [900, 25, 72, 58], 0.82],
+    ["weekend-brawl/lobby-title", "weekend-brawl/lobby-title.png", [74, 0, 310, 120], 0.88, 1],
+    ["weekend-brawl/start", "weekend-brawl/start.png", [857, 595, 405, 122], 0.89, 1],
+    ["weekend-brawl/match-title", "weekend-brawl/match-title.png", [423, 200, 447, 155], 0.89, 1],
+    ["weekend-brawl/match-confirm", "weekend-brawl/match-confirm.png", [480, 409, 329, 143], 0.91, 1],
+    ["weekend-brawl/battle-end", "weekend-brawl/battle-end.png", [468, 300, 344, 152], 0.90, 1],
+    ["weekend-brawl/end-continue", "weekend-brawl/end-continue.png", [435, 610, 412, 107], 0.89, 1],
+    ["weekend-brawl/result-points", "weekend-brawl/result-points.png", [670, 469, 363, 151], 0.89, 1],
+    ["weekend-brawl/result-confirm", "weekend-brawl/result-confirm.png", [924, 604, 324, 112], 0.89, 1]
+  ],
+  "weekend-oni-ui": [
+    ["frame-marker", "weekend-oni/hall-open.png", [1164, 633, 84, 48], 0.90],
+    ["weekend-oni/hall-card", "weekend-oni/hall-card.png", [224, 120, 1056, 113], 0.91, 1],
+    ["weekend-oni/hall-open", "weekend-oni/hall-open.png", [224, 633, 1056, 48], 0.90, 1],
+    ["weekend-oni/intro", "weekend-oni/intro.png", [315, 120, 411, 169], 0.92, 1],
+    ["weekend-oni/enter", "weekend-oni/enter.png", [1000, 609, 142, 55], 0.93, 1],
+    ["weekend-oni/lobby-title", "weekend-oni/lobby-title.png", [88, 5, 321, 115], 0.92, 1],
+    ["weekend-oni/lobby-ranks", "weekend-oni/lobby-ranks.png", [1108, 113, 140, 48], 0.93, 1]
+  ]
+}

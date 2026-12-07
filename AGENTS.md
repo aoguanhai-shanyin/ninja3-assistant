@@ -11,6 +11,7 @@
 | 检查 | 命令与范围 |
 | --- | --- |
 | Python lint | `python -m ruff check src tests tools` 检查运行代码、测试和工具。 |
+| C# lint | `python -m tools.testing.lint_csharp` 构建 x64 Release 解决方案，执行编译和静态分析门控。 |
 | 公开资源 | `python -m tools.build.check_assets --tracked-only` 核对随源码分发的资源。 |
 | Windows 验证 | `python -m tools.testing.verify` 构建 Worker、C# 测试程序和 NinjaTouch，运行 xUnit、帧循环、慢输出、调度和模拟 SDK 回归，校验活动 DLL 的加载和绑定，并运行 Python 核心与原生协议测试。 |
 
@@ -30,7 +31,7 @@
 | 位置 | 用途 |
 | --- | --- |
 | `src/ninja3_assistant/` | Python 工具和历史回放库，使用绝对包导入 |
-| `worker/` | .NET 11 运行包、任务、页面模型、帧循环和 JSON 行接口 |
+| `worker/` | .NET 11 Worker 源码，活动、设备、调度、运行时等按[目录职责](docs/DIRECTORY_LAYOUT.md)分组 |
 | `winui/` | Windows 界面源码，`bin/`、`obj/` 为生成文件 |
 | `assistant_host/` | 托盘、界面重连、Worker 进程生命周期和控制通道 |
 | `native_touch/` | 独立 C++ NinjaTouch 诊断程序源码、协议文档、原生构建入口 |
@@ -56,9 +57,9 @@
 
 ## 运行架构边界
 
-- `worker/DailySequence.cs` 管理任务选择、开放时段、优先级和重试。各活动负责识别游戏结果和提交进度。
-- `worker/GameScreen.cs` 和各活动的页面对象描述场景、控件与动作。`worker/GameScreen.Navigation.cs` 集中定义日常页面的共用入口，任务通过 `screen.Find` 或 `screen.Tap` 使用具名控件。
-- `worker/FrameLoop.cs` 负责最新帧传递，`worker/TouchLoop.cs` 校验代次和期限。`worker/NativeTouchDevice.cs` 在 Worker 内直接调用 MuMu SDK，复用采集连接和 SDK 锁。
+- `worker/Scheduling/DailySequence.cs` 管理任务选择、开放时段、优先级和重试。各活动负责识别游戏结果和提交进度。
+- `worker/Navigation/GameScreen.cs` 和各活动的页面对象描述场景、控件与动作。`worker/Navigation/GameScreen.Navigation.cs` 集中定义日常页面的共用入口，任务通过 `screen.Find` 或 `screen.Tap` 使用具名控件。
+- `worker/Runtime/FrameLoop.cs` 负责最新帧传递，`worker/Runtime/TouchLoop.cs` 校验代次和期限。`worker/Device/NativeTouchDevice.cs` 在 Worker 内直接调用 MuMu SDK，复用采集连接和 SDK 锁。
 - 连续移动可以提前提交最多 3 秒；新帧可修改或撤回。暂停、停止和场景退出必须释放手指、取消剩余计划，旧帧不能恢复已撤回动作。
 - 异常保留未完成状态，交给 Plan 重试；不能把异常当任务完成，或直接结束全部任务。
 - 日常只看进度、领取状态和完整滚动扫描结果，不依赖固定任务类型。三项均确认领取才结束；有未完成项就继续打，结算后复查。
@@ -77,7 +78,7 @@
 | 须弥幻境的入口、编队、装备与日常进度 | 局部模板与 OnnxOCR，战斗复用实时内核 |
 | 答题、商品名称、活动文字和“游戏有更新”的重启提示 | C# OnnxOCR（PP-OCRv6 small），按任务规则校验识别结果 |
 
-- 正式 Worker 的 ONNX 会话统一通过 `worker/WinMlSession.cs` 创建。GPU 目前经由 Windows ML 加载已安装的 TensorRT RTX 提供程序。只在调用方明确允许的场景使用 CPU，离线回放可显式选 CPU。
+- 正式 Worker 的 ONNX 会话统一通过 `worker/Vision/WinMlSession.cs` 创建。GPU 目前经由 Windows ML 加载已安装的 TensorRT RTX 提供程序。只在调用方明确允许的场景使用 CPU，离线回放可显式选 CPU。
 - OnnxOCR 明确使用 CPU；首次加载和预热在启动帧循环前完成。日常 OCR 空闲 20 秒后释放会话，下一次加载和预热在 OCR 后台线程完成，不阻塞帧循环。GPU 的小图及缓存重载正确性未通过，不能直接启用。OCR 模型与字典位于 `assets/ocr/ppocrv6-small/`，通过 `python -m tools.models.stage_ocr_models` 准备。
 - 批量识别或高频战斗检测适合评估 WinML。新增模型前用相同实测帧对照识别结果、首次加载和稳定运行耗时，确认对实际流程有收益。耗时的加载和预热应避开实时帧循环。
 - 查找入口、滚动方向、购买确认、领取判断、维护和重试由任务流程处理。根据截图和日志修复状态判断与退出条件。

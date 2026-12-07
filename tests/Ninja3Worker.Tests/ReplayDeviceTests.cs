@@ -3,6 +3,11 @@ using Xunit;
 
 namespace Ninja3Worker;
 
+// This replay uses the real 15 ms touch dispatch window. Keep other test collections out of its timing.
+[CollectionDefinition(nameof(ReplayDeviceTiming), DisableParallelization = true)]
+public sealed class ReplayDeviceTiming;
+
+[Collection(nameof(ReplayDeviceTiming))]
 public sealed class ReplayDeviceTests
 {
     [Fact]

@@ -4,9 +4,9 @@
 
 C# xUnit 用例和离线活动回放位于 [Ninja3Worker.Tests](../tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj)。该工程直接引用 Worker，向策略提供模拟画面和触控设备。测试程序单独发布到 `build/worker-tests/`。运行命令和素材范围见[测试说明](../tests/README.md)。
 
-活动构造工厂在 [Activities.cs](../worker/Activities.cs) 注册。每个活动的可选本地 DLL 使用独立的可回收加载上下文，共享宿主中的页面、帧、输入和进度类型。加载仅发生在创建任务的边界，当前任务和挂起的任务都保留原实例。构建与校验命令见 [Worker 说明](../worker/README.md#独立更新-c-活动策略)。
+活动构造工厂在 [Activities.cs](../worker/Activities/Activities.cs) 注册。每个活动的可选本地 DLL 使用独立的可回收加载上下文，共享宿主中的页面、帧、输入和进度类型。加载仅发生在创建任务的边界，当前任务和挂起的任务都保留原实例。构建与校验命令见 [Worker 说明](../worker/README.md#独立更新-c-活动策略)。
 
-`DailySequence` 选择下一项可执行任务，各任务根据新画面判断进度和结果。策略通过 `screen.Find(GameControl.OpenDuelArena)` 查询决斗场入口，通过 `screen.Tap(GameControl.OpenHouse, touch)` 进入小屋。编队、选牌等业务状态由各活动的页面模型读取。日常共用入口的场景条件和位置见 [GameScreen.Navigation.cs](../worker/GameScreen.Navigation.cs)。
+`DailySequence` 选择下一项可执行任务，各任务根据新画面判断进度和结果。策略通过 `screen.Find(GameControl.OpenDuelArena)` 查询决斗场入口，通过 `screen.Tap(GameControl.OpenHouse, touch)` 进入小屋。编队、选牌等业务状态由各活动的页面模型读取。日常共用入口的场景条件和位置见 [GameScreen.Navigation.cs](../worker/Navigation/GameScreen.Navigation.cs)。
 
 地区首领使用同一帧循环，排在所有其他已启用任务之后；其他任务等待重试时也不会提前开始。地区聊天由 `RegionalWatch` 按金色轮廓定位，再用 MuMu 原始帧裁出的整块加入按钮和首领关卡标题图片确认同一卡片。不使用 OCR，不按 Boss 头像筛选。按逆袭 S 的抢队间隔优先点击最新的可加入招募，满员时继续尝试，新卡出现时在下一个可点击帧切换。识别到「加入多人战房间失败」、解散、关闭或已经开战的画面提示后，撤销余下的点击并跳过该条招募。聊天消失后立即恢复房间、配队和战斗识别。配队复用悬赏方案，战斗复用忍币带移动、忍术和武器控制；有新任务可执行时，在安全页面退出并让出，战斗先结算。成功结算立即按模拟器实例保存并去重，每个任务日最多10次，失败或中断不计，沿用北京时间05:00日界。
 
@@ -17,6 +17,8 @@ C# xUnit 用例和离线活动回放位于 [Ninja3Worker.Tests](../tests/Ninja3W
 文字识别由 C# `OnnxOcr` 执行 PP-OCRv6 small 的检测、透视裁剪、批量识别和 CTC 解码。模型经 `WinMlSession` 显式使用 CPU，避免此前小图在 TensorRT RTX 上的数值异常。`OcrQueue` 在帧循环开始前加载和预热模型，保留容量为 1 的最新请求队列；结果仍须通过代次、新帧和任务页面条件确认。字符位置由 CTC 时间步映射回原图，供日期、费用和按钮定位使用。模型及字典随发布包放在 `worker/assets/ocr/ppocrv6-small/`，不需要 Python OCR 进程或系统 OCR 语言包。
 
 ## 历史 Python 实现与回放工具
+
+日常调度以同一实例单一输入控制者为前提。到期时间和失败退避由调度器判断；收到交接请求的长活动继续完成已开始的战斗和结算，在活动确认可退出时停止开启下一局。回到安全页面并切换触控代次后，调度器启动到期任务。被让出的策略保留实例和进度，到期任务处理后继续。短任务沿用正常完成边界；长任务统一用 `AddLongRunning` 注册，缺少安全交接契约的策略不启动。周末轮换也对实际加载的子活动执行同一检查。定时检查失败保留原到期时间，退避期间允许其他工作继续，不把失败当完成。
 
 旧版曾由 WinUI 启动 Python Worker。历史实现中的 Plan 管理任务、进度、重试和优先级，Scheduler 按优先级串行调度，各任务各自实现 `run`。以下模块及行为记录供维护素材、对照算法和诊断工具时查阅。
 

@@ -55,6 +55,29 @@ internal static partial class ActivitySettlementReplay
         public void Decide(FrameStamp stamp, TouchLoop touch) { }
         public void Dispose() { }
     }
+
+    private sealed class BrawlCastFrames(byte[] queued, byte[] ready, byte[] spent, MockTouch touch, ScreenPoint button) : IFrameSource
+    {
+        private int frames;
+        public void Capture(Span<byte> pixels)
+        {
+            byte[] current = ++frames <= 12 ? queued : touch.Presses.Count(point => NearNinjutsu(point, button)) >= 2 ? spent : ready;
+            current.AsSpan().CopyTo(pixels);
+        }
+    }
+
+    private static bool NearNinjutsu(ScreenPoint point, ScreenPoint button) =>
+        Math.Abs(point.X - button.X) <= 10 && Math.Abs(point.Y - button.Y) <= 10;
+
+    private sealed class BrawlRopeFrames(byte[] queued, byte[] above, byte[] below, byte[] ground, MockTouch touch) : IFrameSource
+    {
+        private int frames;
+        public void Capture(Span<byte> pixels)
+        {
+            int hops = touch.Presses.Count(point => point == new ScreenPoint(1090, 630));
+            (++frames <= 12 ? queued : hops == 0 ? above : hops == 1 ? below : ground).AsSpan().CopyTo(pixels);
+        }
+    }
     public static async Task<object> Verify(string activity, string repository, string assets)
     {
         const string runs = "tests/fixtures/runtime/intelligence-simulation/runs/";
@@ -64,8 +87,89 @@ internal static partial class ActivitySettlementReplay
         const string abyss = "tests/fixtures/experiments/abyss/2026-11-20/";
         const string cards = "tests/fixtures/evidence/2026-12-02/185-family-cards/";
         await using var ocr = new OcrQueue(assets);
+        bool brawlFlow = activity is "weekend-brawl" or "weekend-brawl-rope" or "weekend-brawl-ninjutsu" or
+            "weekend-brawl-ninjutsu-wallet" or
+            "weekend-brawl-goals" or "weekend-brawl-card-equip" or "weekend-brawl-shop" or "weekend-brawl-shop-insufficient" or
+            "weekend-brawl-shop-repeat";
+        bool oniFlow = activity is "weekend-oni-entry" or "weekend-oni-combat" or "weekend-oni-reward-priority" or "weekend-oni-onnx";
+        using var weekendModels = brawlFlow && Directory.Exists(Path.Combine(assets, "weekend-brawl-hud"))
+            ? await WeekendActivityModels.Open(assets, "brawl")
+            : oniFlow && Directory.Exists(Path.Combine(assets, "weekend-oni-ui"))
+                ? await WeekendActivityModels.Open(assets, "oni") : null;
         switch (activity)
         {
+            case "brawl-other-task-recovery":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var navigation = new TaskMenuNavigation(assets, ocr);
+                using var daily = new DailySequence(messages.Enqueue, navigation: navigation);
+                bool started = false;
+                daily.Add("深渊备战", () =>
+                {
+                    if (started) throw new InvalidOperationException("The interrupted task started twice.");
+                    started = true;
+                    var policy = new CompletedWeekendProbe();
+                    return new(policy, policy, Task.CompletedTask, () => { });
+                });
+                var replay = await Run(daily, daily.Completion, [
+                    new(frames + "trail.png", 640, 666, 20), new(frames + "result-cave.png", 1067, 657, 32),
+                    new(frames + "chest-help.png", 650, 24), new(frames + "lobby.png", 50, 45),
+                    new(frames + "intro.png", 65, 55), new(frames + "hall.png", 65, 50, 20),
+                    new(SquadHome)], true);
+                if (!started || messages.Any(line => line.Contains("超时") || line.Contains("结算")))
+                    throw new InvalidOperationException("A different task must resume without counting the escaped battle.");
+                using var activeNavigation = new TaskMenuNavigation(assets, ocr);
+                var wait = new NavigationHold(activeNavigation, TaskMenuDestination.Abyss);
+                var active = await Run(wait, wait.Completion, [new(frames + "battle.png")], true);
+                return new { verified = true, replay, noBlindExitDuringBattle = active };
+            }
+            case "brawl-rotate-recovery":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                bool started = false;
+                using var rotation = new WeekendRotation(assets, ocr,
+                    WeekendRotation.ParseOptions("brawl=unlimited"), (id, goal) =>
+                    {
+                        if (id != "brawl" || goal != "unlimited") throw new InvalidOperationException("The configured goal changed.");
+                        started = true;
+                        var policy = new CompletedWeekendProbe();
+                        return Task.FromResult(new DailySequence.Entry(policy, policy, Task.CompletedTask, () => { }));
+                    }, _ => { }, () => new(2026, 12, 5, 12, 0, 0, TimeSpan.FromHours(8)));
+                var replay = await Run(rotation, rotation.Completion, [
+                    new(frames + "trail.png", 640, 666, 20), new(frames + "result.png", 1090, 659, 30),
+                    new(frames + "lobby.png")], true);
+                if (!started) throw new InvalidOperationException("The rotation did not resume the configured Brawl run.");
+                return new { verified = true, replay };
+            }
+            case "family-ss-plus-invite":
+            {
+                const string invite = "tests/fixtures/evidence/2026-12-06/invite-navigation/family-ss-plus-composed.png";
+                var explicitGrade = await Check(null, "最高 S");
+                var unreadableTitle = await Check(image =>
+                    Cv2.Rectangle(image, new Rect(545, 191, 245, 40), new Scalar(16, 29, 45), -1), "未能确认队伍邀请");
+                return new { verified = true, explicitGrade, unreadableTitle };
+
+                async Task<object> Check(Action<Mat>? compose, string expected)
+                {
+                    var messages = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                    bool started = false;
+                    using var navigation = new TaskMenuNavigation(assets, ocr,
+                        _ => throw new InvalidOperationException("Unsupported invitations must not be accepted."), messages.Enqueue);
+                    using var daily = new DailySequence(messages.Enqueue, navigation: navigation);
+                    daily.Add("测试日常", () =>
+                    {
+                        started = true;
+                        var policy = new CompletedWeekendProbe();
+                        return new(policy, policy, Task.CompletedTask, () => { });
+                    });
+                    var replay = await Run(daily, daily.Completion,
+                        [new(invite, 468, 525, 15, Compose: compose), new(SquadHome)], true);
+                    if (!started || !messages.Any(message => message.Contains(expected)))
+                        throw new InvalidOperationException("The unsupported family invitation did not release the next task.");
+                    return replay;
+                }
+            }
             case "multi-open-menu-recovery":
             {
                 const string root = "tests/fixtures/evidence/2026-11-28/multi-open/";
@@ -299,6 +403,498 @@ internal static partial class ActivitySettlementReplay
                     throw new InvalidOperationException("同屏竞速没有匹配独立的目标。");
                 return new { verified = true, traces, sameScreenTitle = "synthetic" };
             }
+            case "weekend-brawl-advance-wait":
+            case "weekend-brawl-advance-timeout":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                const string scenery = "tests/fixtures/evidence/2026-12-06/brawl-advance-recovery/185-after-advance-no-hud.png";
+                var notices = new List<string>();
+                var matches = new WeekendMatchProgress();
+                var device = new MockTouch();
+                using var touch = new TouchLoop(device);
+                await touch.Initialized;
+                long offset = 0, sequence = 0;
+                int finished = 0;
+                using var brawl = new WeekendBrawl(assets, ocr, "1", matches, notices.Add, () => finished++,
+                    () => new(2026, 12, 6, 11, 50, 0, TimeSpan.FromHours(8)), progressClock: () => Qpc.Now + offset);
+                await Feed(frames + "result.png", () => device.UpCount == 1);
+                offset = Qpc.Milliseconds(125_000);
+                await Feed(scenery, () => false, hold: true);
+                if (device.DownCount != 1 || finished != 0 || brawl.Completion.IsCompleted ||
+                    !notices.Any(message => message.Contains("等待下一战场或大厅", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("晋级过场不得盲点、提前结算或重开活动。");
+                if (activity == "weekend-brawl-advance-timeout")
+                {
+                    offset = Qpc.Milliseconds(361_000);
+                    try { await Feed(scenery, () => false, hold: true); }
+                    catch (TimeoutException ex) when (ex.Message.Contains("未确认下一战场", StringComparison.Ordinal))
+                    {
+                        return new { verified = true, activity, matches = matches.Completed };
+                    }
+                    throw new InvalidOperationException("晋级过场必须有等待上限。");
+                }
+                offset = Qpc.Milliseconds(318_000);
+                await Feed(frames + "match-confirm.png", () => device.UpCount == 2);
+                await Feed(frames + "result-cave.png", () => device.UpCount == 3);
+                await Feed(frames + "lobby.png", () => brawl.Completion.IsCompleted);
+                if (finished != 1 || matches.Completed != 1 ||
+                    !notices.Any(message => message.Contains("宝箱积分 +29", StringComparison.Ordinal)) ||
+                    !notices.Any(message => message.Contains("宝箱积分 +28", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("两轮积分应分别确认，回到大厅才计为一场。");
+                return new { verified = true, activity, matches = matches.Completed };
+
+                async Task Feed(string file, Func<bool> done, bool hold = false)
+                {
+                    using var image = Cv2.ImRead(Path.Combine(repository, file));
+                    byte[] pixels = SimulationReplay.ToCapture(image);
+                    long until = Qpc.Now + Qpc.Milliseconds(hold ? 300 : 6_000);
+                    while (!done() && Qpc.Now < until)
+                    {
+                        if (!touch.TryStamp(++sequence, out var stamp)) throw new InvalidOperationException("Replay paused.");
+                        brawl.Recognize(stamp, pixels);
+                        brawl.Decide(stamp, touch);
+                        await Task.Delay(30);
+                    }
+                    if (!hold && !done()) throw new InvalidOperationException($"Replay stopped at {file}.");
+                }
+            }
+            case "weekend-brawl":
+            case "weekend-brawl-archive":
+            {
+                bool currentBrawl = activity == "weekend-brawl";
+                string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152" + (currentBrawl ? "-live/" : "/");
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                var matches = new WeekendMatchProgress();
+                int finished = 0;
+                using var brawl = new WeekendBrawl(assets, ocr, currentBrawl ? "2" : "1", matches, notices.Enqueue,
+                    () => Interlocked.Increment(ref finished),
+                    () => new(2026, 12, 5, 9, 5, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                ReplayStep[] clips = currentBrawl ? [
+                    new(frames + "hall.png", 1119, 390, 20),
+                    new(frames + "guide-1.png", 1097, 653, 24),
+                    new(frames + "guide-2.png", 1097, 653, 24),
+                    new(frames + "intro.png", 1070, 635, 24),
+                    new(frames + "lobby.png", 887, 90, 24),
+                    new(frames + "chest-help.png", 650, 24, 28, WaitSeconds: 5),
+                    new(frames + "lobby.png", 1071, 669, 24),
+                    new(frames + "match-confirm.png", 640, 496, 24),
+                    new(frames + "relay.png", 639, 701, 24),
+                    new(frames + "trail.png", 640, 666, 24),
+                    new(frames + "battle-end.png", 641, 689, 25),
+                    new(frames + "result.png", 1067, 657, 30),
+                    new(frames + "lobby.png", 887, 90, 24),
+                    new(frames + "chest-help.png", 650, 24, 28, WaitSeconds: 5),
+                    new(frames + "lobby.png", 1071, 669, 24),
+                    new(frames + "match-confirm.png", 640, 496, 24),
+                    new(frames + "trail.png", 640, 666, 24),
+                    new(frames + "battle-end-overlay.png", 641, 689, 25),
+                    new(frames + "result-cave.png", 1067, 657, 30),
+                    new(frames + "lobby.png")] : [
+                    new(frames + "lobby.png", 1045, 671, 24),
+                    new(frames + "match-confirm.png", 642, 499, 24),
+                    new(frames + "battle-end.png", 641, 689, 25),
+                    new(frames + "result.png", 1090, 659, 30),
+                    new(frames + "lobby.png")];
+                int expected = currentBrawl ? 2 : 1;
+                return await Run(brawl, brawl.Completion, clips, true,
+                    () => Volatile.Read(ref finished) == expected && matches.Completed == expected &&
+                        (currentBrawl ? notices.Any(line => line.Contains("宝箱积分 +29")) &&
+                            notices.Any(line => line.Contains("宝箱积分 +28")) && notices.Any(line => line.Contains("积分宝箱 3/3，银箱 0/1")) :
+                            notices.Any(line => line.Contains("宝箱积分 +41"))));
+            }
+            case "weekend-brawl-ninjutsu":
+            case "weekend-brawl-ninjutsu-wallet":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-185-survival/";
+                using var sealedBgr = Cv2.ImRead(Path.Combine(repository, frames + "ninjutsu-sealed.png"));
+                using var sealedRgba = new Mat();
+                Cv2.CvtColor(sealedBgr, sealedRgba, ColorConversionCodes.BGR2RGBA);
+                if (WeekendBrawl.ReadNinjutsu(sealedRgba) is not null)
+                    throw new InvalidOperationException("Brawl tried to tap a sealed ninjutsu.");
+                var casts = new List<ScreenPoint>();
+                bool wallet = activity == "weekend-brawl-ninjutsu-wallet";
+                if (wallet)
+                    foreach (string file in new[] { "wallet-ring-cooling.jpg", "wallet-ring-partial.jpg", "spikes-near.png" })
+                    {
+                        using var blocked = Cv2.ImRead(Path.Combine(repository, frames + file));
+                        using var pixels = blocked.CvtColor(ColorConversionCodes.BGR2RGBA);
+                        if (WeekendBrawl.ReadNinjutsu(pixels) is not null)
+                            throw new InvalidOperationException($"A partly charged blue icon was treated as full in {file}.");
+                    }
+                foreach (var (file, button) in wallet ? new[] { ("wallet-ring-ready.jpg", new ScreenPoint(64, 68)) } :
+                    new[] { ("ninjutsu-lower.png", new ScreenPoint(64, 362)),
+                        ("../weekend-brawl-live-185/feather-follow-up.jpg", new ScreenPoint(84, 382)) })
+                {
+                    var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                    using var policy = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
+                        () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    var device = new MockTouch();
+                    using var touch = new TouchLoop(device);
+                    using var loop = new FrameLoop(new BrawlCastFrames(Pixels("../weekend-brawl-152-live/queue.png"),
+                        Pixels(file), Pixels("ninjutsu-spent.png"), device, button), policy, touch);
+                    var deadline = DateTime.UtcNow.AddSeconds(4);
+                    while (!notices.Any(line => line.Contains("忍术图标已消耗")) && loop.Fault is null && DateTime.UtcNow < deadline)
+                        await Task.Delay(20);
+                    await touch.Pause();
+                    var leftSide = device.Presses.Where(point => point.X < 150).ToArray();
+                    if (loop.Fault is not null || touch.Fault is not null || leftSide.Length != 2 ||
+                        !leftSide.All(point => NearNinjutsu(point, button)) ||
+                        !notices.Any(line => line.Contains("忍术图标已消耗")))
+                        throw new InvalidOperationException($"Brawl {file}: expected only {button}, got {string.Join(", ", leftSide)}. {string.Join(" ", notices)}",
+                            loop.Fault ?? touch.Fault);
+                    casts.Add(button);
+                }
+                return new { verified = true, activity, casts, sealedSkipped = true };
+
+                byte[] Pixels(string file)
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(repository, frames + file));
+                    if (bgr.Width != FrameLoop.Width || bgr.Height != FrameLoop.Height) throw new InvalidDataException(file);
+                    using var rgba = new Mat();
+                    Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
+                    Cv2.Flip(rgba, rgba, FlipMode.X);
+                    byte[] pixels = new byte[FrameLoop.BufferSize];
+                    System.Runtime.InteropServices.Marshal.Copy(rgba.Data, pixels, 0, pixels.Length);
+                    return pixels;
+                }
+            }
+            case "weekend-brawl-rope":
+            {
+                const string ropeFrames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-185-rope/";
+                using var above = Load(ropeFrames + "above.png");
+                using var below = Load(ropeFrames + "below.png");
+                using var ground = Load(ropeFrames + "ground.png");
+                using var gray = new Mat();
+                foreach (var (image, isRope) in new[] { (above, true), (below, true), (ground, false) })
+                {
+                    Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
+                    if (WeekendRopeTraversal.HasRope(gray) != isRope)
+                        throw new InvalidOperationException($"Rope geometry mismatch, expected rope={isRope}.");
+                }
+
+                var device = new MockTouch();
+                using var touch = new TouchLoop(device);
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
+                    () => new(2026, 12, 5, 12, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                using var queue = Load("tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/queue.png");
+                using var loop = new FrameLoop(new BrawlRopeFrames(Pixels(queue), Pixels(above), Pixels(below), Pixels(ground), device), brawl, touch);
+                var deadline = DateTime.UtcNow.AddSeconds(5);
+                while (!device.Presses.Any(IsDown) && loop.Fault is null && touch.Fault is null && DateTime.UtcNow < deadline)
+                    await Task.Delay(20);
+                await touch.Pause();
+                ScreenPoint[] controls = device.Presses.Where(point => IsDown(point) || point == new ScreenPoint(1090, 630)).ToArray();
+                int firstDown = Array.FindIndex(controls, IsDown);
+                if (firstDown < 2 || loop.Fault is not null || touch.Fault is not null)
+                    throw new InvalidOperationException($"Ground slide started before both rope hops, or never resumed: {string.Join(", ", controls)}. {string.Join(" ", notices)}",
+                        loop.Fault ?? touch.Fault);
+
+                using var traverse = new WeekendRopeTraversal(assets);
+                Cv2.CvtColor(below, gray, ColorConversionCodes.BGR2GRAY);
+                ScreenPoint player = new(372, 420);
+                if (traverse.HasUpperPlatform(gray, player))
+                    throw new InvalidOperationException("An empty rope was mistaken for an overhead platform.");
+                using var platform = Cv2.ImRead(Path.Combine(assets, "weekend-rope", "platform-grass.png"), ImreadModes.Grayscale);
+                if (platform.Empty()) throw new InvalidDataException("platform-grass.png");
+                using var ledge = new Mat(gray, new Rect(409, 325, platform.Width, platform.Height));
+                platform.CopyTo(ledge);
+                if (!traverse.HasUpperPlatform(gray, player))
+                    throw new InvalidOperationException("The recorded overhead platform was missed.");
+                var pairDevice = new MockTouch();
+                using var pairTouch = new TouchLoop(pairDevice);
+                if (!pairTouch.TryStamp(1, out var stamp) || !traverse.Hop(stamp, gray, player, pairTouch, Qpc.Now))
+                    throw new InvalidOperationException("The platform hop was not submitted.");
+                var pairDeadline = DateTime.UtcNow.AddSeconds(2);
+                while (pairDevice.DownCount < 2 && pairTouch.Fault is null && DateTime.UtcNow < pairDeadline)
+                    await Task.Delay(15);
+                await pairTouch.Pause();
+                if (!pairDevice.Presses.SequenceEqual(new ScreenPoint[] { new(1090, 630), new(1090, 630) }))
+                    throw new InvalidOperationException("The overhead platform needs two up presses and no down press.", pairTouch.Fault);
+                return new { verified = true, activity, hopsBeforeSlide = firstDown, platformPresses = pairDevice.DownCount };
+
+                static bool IsDown(ScreenPoint point) => point.X == 190 && point.Y >= 600;
+
+                Mat Load(string file)
+                {
+                    var frame = Cv2.ImRead(Path.Combine(repository, file));
+                    if (frame.Width == 1280 && frame.Height == 720) return frame;
+                    frame.Dispose();
+                    throw new InvalidDataException(file);
+                }
+
+                static byte[] Pixels(Mat image)
+                {
+                    using var rgba = new Mat();
+                    Cv2.CvtColor(image, rgba, ColorConversionCodes.BGR2RGBA);
+                    Cv2.Flip(rgba, rgba, FlipMode.X);
+                    byte[] pixels = new byte[FrameLoop.BufferSize];
+                    System.Runtime.InteropServices.Marshal.Copy(rgba.Data, pixels, 0, pixels.Length);
+                    return pixels;
+                }
+            }
+            case "weekend-brawl-sea-spikes":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-185-sea/";
+                using var avoidance = new RaceAvoidance(brawl: true);
+                using var far = Load("coral-far.png");
+                using var near = Load("coral-near.png");
+                using var flat = Load("flying-cards.png");
+                if (avoidance.FindSeaSpike(far, 517) is not { X: >= 780 and <= 805 } ||
+                    avoidance.FindSeaSpike(near, 517) is not { X: >= 580 and <= 610 } ||
+                    avoidance.FindSeaSpike(flat, 517) is not null)
+                    throw new InvalidOperationException("Sea coral spike was missed or a flying card was mistaken for ground coral.");
+                long at = Qpc.Now;
+                _ = avoidance.Dodge(far, [], at);
+                _ = avoidance.Dodge(far, [], at + Qpc.Milliseconds(34));
+                _ = avoidance.Dodge(near, [], at + Qpc.Milliseconds(68));
+                var dodge = avoidance.Dodge(near, [], at + Qpc.Milliseconds(102));
+                if (dodge != new ScreenPoint(1090, 630) || avoidance.LastDodge != "spike")
+                    throw new InvalidOperationException($"Sea coral failed to trigger the jump: {dodge}, {avoidance.LastDodge}.");
+                return new { verified = true, activity, dodge };
+
+                Mat Load(string file)
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(repository, frames + file));
+                    if (bgr.Width != 1280 || bgr.Height != 720) throw new InvalidDataException(file);
+                    var rgba = new Mat();
+                    Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
+                    return rgba;
+                }
+            }
+            case "weekend-brawl-fast-pit":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-185-pit/";
+                using var avoidance = new RaceAvoidance(brawl: true);
+                long now = Qpc.Now;
+                var actions = new List<string>();
+                int index = 0;
+                foreach (var (name, milliseconds) in new[]
+                {
+                    ("175127-175099.jpg", 0), ("175127-350807.jpg", 176), ("175127-542630.jpg", 368),
+                    ("175127-719446.jpg", 544), ("175127-894645.jpg", 720), ("175128-069473.jpg", 895)
+                })
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(repository, frames + name));
+                    using var pixels = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+                    var jump = avoidance.Dodge(pixels, [], now + Qpc.Milliseconds(milliseconds));
+                    actions.Add($"{index}:{avoidance.ReadPlayer(pixels)}:{avoidance.BrawlHazardAhead}:{avoidance.LastDodge}:{jump}");
+                    if (index < 4 && jump is not null || index == 3 && !avoidance.BrawlHazardAhead ||
+                        index == 4 && (jump != new ScreenPoint(1090, 630) || avoidance.LastDodge != "pit"))
+                        throw new InvalidOperationException("The falling approach was not protected and jumped before the edge: " +
+                            string.Join(", ", actions));
+                    index++;
+                }
+                return new { verified = true, activity, actions };
+            }
+            case "weekend-brawl-deep-reef":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-deep-reef/";
+                using var avoidance = new RaceAvoidance(brawl: true);
+                using var flat = Load("flat.jpg");
+                using var approach = Load("approach.jpg");
+                using var reef = Load("deep-reef.jpg");
+                using var card = Load("../weekend-brawl-185-sea/flying-cards.png");
+                if (avoidance.FindSeaSpike(reef, 513) is not { X: >= 775 and <= 805, Y: >= 650 } reefPoint ||
+                    avoidance.FindSeaSpike(flat, 513) is not null || avoidance.FindSeaSpike(card, 513) is not null)
+                    throw new InvalidOperationException("The deep coral in the pit was missed or the plain floor/cards were mistaken for coral.");
+
+                long at = Qpc.Now;
+                _ = avoidance.Dodge(approach, [], at);
+                if (avoidance.Dodge(reef, [], at + Qpc.Milliseconds(50)) is not null || !avoidance.BrawlHazardAhead)
+                    throw new InvalidOperationException("The first view of the deep reef should stop the down-flip while the jump is confirmed.");
+                var dodge = avoidance.Dodge(reef, [], at + Qpc.Milliseconds(100));
+                if (dodge != new ScreenPoint(1090, 630) || avoidance.LastDodge != "spike")
+                    throw new InvalidOperationException("The deep reef must request a two-stage jump instead of a wall hop.");
+                _ = avoidance.Dodge(flat, [], at + Qpc.Milliseconds(200));
+                if (!avoidance.BrawlHazardAhead || avoidance.LastDodge is not null)
+                    throw new InvalidOperationException("A brief miss must neither send a speculative jump nor resume down-flip.");
+                _ = avoidance.Dodge(flat, [], at + Qpc.Milliseconds(550));
+                if (avoidance.BrawlHazardAhead)
+                    throw new InvalidOperationException("Stable clear ground must release the down-flip hold.");
+                return new { verified = true, activity, reefPoint, dodge };
+
+                Mat Load(string file)
+                {
+                    using var bgr = Cv2.ImRead(Path.Combine(repository, frames + file));
+                    if (bgr.Width != 1280 || bgr.Height != 720) throw new InvalidDataException(file);
+                    return bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+                }
+            }
+            case "weekend-brawl-survival":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-185-survival/";
+                using var avoidance = new RaceAvoidance(brawl: true,
+                    spikeImage: Path.Combine(assets, "weekend-obstacles", "spike.png"));
+                var found = new List<object>();
+                foreach (var (file, runner, minimum, maximum) in new[]
+                {
+                    ("spikes-near.png", 412, 490, 630),
+                    ("spikes-low-health.png", 390, 394, 535),
+                    ("flat.png", 394, 0, 0)
+                })
+                {
+                    using var frame = Cv2.ImRead(Path.Combine(repository, frames + file), ImreadModes.Grayscale);
+                    if (frame.Empty()) throw new InvalidDataException(file);
+                    var spike = avoidance.FindSpike(frame, 508, runner);
+                    if (maximum == 0 ? spike is not null : spike is null || spike.Value.X < minimum || spike.Value.X > maximum)
+                        throw new InvalidOperationException($"Unexpected brawl ground spike on {file}: {spike}.");
+                    found.Add(new { file, spike });
+                }
+                return new { verified = true, activity, found };
+            }
+            case "weekend-brawl-goals":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                var traces = new List<object>();
+                foreach (var (mode, silver, stops) in new[]
+                {
+                    ("daily", 0, true), ("silver", 0, false),
+                    ("silver", 1, true), ("unlimited", 1, false)
+                })
+                {
+                    var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                    using var brawl = new WeekendBrawl(assets, ocr, mode, new(), notices.Enqueue, () => { },
+                        () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    ReplayStep lobby = new(frames + "lobby.png", 887, 90, 24);
+                    ReplayStep help = new(frames + "chest-help.png", 650, 24, 28, WaitSeconds: 5,
+                        Compose: silver == 1 ? MarkSilverClaimed : null);
+                    ReplayStep[] steps = stops ? [lobby, help, new(frames + "lobby.png")] :
+                        [lobby, help, new(frames + "lobby.png", 1071, 669, 24),
+                            new(frames + "match-confirm.png", 640, 496, 24), new(frames + "queue.png")];
+                    try
+                    {
+                        var trace = await Run(brawl, brawl.Completion, steps, stops,
+                            () => notices.Any(line => line.Contains($"积分宝箱 3/3，银箱 {silver}/1")));
+                        traces.Add(new { mode, silver, trace });
+                    }
+                    catch (InvalidOperationException error)
+                    {
+                        throw new InvalidOperationException($"Brawl {mode}, silver {silver}/1: {string.Join(" ", notices)}", error);
+                    }
+                }
+                return new { verified = true, activity, traces };
+
+                static void MarkSilverClaimed(Mat image)
+                {
+                    // The recorded UI shows 0/1 silver. Only replace that digit.
+                    Cv2.Rectangle(image, new Rect(552, 592, 20, 24), new Scalar(175, 129, 139), -1);
+                    Cv2.PutText(image, "1", new Point(554, 612), HersheyFonts.HersheySimplex,
+                        .72, Scalar.White, 2, LineTypes.AntiAlias);
+                }
+            }
+            case "weekend-brawl-card-equip":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var brawl = new WeekendBrawl(assets, ocr, "daily", new(), notices.Enqueue, () => { },
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                return await Run(brawl, brawl.Completion, [
+                    new(frames + "deck.png", 672, 559, 24),
+                    new(frames + "auto-card-ice.png", 923, 570, 24),
+                    new(frames + "auto-deck-one.png", 959, 559, 24),
+                    new(frames + "auto-card-ghost.png", 923, 570, 24),
+                    new(frames + "auto-deck-full.png")], false,
+                    () => notices.Any(line => line.Contains("1/3")) && notices.Any(line => line.Contains("3/3")));
+            }
+            case "weekend-brawl-shop-repeat":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                return await Run(brawl, brawl.Completion, [
+                    new(frames + "shop-ready.png", 332, 360, 14),
+                    new(frames + "shop-ready.png", 738, 360, 14, Compose: image =>
+                    {
+                        // One cheap offer remains gold after the first buy; the other three are now grey.
+                        foreach (int x in new[] { 239, 438, 839 })
+                            Cv2.Rectangle(image, new Rect(x - 6, 229, 58, 64), Scalar.All(128), -1);
+                    }),
+                    new(frames + "shop-insufficient.png")], false,
+                    () => notices.Count(line => line.Contains("已核对购买", StringComparison.Ordinal)) == 2);
+            }
+            case "weekend-brawl-shop-live-hud":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                const string source = "tests/fixtures/evidence/2026-12-05/weekend-brawl-shop-hud/185-combat-balance.png";
+                using var hud = Cv2.ImRead(Path.Combine(repository, source));
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                return await Run(brawl, brawl.Completion, [
+                    new(frames + "shop-ready.png", 332, 360, 8, Compose: image => LiveHud(image, bought: false)),
+                    new(frames + "shop-insufficient.png", Compose: image => LiveHud(image, bought: true))], false,
+                    () => notices.Any(line => line.Contains("已核对购买强壮", StringComparison.Ordinal)));
+
+                void LiveHud(Mat image, bool bought)
+                {
+                    var corner = new Rect(0, 0, 202, 56);
+                    using var topLeft = new Mat(image, corner);
+                    using var actual = new Mat(hud, corner);
+                    actual.CopyTo(topLeft);
+                    // Availability follows the gold/grey offer badge, not the displayed wallet.
+                    if (!bought) Cv2.Rectangle(image, new Rect(50, 0, 140, 45), Scalar.Black, -1);
+                }
+            }
+            case "weekend-brawl-shop-live-layout":
+            {
+                const string frame = "tests/fixtures/evidence/2026-12-05/weekend-brawl-live-185/shop-affordable.jpg";
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                return await Run(brawl, brawl.Completion, [new(frame, 296, 360, 16),
+                    new(frame, Compose: image => Cv2.Rectangle(image, new Rect(186, 235, 50, 54), Scalar.All(128), -1))], false,
+                    () => notices.Any(line => line.Contains("已核对购买再生", StringComparison.Ordinal)));
+            }
+            case "weekend-brawl-shop":
+            case "weekend-brawl-shop-mixed":
+            case "weekend-brawl-shop-insufficient":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
+                bool mixed = activity == "weekend-brawl-shop-mixed";
+                bool affordable = activity != "weekend-brawl-shop-insufficient";
+                var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                using var brawl = new WeekendBrawl(assets, ocr, "daily", new(), notices.Enqueue, () => { },
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                long expires = Qpc.Now + Qpc.Milliseconds(1400);
+                return await Run(brawl, brawl.Completion, affordable ? [
+                        new(frames + "shop-ready.png", mixed ? 532 : 332, 360, 28,
+                            Compose: mixed ? image => Cv2.Rectangle(image, new Rect(241, 242, 43, 44), Scalar.All(128), -1) : null),
+                        new(frames + "shop-insufficient.png")]
+                        : [new(frames + "shop-insufficient.png")], false,
+                    () => affordable ? notices.Any(line => line.Contains(mixed ? "已核对购买冥思" : "已核对购买强壮", StringComparison.Ordinal)) :
+                        Qpc.Now >= expires && notices.Any(line => line.Contains("已识别卡片商店", StringComparison.Ordinal)) &&
+                        !notices.Any(line => line.Contains("提交购买", StringComparison.Ordinal)));
+            }
+            case "weekend-oni-onnx":
+            {
+                if (weekendModels is null) throw new InvalidOperationException("Missing staged Oni ONNX profile.");
+                const string frames = "tests/fixtures/evidence/2026-11-29/ocr-static/";
+                using var reader = new GameScreenReader(assets, navigation: true, weekendOni: true, weekendModels: weekendModels);
+                using var baseline = new GameScreenReader(assets, navigation: true, weekendOni: true);
+                using var rgba = new Mat();
+                int sequence = 0, positives = 0;
+                foreach (string file in new[] { "14-oni-intro.png", "15-oni-levels.png", "17-oni-intro-back.png" })
+                {
+                    using var image = Cv2.ImRead(Path.Combine(repository, frames + file));
+                    if (image.Empty()) throw new InvalidDataException(file);
+                    Cv2.CvtColor(image, rgba, ColorConversionCodes.BGR2RGBA);
+                    reader.SetWeekendFrame(new(++sequence, 1, Qpc.Now), rgba);
+                    reader.PrepareUprightGray(rgba);
+                    baseline.PrepareUprightGray(rgba);
+                    foreach (string label in new[] { "intro", "enter", "lobby-title", "lobby-ranks" })
+                    {
+                        var expected = baseline.Match("weekend-oni/" + label);
+                        var observed = reader.Match("weekend-oni/" + label);
+                        if (expected is { } p && observed is { } q && Math.Abs(p.X - q.X) <= 2 && Math.Abs(p.Y - q.Y) <= 2)
+                            positives++;
+                        else if (expected != observed)
+                            throw new InvalidOperationException($"Oni ONNX {file}/{label}: expected {expected}, got {observed}.");
+                    }
+                }
+                if (positives == 0) throw new InvalidOperationException("No Oni page positives were exercised.");
+                return new { verified = true, activity, backend = weekendModels.Backend, positives };
+            }
             case "weekend-oni-entry":
             {
                 string root = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
@@ -314,7 +910,7 @@ internal static partial class ActivitySettlementReplay
                     !WeekendOni.CanStart(3, 3, true, true) || WeekendOni.CanStart(4, 4, true, true) ||
                     WeekendOni.CanStart(4, 3, true, true))
                     throw new InvalidOperationException("讨伐鬼族星级或受邀队友开战条件错误。");
-                using var oni = new WeekendOni(assets, ocr, 2, _ => { }, clock: () => saturday);
+                using var oni = new WeekendOni(assets, ocr, 2, _ => { }, clock: () => saturday, models: weekendModels);
                 return await Run(oni, oni.Completion, [
                     new(root + "081246-oni185-start-home.png", 865, 600),
                     new(root + "081305-oni185-hall.png", 1050, 400, SwipeEnd: new(300, 400)),
@@ -359,18 +955,18 @@ internal static partial class ActivitySettlementReplay
                 {
                     int wins = 0;
                     using var policy = new WeekendOni(assets, ocr, 2, _ => { }, () => wins++,
-                        () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
+                        () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)), models: weekendModels);
                     settlements.Add(await Run(policy, policy.Completion,
                         [new(file, x, y), new(exploration + "113551-oni185-rush-to-room-2.png")], false));
                     if (wins != 0) throw new InvalidDataException("恢复旧结算不能计为新胜利。");
                 }
                 using var room = new WeekendOni(assets, ocr, 2, _ => { },
-                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
+                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)), models: weekendModels);
                 var recovery = await Run(room, room.Completion, [
                     new(oni + "three-star-empty-room.png", 55, 50),
                     new(exploration + "093447-oni185-active-selection.png")], false);
                 using var afterRound = new WeekendOni(assets, ocr, 2, _ => { },
-                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
+                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)), models: weekendModels);
                 var unreadyGuest = await Run(afterRound, afterRound.Completion, [
                     new("tests/fixtures/evidence/2026-11-28/multi-open/oni-guest-unready-152.png", 55, 50),
                     new(exploration + "093447-oni185-active-selection.png")], false);
@@ -414,7 +1010,7 @@ internal static partial class ActivitySettlementReplay
             {
                 const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
                 using var oni = new WeekendOni(assets, ocr, 2, _ => { },
-                    clock: () => new(2026, 11, 29, 9, 30, 0, TimeSpan.FromHours(8)), regionRecruit: true);
+                    clock: () => new(2026, 11, 29, 9, 30, 0, TimeSpan.FromHours(8)), regionRecruit: true, models: weekendModels);
                 return await Run(oni, oni.Completion, [
                     new(frames + "092603-185-oni-contribution-before.png", 328, 649),
                     new(frames + "092615-185-oni-contribution-50-reward.png", 640, 646, 15),
@@ -473,6 +1069,19 @@ internal static partial class ActivitySettlementReplay
                     return new { verified = true, replay, recovery, limit };
                 }
                 finally { temporary.Delete(recursive: true); }
+            }
+            case "workshop-restart":
+            {
+                const string loss = "tests/fixtures/evidence/2026-12-05/workshop-restart/settlement.png";
+                const string other = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/result.png";
+                using var source = Cv2.ImRead(Path.Combine(repository, other));
+                using var unrelated = source.CvtColor(ColorConversionCodes.BGR2RGBA);
+                if (WorkshopCourse.SettlementBack(unrelated) is not null)
+                    throw new InvalidOperationException("乱斗结算不应命中工坊的返回按钮。");
+                using var navigation = new TaskMenuNavigation(assets, ocr);
+                using var sequence = new DailySequence(_ => { }, navigation: navigation);
+                sequence.Add("后续任务", () => null);
+                return await Run(sequence, sequence.Completion, [new(loss, 769, 574), new(other)], false);
             }
             case "workshop-course":
             {
@@ -598,6 +1207,25 @@ internal static partial class ActivitySettlementReplay
                 }
                 return new { verified = true, frames = 3 };
             }
+            case "family-boss-152-abyss-recovery":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-06/family-boss-152-live/";
+                const string misrouted = frames + "152-opened-abyss.png", lantern = frames + "152-courtyard-lantern.png";
+                var messages = new List<string>();
+                using var familyBoss = new FamilyBoss(assets, ocr, false, messages.Add);
+                var route = await Run(familyBoss, familyBoss.Completion,
+                    [new(misrouted, 52, 56), new(lantern, 212, 168, 14), new(misrouted, Compose: image => image.SetTo(Scalar.Black))], false);
+                if (!messages.Any(message => message.Contains("误入深渊")) ||
+                    !messages.Any(message => message.Contains("庭院首领入口")))
+                    throw new InvalidOperationException("152 必须从深渊返回，再点击同一帧确认的首领灯笼。");
+
+                using var blocked = new FamilyBoss(assets, ocr, false, _ => { });
+                long before = ocr.Submissions;
+                var noPortalTap = await Run(blocked, blocked.Completion,
+                    [new(lantern, Compose: image => Cv2.Rectangle(image, new Rect(146, 114, 135, 119), Scalar.Black, -1))], false,
+                    () => ocr.Submissions >= before + 3, finalTimeoutSeconds: 7);
+                return new { verified = true, route, noPortalTap };
+            }
             case "family-boss-warm-recheck":
             {
                 const string frames = "tests/fixtures/experiments/2026-11-30/family-boss-recheck/";
@@ -617,6 +1245,54 @@ internal static partial class ActivitySettlementReplay
                         throw new InvalidOperationException("185 的已知家族首领入口和复查退出不应依赖 OCR。");
                 }
                 return new { verified = true, results };
+            }
+            case "family-boss-152-slow-load":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-06/family-boss-152-live/";
+                var device = new MockTouch();
+                using var touch = new TouchLoop(device);
+                await touch.Initialized;
+                long elapsed = 0, sequence = 0;
+                var messages = new List<string>();
+                using var boss = new FamilyBoss(assets, ocr, false, messages.Add, () => Qpc.Now + elapsed);
+                using var room = Cv2.ImRead(Path.Combine(repository, frames + "152-room-ready.png"));
+                using var loading = Cv2.ImRead(Path.Combine(repository, frames + "152-loading.png"));
+                byte[] ready = SimulationReplay.ToCapture(room), awaiting = SimulationReplay.ToCapture(loading);
+                long by = Qpc.Now + Qpc.Milliseconds(6_000);
+                while (device.UpCount == 0 && Qpc.Now < by)
+                {
+                    Feed(ready);
+                    await Task.Delay(30);
+                }
+                if (device.Presses.Count != 1 || device.LastPoint is not { X: > 1020, Y: > 630 } ||
+                    !messages.Any(message => message.Contains("已提交出发")))
+                    throw new InvalidOperationException("必须从实拍等队页提交出发，再等待慢载入。");
+                elapsed = Qpc.Milliseconds(54_000);
+                Feed(awaiting);
+                if (device.DownCount != 1 || boss.Completion.IsCompleted)
+                    throw new InvalidOperationException("载入页既不能乱点，也不能记作家族首领完成。");
+                elapsed = Qpc.Milliseconds(98_000);
+                try { Feed(awaiting); }
+                catch (TimeoutException) { return new { verified = true, activity }; }
+                throw new InvalidOperationException("出发后未开始战斗的等待必须有上限。");
+
+                void Feed(byte[] frame)
+                {
+                    if (!touch.TryStamp(++sequence, out var stamp)) throw new InvalidOperationException("Replay paused.");
+                    boss.Recognize(stamp, frame);
+                    boss.Decide(stamp, touch);
+                }
+            }
+            case "family-boss-152-hard-locked":
+            {
+                const string locked = "tests/fixtures/evidence/2026-12-06/family-boss-152-live/152-hard-locked.png";
+                using var familyBoss = new FamilyBoss(assets, ocr, false, _ => { });
+                var route = await Run(familyBoss, familyBoss.Completion,
+                    [new(locked, 60, 630, 12), new(locked, 65, 40, 10),
+                     new(locked, Compose: image => image.SetTo(Scalar.Black))], false);
+                if (familyBoss.WeeklyRecheckAt is not null)
+                    throw new InvalidOperationException("困难解锁条件未达到，不是本周建队机会用完。");
+                return new { verified = true, route };
             }
             case "family-boss-stall-recovery":
             {
@@ -691,6 +1367,60 @@ internal static partial class ActivitySettlementReplay
                 }
                 return new { verified = true, frames = 2 };
             }
+            case "family-war-152-shortcut":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-06/family-boss-152-live/";
+                const string opened = frames + "152-opened-abyss.png", courtyard = frames + "152-courtyard-lantern.png", home = frames + "152-home.png";
+                using var family = new FamilyWarActivity(assets, ocr, true, true, _ => { });
+                return await Run(family, family.Completion,
+                    [new(opened, 52, 56), new(courtyard, 90, 65), new(home, 141, 453, 18),
+                     new(home, Compose: image => image.SetTo(Scalar.Black))], false);
+            }
+            case "family-war-152-team-settlement":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-06/family-war-152-live/";
+                var notes = new List<string>();
+                using var family = new FamilyWarActivity(assets, ocr, true, false, notes.Add);
+                return await Run(family, family.Completion,
+                    [new(frames + "team-join.png", 876, 674, 20), new(frames + "team-relay.png", 640, 702, 10),
+                     new(frames + "team-result.png", 640, 642, 10), new(frames + "team-submitted.png", 53, 48, 10),
+                     new(frames + "team-result.png", Compose: image => image.SetTo(Scalar.Black))], false,
+                    () => notes.Any(message => message.Contains("成绩提交，本轮 1/6")));
+            }
+            case "family-war-152-top-scroll":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-06/family-war-152-live/";
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                long before = ocr.Submissions;
+                return await Run(family, family.Completion,
+                    [new(frames + "top-score.png", 985, 520, SwipeEnd: new(985, 165)), new(frames + "battle-running.png")],
+                    false, () => ocr.Submissions >= before + 4, finalTimeoutSeconds: 8);
+            }
+            case "family-war-152-head-decision":
+            {
+                const string decision = "tests/fixtures/evidence/2026-12-06/family-war-152-live/head-decision.png";
+                using var family = new FamilyWarActivity(assets, ocr, true, true, _ => { });
+                long before = ocr.Submissions;
+                return await Run(family, family.Completion, [new(decision)], false,
+                    () => family.CaptureMode == CaptureContext.Combat && ocr.Submissions >= before + 3, finalTimeoutSeconds: 8);
+            }
+            case "family-war-152-final-score-scroll":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-06/family-war-152-live/";
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                return await Run(family, family.Completion,
+                    [new(frames + "final-score.png", 985, 520, SwipeEnd: new(985, 165)),
+                     new(frames + "battle-running.png")], false);
+            }
+            case "family-war-152-head-defeat":
+            {
+                const string defeat = "tests/fixtures/evidence/2026-12-06/family-war-152-live/head-defeat.png";
+                var messages = new List<string>();
+                using var family = new FamilyWarActivity(assets, ocr, true, true, messages.Add);
+                return await Run(family, family.Completion,
+                    [new(defeat, 640, 642), new(defeat, Compose: image => image.SetTo(Scalar.Black))], false,
+                    () => messages.Any(message => message.Contains("补位战场结算")));
+            }
             case "family-war-last-five-seconds":
             {
                 const string battle = "tests/fixtures/experiments/2026-11-29/family-war-live/";
@@ -737,6 +1467,68 @@ internal static partial class ActivitySettlementReplay
                 return await Run(resumed, resumed.Completion,
                     [new(chestModal, 640, 645, 12), new(chestModal, Compose: image => image.SetTo(Scalar.Black))], false);
             }
+            case "family-war-wait-for-battle":
+            {
+                const string preparing = "tests/fixtures/experiments/2026-11-29/family-war-live/152-20-07-43-888.png";
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                long before = ocr.Submissions;
+                // Wait for repeated checks on a real screen with two preparing battles and a down hint.
+                return await Run(family, family.Completion, [new(preparing)], false,
+                    () => ocr.Submissions >= before + 3, finalTimeoutSeconds: 8);
+            }
+            case "family-war-next-battle":
+            {
+                const string preparing = "tests/fixtures/experiments/2026-11-29/family-war-live/152-20-07-43-888.png";
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                // Keep the actual list and lower hint, but remove the two preparation counters.
+                long before = ocr.Submissions;
+                return await Run(family, family.Completion,
+                    [new(preparing, 989, 607, SwipeEnd: new(989, 260), Compose: WithoutCounters),
+                     new(preparing, Compose: WithoutCounters)], false,
+                    () => ocr.Submissions >= before + 4, finalTimeoutSeconds: 8);
+
+                static void WithoutCounters(Mat image)
+                {
+                    Cv2.Rectangle(image, new Rect(448, 94, 391, 47), new Scalar(36, 142, 107), -1);
+                    Cv2.Rectangle(image, new Rect(448, 494, 391, 47), new Scalar(36, 142, 107), -1);
+                }
+            }
+            case "family-war-return-for-upper-chest":
+            {
+                const string battle = "tests/fixtures/experiments/2026-11-29/family-war-live/";
+                const string lower = battle + "152-20-20-45-959.png", preparing = battle + "152-20-07-43-888.png";
+                const string reward = battle + "152-20-53-47-346.png";
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                using var timer = Cv2.ImRead(Path.Combine(assets, "family-war", "remaining.png"));
+                long before = ocr.Submissions;
+                // Reproduce a lower chest while an earlier battle is still pending. Its hint can clear during the popup.
+                return await Run(family, family.Completion,
+                    [new(lower, 341, 433, Compose: AddChest), new(reward, 640, 645, 12),
+                     new(lower, 989, 260, WaitSeconds: 6, SwipeEnd: new(989, 607), Compose: RemoveUpperHint),
+                     new(preparing)], false, () => ocr.Submissions >= before + 5, finalTimeoutSeconds: 8);
+
+                void AddChest(Mat image)
+                {
+                    using var area = new Mat(image, new Rect(285, 420, timer.Width, timer.Height));
+                    timer.CopyTo(area);
+                    image.Set(442, 406, new Vec3b(38, 175, 235));
+                }
+
+                static void RemoveUpperHint(Mat image) =>
+                    Cv2.Rectangle(image, new Rect(820, 18, 287, 83), new Scalar(70, 59, 57), -1);
+            }
+            case "family-war-no-relay":
+            {
+                // Construct the dungeon relay title and the free zero glyph in the first slot.
+                using var rgba = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+                Cv2.Rectangle(rgba, new Rect(506, 48, 267, 47), new Scalar(100, 245, 70, 255), -1);
+                Cv2.Ellipse(rgba, new Point(453, 455), new Size(8, 10), 0, 0, 360, Scalar.White, 2);
+                using var vision = new AbyssVision(new BountyBattleReader(assets));
+                if (vision.Read(default, rgba, inRound: true) is not { Phase: AbyssPhase.Relay, FreeRelay: not null } ||
+                    vision.Read(default, rgba, inRound: true, allowRelay: false) is not { Phase: AbyssPhase.Relay, FreeRelay: null })
+                    throw new InvalidOperationException("家族战不应使用家族副本中可用的免费接力位。");
+                return new { verified = true, activity };
+            }
             case "family-war":
             {
                 const string frames = "tests/fixtures/evidence/2026-11-28/daily-exploration/";
@@ -776,6 +1568,35 @@ internal static partial class ActivitySettlementReplay
                     new("tests/fixtures/evidence/2026-11-28/multi-open/village-reward-tooltip-152.png", 1000, 90),
                     new("tests/fixtures/evidence/2026-11-28/daily-exploration/180659-village-152-tooltip-dismissed.png")
                 ], true);
+            }
+            case "squad-ten-clipped":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-squad/";
+                var memory = new BountySquadMemory();
+                using var selection = new SquadReplayPolicy(10, assets, ocr, memory, fromHome: true);
+                var replay = await Run(selection, selection.Completion, [new(frames + "list-ten.png", 825, 612),
+                    new(frames + "ten-using-clipped.jpg", 45, 35), new(SquadHome)], true);
+                if (memory.Squad != 10) throw new InvalidOperationException("The clipped preview did not confirm squad 10.");
+                return replay;
+            }
+            case "squad-ten-equip-hidden":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-squad/";
+                ReplayStep[] equip = [new(frames + "list-ten.png", 825, 612),
+                    new(frames + "ten-preview-live.png", 1135, 680), new(frames + "ten-confirm-live.png", 810, 530)];
+                var toast = await Check([.. equip, new(frames + "ten-equipped-toast.png", 45, 35), new(SquadHome)]);
+                var scroll = await Check([.. equip, new(frames + "ten-active-offscreen.png", 125, 522,
+                    SwipeEnd: new(125, 275)), new(frames + "ten-using-clipped.jpg", 45, 35), new(SquadHome)]);
+                return new { verified = true, toast, scroll };
+
+                async Task<object> Check(ReplayStep[] route)
+                {
+                    var memory = new BountySquadMemory();
+                    using var selection = new SquadReplayPolicy(10, assets, ocr, memory, fromHome: true);
+                    var replay = await Run(selection, selection.Completion, route, true);
+                    if (memory.Squad != 10) throw new InvalidOperationException("The hidden preview did not confirm squad 10.");
+                    return replay;
+                }
             }
             case "squad-before-activity":
                 return await VerifySquadPreflight(repository, assets, ocr);
@@ -985,6 +1806,25 @@ internal static partial class ActivitySettlementReplay
                 using var limited = new LimitedSignIn(assets, ocr);
                 return await Run(limited, limited.Completion, [new(calendarFrames + "094444.878.png", 1220, 705),
                     new(calendarFrames + "094436.876.png", 640, 602, 5), new(calendarFrames + "094436.876.png")], false);
+            }
+            case "quiz-152-gift":
+            {
+                const string gift = "tests/fixtures/evidence/2026-12-07/quiz-152-live/first-gift-question.png";
+                var directory = Directory.CreateTempSubdirectory("ninja3-quiz-gift-");
+                try
+                {
+                    var progress = new DailyProgress(assets, 0, directory.FullName);
+                    using var quiz = new LandladyQuiz(assets, ocr, progress);
+                    var answer = await Run(quiz, quiz.Completion,
+                        [new(gift, 910, 370, WaitSeconds: 7), new(gift, Compose: image => image.SetTo(Scalar.Black))], false);
+                    using var ordinary = new LandladyQuiz(assets, ocr, progress);
+                    long before = ocr.Submissions;
+                    var rejected = await Run(ordinary, ordinary.Completion, [new(gift, Compose: image =>
+                        Cv2.Rectangle(image, new Rect(918, 133, 250, 65), Scalar.White, -1))], false,
+                        () => ocr.Submissions >= before + 3, finalTimeoutSeconds: 6);
+                    return new { verified = true, answer, rejected };
+                }
+                finally { directory.Delete(recursive: true); }
             }
             case "quiz-six":
             {
@@ -1457,7 +2297,7 @@ internal static partial class ActivitySettlementReplay
                 return await Run(bounty, bounty.Completion, [..BountyQuotaExit('S')[..3],
                     new(later + "0012-bounty_order-tap.png", 1146, 171, 25),
                     new(available, 401, 307, 25),
-                    new(available, 1146, 171, 25, WaitSeconds: 5, MinimumSeconds: 1),
+                    new(available, 401, 307, 25),
                     new(available, 401, 307, 25), new(first + "0056-bounty_room-tap.png")], false);
             }
             case "bounty-team-channel":
@@ -2019,6 +2859,32 @@ internal static partial class ActivitySettlementReplay
                     new(cards + "mixed-shield-equipped.png", 1220, 45),
                     new(cards + "room4.png")], false, () => waitingWithFour, finalTimeoutSeconds: 6,
                     delayCardFrames: delayed);
+            }
+            case "family-abyss-card-stock-exhausted":
+            {
+                const string panel = "five-purple-one-yellow.png";
+                bool keptPartialLoadout = false, returnedToRoom = false;
+                using var flow = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2),
+                    false, message =>
+                    {
+                        keptPartialLoadout |= message.Contains("5/6 张可装备卡牌");
+                        returnedToRoom |= keptPartialLoadout && message.Contains("等待") && message.Contains("开战");
+                    }, () => 0, _ => throw new InvalidOperationException("配卡不能计为挑战。"),
+                    () => new(2026, 11, 27, 20, 10, 0, TimeSpan.FromHours(8)));
+                return await Run(flow, flow.Completion, [
+                    new(cards + "room.png", 906, 670, 20),
+                    new(cards + panel, 1050, 565, SwipeEnd: new(250, 565), Compose: Exhausted),
+                    new(cards + panel, 250, 565, SwipeEnd: new(1050, 565), Compose: Exhausted),
+                    new(cards + panel, 1050, 565, SwipeEnd: new(250, 565), Compose: Exhausted),
+                    new(cards + panel, 250, 565, SwipeEnd: new(1050, 565), Compose: Exhausted),
+                    new(cards + panel, 1220, 45, Compose: Exhausted),
+                    new(cards + "room.png")], false, () => returnedToRoom, finalTimeoutSeconds: 6);
+
+                static void Exhausted(Mat image)
+                {
+                    Cv2.Rectangle(image, new Rect(442, 111, 191, 212), Scalar.Black, -1);
+                    Cv2.Rectangle(image, new Rect(0, 451, 1280, 269), new Scalar(131, 86, 103), -1);
+                }
             }
             case "family-abyss-preparation":
             {

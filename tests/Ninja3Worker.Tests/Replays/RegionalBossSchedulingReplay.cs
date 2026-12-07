@@ -11,8 +11,45 @@ internal static class RegionalBossSchedulingReplay
         await RetryUnopenedActivity();
         await YieldAfterBattle();
         await YieldToNewlyOpenExtra();
+        await YieldToUnlimitedWeekend();
+        await StartWeekendWhileExtraWaitsForRetry();
         await ResetAtFive();
-        return new { verified = true, cases = 6, noGameInput = true };
+        return new { verified = true, cases = 8, noGameInput = true };
+    }
+
+    private static async Task StartWeekendWhileExtraWaitsForRetry()
+    {
+        var events = new ConcurrentQueue<string>();
+        using var daily = new DailySequence(_ => { }, retryDelay: Qpc.Milliseconds(60_000));
+        daily.Add("weekend", () => new Probe("weekend", events, complete: true) { InBattle = true }.Entry,
+            afterOtherTasks: true, background: true);
+        daily.Add("family boss", () => new Probe("boss", events, complete: true, fail: true, extra: true).Entry, extras: true);
+        using var replay = new Replay(daily);
+        await replay.Until(() => events.Contains("weekend:saved"), "weekend should run while an attempted extra waits for retry");
+        Check(!daily.Completion.IsCompleted && events.SequenceEqual(["boss:start", "weekend:start", "weekend:saved"]),
+            "the failed extra should remain pending and should not block the weekend");
+    }
+
+    private static async Task YieldToUnlimitedWeekend()
+    {
+        var events = new ConcurrentQueue<string>();
+        int open = 0;
+        using var daily = new DailySequence(_ => { });
+        var regional = new Probe("region", events, extra: true);
+        daily.Add("weekend", () => new Probe("weekend", events, complete: true) { InBattle = true }.Entry,
+            eligible: () => Volatile.Read(ref open) != 0, afterOtherTasks: true, background: true);
+        daily.Add("region", () => regional.Entry, extras: true, afterOtherTasks: true, background: true);
+        daily.Add("ordinary", () => new Probe("ordinary", events, complete: true).Entry);
+        using var replay = new Replay(daily);
+        await replay.Until(() => regional.Decisions > 0, "regional watch should start while the weekend is closed");
+        Volatile.Write(ref open, 1);
+        await replay.Until(() => events.Contains("weekend:saved"), "an idle regional watch should not block unlimited weekend");
+        Check(regional.Returns == 1 && events.Take(7).SequenceEqual(["ordinary:start", "ordinary:saved",
+            "region:start", "region:leave", "region:home", "weekend:start", "weekend:saved"]),
+            $"unexpected regional/watch order: {string.Join(", ", events)}");
+        await replay.Until(() => regional.Resumes == 1, "regional watch should resume after the weekend returns");
+        regional.Complete();
+        await replay.Until(() => daily.Completion.IsCompleted, "resumed regional watch did not finish");
     }
 
     private static async Task WaitForOtherTasks()

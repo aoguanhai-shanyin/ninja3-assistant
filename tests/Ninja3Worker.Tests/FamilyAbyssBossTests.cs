@@ -70,7 +70,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
         using var ready = Load(Ninjas + "blood-relay-ready.jpg");
         var center = new ScreenPoint(82, 338);
         Assert.Equal(center, AbyssVision.FullFamilyGauge(ready));
-        using var policy = new FamilyAbyssNinjutsu(Path.Combine(Repository!, "assets"), new());
+        using var policy = new CharacterNinjutsu(Path.Combine(Repository!, "assets"), new());
         Assert.True(policy.Update(new(Stamp(), GameScene.Battle), ready, touch, center, notices.Add));
         await Task.Delay(90);
         Assert.Equal(center, Assert.Single(device.Presses));
@@ -88,7 +88,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
         var center = new ScreenPoint(82, 338);
         Assert.Equal(center, AbyssVision.FullFamilyGauge(ready));
         // A late plugin start can see a full-looking, all-white ring during the existing cast.
-        using (var late = new FamilyAbyssNinjutsu(Path.Combine(Repository!, "assets"), new()))
+        using (var late = new CharacterNinjutsu(Path.Combine(Repository!, "assets"), new()))
         {
             Assert.True(late.Update(new(Stamp(), GameScene.Battle), burst, touch, center));
             await Task.Delay(100);
@@ -114,7 +114,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
     [LocalBossReplay(Ninjas + "pepper-relay-ready.jpg", Ninjas + "pepper-branches.jpg", Ninjas + "pepper-transition.jpg",
         Ninjas + "pepper-dim.jpg", Ninjas + "pepper-second.jpg", Ninjas + "pepper-spent.jpg",
         "assets/abyss/ninjutsu/pepper.png", "assets/abyss/ninjutsu/pepper-upper.png")]
-    public async Task PepperOnlyTapsTheUpperChoiceOnEachOfItsTwoStages()
+    public async Task PepperTapsBothUpperChoicesThenItsRelocatedPrimaryIcon()
     {
         await touch.Initialized;
         using var ready = Load(Ninjas + "pepper-relay-ready.jpg");
@@ -132,8 +132,11 @@ public sealed class FamilyAbyssBossTests : IDisposable
         await Show(dim, 3);
         Assert.Equal(new[] { upper }, Branches());
         await Show(second, 8);
-        await Show(spent, 3);
+        Assert.DoesNotContain(device.Presses, p => p.X < 130 && p.Y > 120 && p.Y < 430);
+        await Show(spent, 8);
         Assert.Equal(new[] { upper, upper }, Branches());
+        Assert.Single(device.Presses, p => p.X < 130 && p.Y > 300 && p.Y < 410);
+        Assert.Contains(notices, message => message.Contains("双椒忍术收尾"));
 
         ScreenPoint[] Branches() => device.Presses.Where(p => p.X is > 120 and < 275 && p.Y is > 130 and < 505).ToArray();
     }

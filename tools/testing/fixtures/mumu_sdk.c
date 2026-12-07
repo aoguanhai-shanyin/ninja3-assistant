@@ -49,12 +49,20 @@ API void nemu_disconnect(int handle) {
 }
 
 API int nemu_get_display_id(int handle, const char *package, int display) {
+    char channel[256];
+    DWORD length = GetEnvironmentVariableA("NINJA_TEST_SDK_PACKAGE", channel, ARRAYSIZE(channel));
+    const char *expected = length > 0 && length < ARRAYSIZE(channel)
+        ? channel : "com.pandadastudio.ninjamustdie3.mi";
+    if (handle != active || strcmp(package, expected)) {
+        record("display-other-package", handle);
+        return -1;
+    }
     if (GetEnvironmentVariableW(L"NINJA_TEST_SDK_STARTING", NULL, 0) && InterlockedIncrement(&display_checks) <= 2) {
         record("display-pending", handle);
         return -1;
     }
     record("display", handle);
-    return handle == active && !strcmp(package, "com.pandadastudio.ninjamustdie3.mi") ? display : -1;
+    return display;
 }
 
 API int nemu_capture_display(int handle, unsigned display, int size, int *w, int *h, unsigned char *buffer) {

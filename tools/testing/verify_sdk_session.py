@@ -81,9 +81,10 @@ def main():
         if [op for _, op, _ in stopped] != ['connect', 'display-pending', 'disconnect'] or len({h for _, _, h in stopped}) != 1:
             raise AssertionError(f'Stopped startup retained a connection or attempted input: {stopped}')
         log.unlink()
-        verify_screenshot(command, root, env)
-        verify_calls(log, capture=True)
-        log.unlink()
+        for suffix in ('mi', 'm4399', 'testchannel'):
+            verify_screenshot(command, root, {**env, 'NINJA_TEST_SDK_PACKAGE': f'com.pandadastudio.ninjamustdie3.{suffix}'})
+            verify_calls(log, capture=True)
+            log.unlink()
         failure = subprocess.run([*command, '--mode', 'screenshot'], cwd=root, capture_output=True,
                                  env={**env, 'NINJA_TEST_SDK_FAIL_CAPTURE': '1'}, timeout=20)
         if failure.returncode == 0 or not any(json.loads(line)['event'] == 'error' for line in failure.stdout.splitlines()):

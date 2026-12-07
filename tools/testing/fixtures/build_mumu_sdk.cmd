@@ -10,4 +10,6 @@ if errorlevel 1 exit /b 1
 set "OUTPUT=%~1"
 if not defined OUTPUT set "OUTPUT=%CD%"
 cl.exe /nologo /W4 /WX /O2 /MT /LD "%~dp0mumu_sdk.c" /Fo"%OUTPUT%\mumu_sdk.obj" /Fe:"%OUTPUT%\external_renderer_ipc.dll" /link /IMPLIB:"%OUTPUT%\external_renderer_ipc.lib"
+if errorlevel 1 exit /b %errorlevel%
+cl.exe /nologo /W4 /WX /O2 /MT "%~dp0mumu_manager.c" /Fo"%OUTPUT%\mumu_manager.obj" /Fe:"%OUTPUT%\..\MuMuManager.exe"
 exit /b %errorlevel%

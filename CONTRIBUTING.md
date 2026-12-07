@@ -36,7 +36,9 @@ $assets = '.\dist\Ninja3Assistant\worker\assets'
 & $worker --mode activity-abi
 ```
 
-`Ninja3Assistant.slnx` 是 IDE 中打开 C# 工程的入口。运行 `& $sdk test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release` 执行 xUnit 用例。下表中的回放入口会先比对测试程序和所选 Worker 的 `Ninja3Worker.dll` SHA-256。
+`Ninja3Assistant.slnx` 是 IDE 中打开 C# 工程的入口，按 Applications、Tests 和 Tools 分组。Worker 源码按[职责放到项目内的子目录](docs/DIRECTORY_LAYOUT.md)，工程文件与发布入口不变。`global.json` 约束 SDK 到 .NET 11，`Directory.Build.props` 与 `.editorconfig` 分别统一 MSBuild 默认值和 C# 规则。
+
+运行 `& $sdk test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release` 执行 xUnit 用例。下表中的回放入口会先比对测试程序和所选 Worker 的 `Ninja3Worker.dll` SHA-256。
 
 | 要调的模块 | 首先运行 | 观察结果 |
 | --- | --- | --- |
@@ -52,10 +54,11 @@ $assets = '.\dist\Ninja3Assistant\worker\assets'
 
 ## 3. 提交前验证
 
-代码改动使用与 CI 相同的三项检查。Windows 验证构建自己的 Worker，插件输出在 `build/core-activities/`。只改文档时，检查相对链接、示例参数，并实际运行所改的离线示例即可。
+代码改动使用与 CI 相同的检查。C# lint 在 Windows 上构建整个 x64 Release 解决方案，编译和分析器警告视为错误。现有 WinUI 文件夹选择器的 WUI1001 只在对应源文件降为建议，未改动界面行为；暂不将全量自动格式化作为门控。Windows verify 另外构建 Worker 并运行测试和离线回放，插件输出在 `build/core-activities/`。只改文档时，检查相对链接、示例参数，并实际运行所改的离线示例即可。
 
 ```powershell
 python -m ruff check src tests tools
+python -m tools.testing.lint_csharp --dotnet $sdk
 python -m tools.build.check_assets --tracked-only
 python -m tools.testing.verify --dotnet $sdk
 ```

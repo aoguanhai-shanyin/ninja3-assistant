@@ -120,6 +120,24 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
             prepare.assert_not_called()
         self.assertEqual(self.controller.status()['state'], 'idle')
 
+    def test_reverse_and_owned_bounty_are_opt_in_and_use_the_configured_interval(self):
+        self.controller.worker = self.root/'Ninja3Worker.EXE'
+        for selected in (True, False):
+            process = SimpleNamespace(pid=123, poll=lambda: 0, wait=lambda **kwargs: 0,
+                                      stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+            options = dict(reverse_bounty_enabled=True, daily_tasks=['bounty_order'], join_interval_ms=65) if selected else {}
+            with (patch.object(self.controller, '_prepare'),
+                  patch('tools.diagnostics.assistant_control.subprocess.Popen', return_value=process) as launch):
+                self.controller.command({'command': 'start', 'mode': 'run', **options})
+                self.wait_state('stopped')
+                self.controller.thread.join(timeout=3)
+            command = launch.call_args.args[0]
+            expected = ['--reverse-bounty-enabled', '--join-interval-ms', '65', '--daily-tasks', 'bounty_order']
+            self.assertEqual(command[7:], expected if selected else [])
+            status = self.controller.status()
+            self.assertIs(status['reverse_bounty_enabled'], selected)
+            self.assertEqual(status['join_interval_ms'], 65 if selected else 30)
+
     def test_daily_only_run_forwards_all_chores_and_exact_bounty_grade(self):
         self.controller.worker = self.root/'Ninja3Worker.EXE'
         process = SimpleNamespace(pid=123,poll=lambda:0,wait=lambda **kwargs:0,
@@ -185,23 +203,24 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
             self.assertFalse(state['weekend_enabled'])
             self.assertFalse(state['xumi_enabled'])
 
-    def test_oni_reaches_mock_worker_with_shared_bounty_squad(self):
+    def test_oni_reaches_mock_worker_with_independent_weekend_squad(self):
         self.worker.write_text("import json, sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
                                encoding='utf-8')
         with patch.object(self.controller, '_prepare'):
             self.controller.command({'command': 'start', 'mode': 'run', 'weekend_enabled': True,
-                                     'weekend_activity': 'oni', 'bounty_squad': 2})
+                                     'weekend_activity': 'oni', 'weekend_squad': 4, 'bounty_squad': 2})
             self.wait_state('stopped')
             self.controller.thread.join(timeout=3)
         state = self.controller.status()
         command = next(event['value'] for event in state['recent_events'] if event['event'] == 'arguments')
-        self.assertEqual(command[-7:], ['--weekend-enabled', '--weekend-mode', 'daily',
-                                        '--weekend-activity', 'oni', '--bounty-squad', '2'])
+        self.assertEqual(command[-9:], ['--weekend-enabled', '--weekend-mode', 'daily', '--weekend-activity', 'oni',
+                                        '--weekend-squad', '4', '--bounty-squad', '2'])
         self.assertEqual(state['weekend_activity'], 'oni')
+        self.assertEqual((state['weekend_squad'], state['bounty_squad']), (4, 2))
         self.assertEqual(state['daily_tasks'], [])
 
     def test_weekend_rotation_reaches_worker_with_independent_goals(self):
-        rotation = 'multiplayer=7,samescreen=5,oni=daily'
+        rotation = 'multiplayer=7,samescreen=5,oni=daily,brawl=silver'
         self.worker.write_text("import json, sys\nprint(json.dumps({'event':'arguments','value':sys.argv[1:]}),flush=True)\n",
                                encoding='utf-8')
         with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run',
@@ -671,15 +690,18 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
                 expected['bounty_squad'] = squad
             self.assertEqual(json.loads(request.call_args.args[0].data), expected)
 
-    def test_start_cli_serializes_oni_and_shared_bounty_squad(self):
+    def test_start_cli_serializes_brawl_and_independent_weekend_squad(self):
         with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run',
-                                       '--weekend-enabled', '--weekend-activity', 'oni', '--bounty-squad', '2']), \
+                                       '--weekend-enabled', '--weekend-activity', 'brawl',
+                                       '--weekend-mode', 'silver',
+                                       '--weekend-squad', '4', '--bounty-squad', '2']), \
                 patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
                 redirect_stdout(StringIO()):
             self.assertEqual(main(), 0)
         self.assertEqual(json.loads(request.call_args.args[0].data), {
             'command': 'start', 'mode': 'run', 'activity_enabled': False, 'activity_mode': 'daily',
-            'weekend_enabled': True, 'weekend_mode': 'daily', 'weekend_activity': 'oni', 'bounty_squad': 2})
+            'weekend_enabled': True, 'weekend_mode': 'silver', 'weekend_activity': 'brawl',
+            'weekend_squad': 4, 'bounty_squad': 2})
 
     def test_invalid_bounty_squad_cli_does_not_issue_a_request(self):
         for arguments in (['--command','start','--mode','run','--bounty-squad','-1'],

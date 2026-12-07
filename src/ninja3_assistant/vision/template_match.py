@@ -144,11 +144,11 @@ def _region_size(box, region_scale):
     return max(1, round(h * region_scale)), max(1, round(w * region_scale))
 
 
-def _roi_layout():
+def _roi_layout(catalog=CATALOG):
     """Map each template to a shared ROI input, so identical regions are
     cropped, centred and squared once instead of once per template."""
     order, mapping = [], {}
-    for index, template in enumerate(CATALOG):
+    for index, template in enumerate(catalog):
         key = (tuple(template.box), template.region_scale)
         if key not in mapping:
             mapping[key] = len(order)
@@ -158,7 +158,7 @@ def _roi_layout():
     return order, mapping['template_roi']
 
 
-def build_model():
+def build_model(catalog=CATALOG):
     """Build the whole project template-matching graph (no game pixels inside).
 
     Templates sharing a search region share one ROI input and one
@@ -170,7 +170,7 @@ def build_model():
     node = helper.make_node
     f32 = TensorProto.FLOAT
     nodes, weights, inputs = [], [], []
-    order, template_roi = _roi_layout()
+    order, template_roi = _roi_layout(catalog)
     for group, (box, region_scale) in enumerate(order):
         rh, rw = _region_size(box, region_scale)
         prefix = f'r{group}_'
@@ -182,7 +182,7 @@ def build_model():
         ])
 
     page_best, sprite_maps = [], []
-    for index, template in enumerate(CATALOG):
+    for index, template in enumerate(catalog):
         source = f'r{template_roi[index]}_'
         prefix = f't{index}_'
         rh, rw, th, tw = template.geometry()

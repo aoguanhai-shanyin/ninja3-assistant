@@ -33,6 +33,7 @@ internal static class SimulationReplay
         await StayOnlineAcrossReset();
         await YieldBetweenActivities();
         await YieldBetweenActivities(deadlinesDue: true);
+        await YieldBetweenActivities(deadlinesDue: true, background: true);
         await RecoverCapture();
         await VerifyOcrRequestLifecycle();
         var captureRates = await VerifyAdaptiveCapture();
@@ -971,24 +972,49 @@ internal static class SimulationReplay
         }
     }
 
-    public static async Task<object> VerifyDailyBounty(string hub, string tasks, string board, string model, string assets, string? expectedTaps)
+    public static async Task<object> VerifyDailyBounty(string hub, string tasks, string board, string model, string assets,
+        string? expectedTaps, bool rapid)
     {
         ScreenPoint[] expected = expectedTaps is null ? [new(155, 675), new(1025, 155), new(930, 400), new(382, 307)] :
             JsonElement.Parse(expectedTaps).EnumerateArray().Select(p => new ScreenPoint(p[0].GetInt32(), p[1].GetInt32())).ToArray();
         Check(expected.Length == 4, "S bounty replay requires four expected taps");
         byte[] hubPixels = Read(hub), tasksPixels = Read(tasks), boardPixels = Read(board);
+        var join = expected[^1];
+        ScreenPoint refresh = new(1146, 171);
+        byte[] joined = BoardNotice("bounty-daily/order-join-success", 574, 251);
+        byte[][] frames = rapid
+            ? [hubPixels, tasksPixels, hubPixels, boardPixels, boardPixels, boardPixels,
+                BoardNotice("join-disbanded", 488, 241), boardPixels,
+                BoardNotice("bounty-daily/order-join-started", 456, 241), boardPixels, joined]
+            : [hubPixels, tasksPixels, hubPixels, boardPixels, joined];
+        if (rapid)
+            expected = [.. expected, join, join, refresh, join, refresh, join];
         using var rank = await RankModel.Open(model, useGpu: true, requireGpu: true, batchSize: 6);
         await using var ocr = new OcrQueue(assets);
-        using var policy = new DailyBounty(assets, ocr, 'S', rank, activeInvite: false, passiveInvite: false);
-        var device = new MockTouch();
+        using var policy = new DailyBounty(assets, ocr, 'S', rank, activeInvite: false, passiveInvite: false, joinInterval: 60);
+        ReplayStep[] steps = [.. expected.Select((point, index) => new ReplayStep($"S bounty step {index + 1}",
+            point.X, point.Y, Tolerance: 0)), new ReplayStep("successful join notice")];
+        var device = new ReplayDevice(steps, frames);
         using var touch = new TouchLoop(device);
-        using var loop = new FrameLoop(new StepReplay([hubPixels, tasksPixels, hubPixels, boardPixels], device), policy, touch);
+        using var loop = new FrameLoop(device, policy, touch);
         var until = DateTime.UtcNow.AddSeconds(12);
-        while (DateTime.UtcNow < until && device.UpCount < 4 && !policy.Completion.IsCompleted && loop.Fault is null)
+        while (DateTime.UtcNow < until && device.Index < expected.Length && !policy.Completion.IsCompleted &&
+            loop.Fault is null && touch.Fault is null)
             await Task.Delay(25);
+        await Task.Delay(300); // The success notice must not produce any further joins or refreshes.
         await touch.Pause();
-        Check(device.Presses.SequenceEqual(expected), $"S bounty expected checked tasks and join, taps={string.Join(", ", device.Presses)}, fault={loop.Fault}, flow={policy.Completion.Exception}, metrics={ProtocolJson.Serialize(loop.Metrics())}");
-        return new { verified = true, taps = device.Presses.ToArray(), rank.Backend };
+        Check(device.Index == expected.Length && loop.Fault is null && touch.Fault is null,
+            $"S bounty replay stopped at step {device.Index + 1}: frame={loop.Fault}, touch={touch.Fault}, flow={policy.Completion.Exception}");
+        return new { verified = true, taps = expected, rank.Backend };
+
+        byte[] BoardNotice(string template, int x, int y)
+        {
+            using var image = Cv2.ImRead(board, ImreadModes.Color);
+            using var notice = Cv2.ImRead(Path.Combine(assets, template + ".png"), ImreadModes.Color);
+            using var destination = new Mat(image, new Rect(x, y, notice.Width, notice.Height));
+            notice.CopyTo(destination);
+            return ToCapture(image);
+        }
 
         static byte[] Read(string path)
         {
@@ -996,6 +1022,28 @@ internal static class SimulationReplay
             Check(image.Width == FrameLoop.Width && image.Height == FrameLoop.Height, $"invalid bounty replay frame {path}");
             return ToCapture(image);
         }
+    }
+
+    public static async Task<object> VerifyOwnedBounty(string board, string ownedList, string assets)
+    {
+        byte[][] frames = ReadFrames(board, ownedList, ownedList);
+        await using var ocr = new OcrQueue(assets);
+        using var policy = new DailyBounty(assets, ocr, 'S', null, false, false, ownedOrdersOnly: true);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        using var loop = new FrameLoop(new StepReplay(frames, device), policy, touch);
+        var until = DateTime.UtcNow.AddSeconds(12);
+        while (DateTime.UtcNow < until && device.UpCount < 2 && loop.Fault is null && !policy.Completion.IsCompleted)
+            await Task.Delay(25);
+        await Task.Delay(1300);
+        await touch.Pause();
+        var taps = device.Presses.ToArray();
+        Check(taps.Length == 2 && taps[0] == BountyOwnedOrderPage.Toggle &&
+            taps[1].X is >= 110 and <= 365 && taps[1].Y is >= 235 and <= 430 &&
+            policy.Scene == GameScene.BountyOwnedOrders && loop.Fault is null,
+            $"owned bounty must open the inventory, select its first S card and await a create button, " +
+            $"taps={string.Join(", ", taps)}, scene={policy.Scene}, fault={loop.Fault}, flow={policy.Completion.Exception}");
+        return new { verified = true, taps };
     }
 
     public static async Task<object> VerifyIntelligence(string before, string assets, int expectedShop)
@@ -1216,7 +1264,7 @@ internal static class SimulationReplay
         Check(waits == 2 && started == 2 && deferred == 2 && device.DownCount == 0, "idle frames repeated daily work");
     }
 
-    private static async Task YieldBetweenActivities(bool deadlinesDue = false)
+    private static async Task YieldBetweenActivities(bool deadlinesDue = false, bool background = false)
     {
         List<string> events = [];
         var start = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.FromHours(8));
@@ -1226,12 +1274,12 @@ internal static class SimulationReplay
         {
             var activity = new CheckpointProbe(events, deadlinesDue ? () => minutes++ : null);
             return new(activity, activity, activity.Completion, () => events.Add("finish"));
-        });
+        }, background: background);
         queue.Add("daily", () =>
         {
             var check = new TaskProbe(false);
             return new(check, check, check.Completion, () => events.Add("daily"));
-        });
+        }, afterOtherTasks: background);
         if (deadlinesDue)
         {
             foreach (string label in new[] { "house", "patrol" })
@@ -1247,7 +1295,8 @@ internal static class SimulationReplay
         using var touch = new TouchLoop(device);
         using var loop = new FrameLoop(new StepReplay([new byte[FrameLoop.BufferSize]], device), queue, touch);
         await queue.Completion.WaitAsync(TimeSpan.FromSeconds(4));
-        string[] expected = deadlinesDue ? ["start", "finish battle", "leave", "home", "house", "patrol", "resume", "finish", "daily"] :
+        string[] expected = background ? ["daily", "start", "finish battle", "leave", "home", "house", "patrol", "resume", "finish"] :
+            deadlinesDue ? ["start", "finish battle", "leave", "home", "house", "patrol", "resume", "finish", "daily"] :
             ["leave", "home", "daily", "resume", "finish"];
         Check(events.SequenceEqual(expected), $"unexpected checkpoint sequence: {string.Join(", ", events)}");
     }

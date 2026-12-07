@@ -20,9 +20,11 @@ jobs:
         run: python -m pip install -r requirements-lint.txt -e .
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
       - name: Lint Python
         run: python -m ruff check src tests tools
+      - name: Lint and build C# solution
+        run: python -m tools.testing.lint_csharp
       - name: Verify tracked assets
         run: python -m tools.build.check_assets --tracked-only
       - name: Verify core and native input

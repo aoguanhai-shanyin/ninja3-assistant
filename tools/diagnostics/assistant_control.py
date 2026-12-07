@@ -26,8 +26,10 @@ from ninja3_assistant.paths import project_root, published_worker
 
 
 ROOT = project_root()
-WEEKEND_MODES = ('daily', 'unlimited', *(str(n) for n in range(4, 26)))
-WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni')
+BOUNTY_TASKS = {'bounty', 'bounty_s', 'bounty_order'}
+WORKER_DAILY_CHOICES = (*CHORES, 'bounty_order')
+WEEKEND_MODES = ('daily', 'silver', 'unlimited', *(str(n) for n in range(4, 26)))
+WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni', 'brawl')
 ABYSS_DEFAULTS = dict(abyss_squad=0, abyss_first_relay=0, abyss_second_relay=0,
                       abyss_card_floor=1, abyss_percent_mode='remaining', abyss_percent_value=2,
                       abyss_paid_relay_date=None)
@@ -39,7 +41,7 @@ def weekend_rotation_option(value):
     for option in value.split(',') if isinstance(value, str) else ('',):
         activity, _, goal = option.partition('=')
         if (activity not in WEEKEND_ACTIVITIES or activity in seen or goal not in WEEKEND_MODES or
-                activity == 'oni' and goal != 'daily'):
+                activity == 'oni' and goal != 'daily' or goal == 'silver' and activity != 'brawl'):
             raise ValueError('weekend_rotation needs distinct activity=goal pairs')
         seen.add(activity)
     return value
@@ -62,7 +64,10 @@ class AssistantController:
         self.activity_enabled, self.activity_mode = False, 'daily'
         self.weekend_enabled, self.weekend_mode, self.weekend_activity = False, 'daily', 'multiplayer'
         self.weekend_rotation = None
+        self.weekend_squad = 0
         self.xumi_enabled = False
+        self.reverse_bounty_enabled = False
+        self.join_interval_ms = 30
         self.abyss_enabled = False
         self.family_abyss_enabled = False
         self.family_war_enabled = self.family_war_autofill = self.family_boss_help = False
@@ -88,7 +93,10 @@ class AssistantController:
                     'weekend_enabled': self.weekend_enabled, 'weekend_mode': self.weekend_mode,
                     'weekend_activity': self.weekend_activity,
                     'weekend_rotation': self.weekend_rotation,
+                    'weekend_squad': self.weekend_squad,
                     'xumi_enabled': self.xumi_enabled,
+                    'reverse_bounty_enabled': self.reverse_bounty_enabled,
+                    'join_interval_ms': self.join_interval_ms,
                     'abyss_enabled': self.abyss_enabled,
                     'family_abyss_enabled': self.family_abyss_enabled, **self.family_abyss_settings,
                     'family_war_enabled': self.family_war_enabled, 'family_war_autofill': self.family_war_autofill,
@@ -172,8 +180,8 @@ class AssistantController:
         return info
 
     def start(self, mode='hayabusa', *, activity_enabled=False, activity_mode='daily',hide_game_window=False,
-              weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer', weekend_rotation=None,
-              xumi_enabled=False, daily_tasks=(),
+              weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer', weekend_rotation=None, weekend_squad=0,
+              xumi_enabled=False, reverse_bounty_enabled=False, daily_tasks=(), join_interval_ms=30,
               bounty_grade=None, bounty_squad=0, pet_feed_reward=None,
               bounty_active_invite=True, bounty_passive_invite=True, bounty_alt_name=None,
               abyss_enabled=False,
@@ -216,18 +224,26 @@ class AssistantController:
             if (weekend_mode, weekend_activity) != ('daily', 'multiplayer'):
                 raise ValueError('weekend_rotation cannot be combined with a fixed activity or goal')
             weekend_enabled = True
-        if weekend_mode not in WEEKEND_MODES:
-            raise ValueError('weekend_mode must be a match count 4..25, unlimited, or daily')
+        if weekend_mode not in WEEKEND_MODES or weekend_mode == 'silver' and weekend_activity != 'brawl':
+            raise ValueError('weekend_mode must be a match count 4..25, unlimited, daily, or silver for brawl')
         if weekend_activity not in WEEKEND_ACTIVITIES:
-            raise ValueError('weekend_activity must be multiplayer, samescreen, or oni')
+            raise ValueError('weekend_activity must be multiplayer, samescreen, oni, or brawl')
         if weekend_enabled and weekend_activity == 'oni' and weekend_mode != 'daily':
             raise ValueError('oni requires weekend_mode daily')
         if weekend_enabled and mode != 'run':
             raise ValueError('weekend is available only in run mode')
+        if (type(weekend_squad) is not int or not 0 <= weekend_squad <= 20 or
+                weekend_squad and (mode != 'run' or not weekend_enabled)):
+            raise ValueError('weekend_squad must be an integer from 0 to 20 and requires a weekend activity in run mode')
         if not isinstance(xumi_enabled, bool):
             raise ValueError('xumi_enabled must be a boolean')
         if xumi_enabled and mode != 'run':
             raise ValueError('xumi is available only in run mode')
+        if type(reverse_bounty_enabled) is not bool or (reverse_bounty_enabled and mode != 'run'):
+            raise ValueError('reverse_bounty_enabled must be a boolean and is available only in run mode')
+        if (type(join_interval_ms) is not int or not 20 <= join_interval_ms <= 1000 or
+                (join_interval_ms != 30 and mode != 'run')):
+            raise ValueError('join_interval_ms must be an integer from 20 to 1000 and is available only in run mode')
         if not isinstance(abyss_enabled, bool):
             raise ValueError('abyss_enabled must be a boolean')
         if abyss_enabled and mode != 'run':
@@ -256,7 +272,7 @@ class AssistantController:
             if day is None or day.isoformat() != paid or day.weekday() != 4:
                 raise ValueError('paid relays require a Friday in YYYY-MM-DD format')
         if not isinstance(daily_tasks,(list,tuple)) or any(
-                not isinstance(kind,str) or kind not in CHORES for kind in daily_tasks):
+                not isinstance(kind,str) or kind not in WORKER_DAILY_CHOICES for kind in daily_tasks):
             raise ValueError('daily_tasks must be a list of known daily chores')
         if daily_tasks and mode != 'run':
             raise ValueError('daily chores are available only in run mode')
@@ -270,11 +286,11 @@ class AssistantController:
         if not isinstance(bounty_active_invite,bool) or not isinstance(bounty_passive_invite,bool):
             raise ValueError('bounty invitation options must be booleans')
         if not (bounty_active_invite and bounty_passive_invite) and not (
-                mode == 'run' and {'bounty','bounty_s'}.intersection(daily_tasks)):
+                mode == 'run' and BOUNTY_TASKS.intersection(daily_tasks)):
             raise ValueError('bounty invitation options require a bounty daily task in run mode')
         if bounty_alt_name is not None:
             if (not isinstance(bounty_alt_name, str) or not bounty_alt_name.strip() or '\x00' in bounty_alt_name or
-                    mode != 'run' or not bounty_active_invite or not {'bounty', 'bounty_s'}.intersection(daily_tasks)):
+                    mode != 'run' or not bounty_active_invite or not BOUNTY_TASKS.intersection(daily_tasks)):
                 raise ValueError('bounty_alt_name requires active invitations and a bounty daily task in run mode')
             bounty_alt_name = bounty_alt_name.strip()
         if pet_feed_reward is not None and (not isinstance(pet_feed_reward,str) or
@@ -295,7 +311,10 @@ class AssistantController:
             self.weekend_enabled, self.weekend_mode = weekend_enabled, weekend_mode
             self.weekend_activity = weekend_activity
             self.weekend_rotation = weekend_rotation
+            self.weekend_squad = weekend_squad
             self.xumi_enabled = xumi_enabled
+            self.reverse_bounty_enabled = reverse_bounty_enabled
+            self.join_interval_ms = join_interval_ms
             self.abyss_enabled = abyss_enabled
             self.family_abyss_enabled, self.family_abyss_settings = family_abyss_enabled, abyss
             self.family_war_enabled, self.family_war_autofill = family_war_enabled, family_war_autofill
@@ -360,8 +379,14 @@ class AssistantController:
                 elif self.weekend_enabled:
                     command += ['--weekend-enabled', '--weekend-mode', self.weekend_mode,
                                 '--weekend-activity', self.weekend_activity]
+                if self.weekend_squad:
+                    command += ['--weekend-squad', str(self.weekend_squad)]
                 if self.xumi_enabled:
                     command.append('--xumi-enabled')
+                if self.reverse_bounty_enabled:
+                    command.append('--reverse-bounty-enabled')
+                if self.join_interval_ms != 30:
+                    command.extend(('--join-interval-ms', str(self.join_interval_ms)))
                 if self.abyss_enabled:
                     command.append('--abyss-enabled')
                 if self.family_war_enabled:
@@ -601,7 +626,10 @@ class AssistantController:
                               weekend_mode=message.get('weekend_mode','daily'),
                               weekend_activity=message.get('weekend_activity','multiplayer'),
                               weekend_rotation=message.get('weekend_rotation'),
+                              weekend_squad=message.get('weekend_squad', 0),
                               xumi_enabled=message.get('xumi_enabled', False),
+                              reverse_bounty_enabled=message.get('reverse_bounty_enabled', False),
+                              join_interval_ms=message.get('join_interval_ms', 30),
                               abyss_enabled=message.get('abyss_enabled', False),
                               family_abyss_enabled=message.get('family_abyss_enabled', False),
                               family_abyss_settings={k: message[k] for k in ABYSS_DEFAULTS if k in message},
@@ -708,7 +736,10 @@ def main():
     parser.add_argument('--weekend-mode',choices=WEEKEND_MODES)
     parser.add_argument('--weekend-activity',choices=WEEKEND_ACTIVITIES)
     parser.add_argument('--weekend-rotation', type=weekend_rotation_option)
+    parser.add_argument('--weekend-squad', type=int, choices=range(21), metavar='0..20')
     parser.add_argument('--xumi-enabled', action='store_true')
+    parser.add_argument('--reverse-bounty-enabled', action='store_true')
+    parser.add_argument('--join-interval-ms', type=int)
     parser.add_argument('--abyss-enabled', action='store_true')
     parser.add_argument('--family-abyss-enabled', action='store_true')
     parser.add_argument('--family-war-enabled', action='store_true')
@@ -719,7 +750,7 @@ def main():
     for key, default in CAPTURE_FPS_DEFAULTS.items():
         parser.add_argument('--' + key.replace('_', '-'), type=int, choices=range(1, 61), metavar='1..60',
                             help=f'capture FPS in run mode (default {default})')
-    parser.add_argument('--daily-tasks',nargs='+',choices=tuple(CHORES),default=[])
+    parser.add_argument('--daily-tasks',nargs='+',choices=WORKER_DAILY_CHOICES,default=[])
     parser.add_argument('--bounty-grade',choices=('D','C','B','A'))
     parser.add_argument('--bounty-squad',type=int,choices=range(21),default=0,
                         help='bounty squad 1..20; 0 keeps the current squad')
@@ -765,10 +796,19 @@ def main():
         parser.error('weekend requires --command start --mode run')
     if args.weekend_rotation is not None and (args.weekend_mode is not None or args.weekend_activity is not None):
         parser.error('weekend rotation cannot be combined with a fixed activity or goal')
+    if args.weekend_squad is not None and (args.command != 'start' or args.mode != 'run' or
+                                          not (args.weekend_enabled or args.weekend_rotation is not None)):
+        parser.error('--weekend-squad requires a weekend activity in run mode')
     if args.weekend_enabled and args.weekend_activity == 'oni' and args.weekend_mode not in (None, 'daily'):
         parser.error('oni requires --weekend-mode daily')
+    if args.weekend_mode == 'silver' and args.weekend_activity != 'brawl':
+        parser.error('--weekend-mode silver requires --weekend-activity brawl')
     if args.xumi_enabled and (args.command != 'start' or args.mode != 'run'):
         parser.error('xumi requires --command start --mode run')
+    if (args.reverse_bounty_enabled or args.join_interval_ms is not None) and (args.command != 'start' or args.mode != 'run'):
+        parser.error('reverse bounty and join interval options require --command start --mode run')
+    if args.join_interval_ms is not None and not 20 <= args.join_interval_ms <= 1000:
+        parser.error('join-interval-ms requires an integer from 20 to 1000')
     if args.abyss_enabled and (args.command != 'start' or args.mode != 'run'):
         parser.error('abyss requires --command start --mode run')
     if args.daily_tasks and (args.command != 'start' or args.mode != 'run'):
@@ -782,7 +822,7 @@ def main():
         parser.error('bounty-squad is unavailable in capture or boss-profile mode')
     if not (args.bounty_active_invite and args.bounty_passive_invite) and not (
             args.command == 'start' and args.mode == 'run' and
-            {'bounty','bounty_s'}.intersection(args.daily_tasks)):
+            BOUNTY_TASKS.intersection(args.daily_tasks)):
         parser.error('bounty invitation options require a bounty daily task in run mode')
     if args.pet_feed_reward is not None and (args.command != 'start' or args.mode != 'run' or
                                              'pet_feed' not in args.daily_tasks):
@@ -810,8 +850,14 @@ def main():
             elif args.weekend_enabled:
                 message.update(weekend_enabled=True,weekend_mode=args.weekend_mode or 'daily',
                                weekend_activity=args.weekend_activity or 'multiplayer')
+            if args.weekend_squad:
+                message['weekend_squad'] = args.weekend_squad
             if args.xumi_enabled:
                 message['xumi_enabled'] = True
+            if args.reverse_bounty_enabled:
+                message['reverse_bounty_enabled'] = True
+            if args.join_interval_ms is not None:
+                message['join_interval_ms'] = args.join_interval_ms
             if args.abyss_enabled:
                 message['abyss_enabled'] = True
             if args.family_abyss_enabled:

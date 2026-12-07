@@ -1,0 +1,80 @@
+using OpenCvSharp;
+using Xunit;
+
+namespace Ninja3Worker;
+
+public sealed class BountyRecruitmentTests
+{
+    [Fact]
+    public void SoloRoomRequiresBothGuestCardsToBeVisiblyEmpty()
+    {
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Assert.False(BountyRosterPage.RoomLooksSolo(frame));
+        foreach (int x in new[] { 535, 785 })
+            Cv2.Rectangle(frame, new Rect(x, 165, 16, 45), new Scalar(90, 72, 41, 255), -1);
+        Assert.True(BountyRosterPage.RoomLooksSolo(frame));
+        Cv2.Rectangle(frame, new Rect(785, 166, 8, 32), Scalar.White, -1);
+        Assert.False(BountyRosterPage.RoomLooksSolo(frame));
+        Assert.False(BountyRosterPage.RoomLooksFull(frame));
+    }
+
+    [Theory]
+    [InlineData("地区频道")]
+    [InlineData("杭州市")]
+    public void RegionRecruitmentSendsOnceAfterTheChannelIsConfirmed(string region)
+    {
+        var recruitment = new RegionRecruitment();
+        List<ScreenPoint> taps = [];
+        List<string> messages = [];
+        long now = Qpc.Now;
+        int closes = 0;
+        Assert.True(recruitment.Begin(now, Tap, new(1196, 59)));
+        Feed("组队频道", 1);
+        Feed(region, 2);
+        Feed(region, 3);
+        Feed(region, 4, "58秒后可以再次发送消息");
+        Assert.Equal([new(1196, 59), new(1212, 440), new(1045, 601)], taps);
+        Assert.Equal(["地区频道招募已发送。"], messages);
+        Assert.True(recruitment.Sent);
+        Assert.Equal(1, closes);
+        recruitment.Reset();
+        Assert.False(recruitment.Available(now + Qpc.Milliseconds(5000)));
+
+        void Feed(string channel, int seconds, string? notice = null) =>
+            Present(recruitment, now, channel, seconds, Tap, () => { closes++; return true; }, messages.Add, notice);
+        bool Tap(ScreenPoint point) { taps.Add(point); return true; }
+    }
+
+    [Fact]
+    public void CyclingNonRegionalChannelsDoesNotSendRecruitment()
+    {
+        var recruitment = new RegionRecruitment();
+        List<ScreenPoint> taps = [];
+        int closes = 0;
+        long now = Qpc.Now;
+        Assert.True(recruitment.Begin(now, Tap, new(1196, 59)));
+        string[] channels = ["组队频道", "竞赛频道", "家族频道", "组队频道"];
+        for (int i = 0; i < channels.Length; i++)
+            Present(recruitment, now, channels[i], i + 1, Tap, () => { closes++; return true; }, _ => { });
+        Assert.Equal([new(1196, 59), new(1212, 440), new(1212, 440), new(1212, 440)], taps);
+        Assert.True(recruitment.Finished);
+        Assert.False(recruitment.Sent);
+        Assert.Equal(1, closes);
+
+        bool Tap(ScreenPoint point) { taps.Add(point); return true; }
+    }
+
+    private static void Present(RegionRecruitment recruitment, long now, string channel, int seconds,
+        Func<ScreenPoint, bool> tap, Func<bool> close, Action<string> status, string? notice = null)
+    {
+        List<OcrQueue.Word> words = [new("选择频道", 833, 426, 84, 28), new(channel, 1035, 426, 103, 28),
+            new("发送消息", 993, 585, 104, 32)];
+        if (notice is not null) words.Add(new(notice, 911, 640, 263, 27));
+        using var rgba = new Mat(720, 1280, MatType.CV_8UC4, Scalar.White);
+        Cv2.Rectangle(rgba, new Rect(952, 586, 37, 29), new Scalar(251, 209, 70, 255), -1);
+        foreach (var word in words)
+            Cv2.Rectangle(rgba, new Rect(word.X + 3, word.Y + 3, word.Width - 6, word.Height - 6), Scalar.Black, 2);
+        using var bgra = rgba.CvtColor(ColorConversionCodes.RGBA2BGRA);
+        Assert.True(recruitment.Run(now + Qpc.Milliseconds(seconds * 1000), words.ToArray(), bgra, bgra, rgba, tap, close, status));
+    }
+}

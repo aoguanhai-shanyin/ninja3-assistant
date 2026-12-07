@@ -29,9 +29,9 @@ internal static class SdkSessionVerification
 
         try
         {
-            using var capture = starting || cancel
-                ? new MuMuCapture(folder, index, stopped.Token, DisplayPending)
-                : new MuMuCapture(folder, index);
+            const string package = "com.pandadastudio.ninjamustdie3.mi";
+            using var capture = new MuMuCapture(folder, index, package, stopped.Token,
+                starting || cancel ? DisplayPending : null);
             if (cancel || notices != (starting ? 1 : 0))
                 throw new InvalidOperationException("Unexpected game display startup result.");
             var device = new NativeTouchDevice(capture);

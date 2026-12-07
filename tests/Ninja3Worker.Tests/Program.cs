@@ -25,7 +25,7 @@ internal static class TestProgram
                     "verify-regional-boss-listening", "verify-regional-boss-performance", "verify-regional-watch",
                     "verify-preset", "verify-monthly", "verify-free", "verify-limited", "verify-house",
                     "verify-friend-rice", "verify-pet", "verify-rank", "verify-village", "verify-shop", "verify-arena",
-                    "verify-quiz", "verify-bounty-battle", "verify-daily-bounty", "verify-intelligence",
+                    "verify-quiz", "verify-bounty-battle", "verify-daily-bounty", "verify-owned-bounty", "verify-intelligence",
                     "verify-abyss", "verify-family-abyss-battle", "verify-family-abyss-schedule", "verify-xumi",
                     "verify-xumi-combat", "verify-weekend", "verify-hayabusa", "verify-activity-plugins",
                     "verify-activity-settlement", "verify-output", "verify-sdk-session", "verify-network",
@@ -136,7 +136,10 @@ internal static class TestProgram
                     break;
                 case "verify-daily-bounty":
                     Emit("verification", await SimulationReplay.VerifyDailyBounty(Required("--hub"), Required("--tasks"),
-                        Required("--board"), Required("--rank-board-model"), assets, Option("--expected-taps")));
+                        Required("--board"), Required("--rank-board-model"), assets, Option("--expected-taps"), args.Contains("--rapid")));
+                    break;
+                case "verify-owned-bounty":
+                    Emit("verification", await SimulationReplay.VerifyOwnedBounty(Required("--board"), Required("--owned-list"), assets));
                     break;
                 case "verify-intelligence":
                     Emit("verification", await SimulationReplay.VerifyIntelligence(Required("--before"), assets,

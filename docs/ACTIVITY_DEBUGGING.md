@@ -17,7 +17,7 @@ $out = ".\build\debug-activities\$id"
 & $py -m tools.build.build_activity $id --worker $worker --dotnet $sdk --output-dir $out
 ```
 
-`activity-abi` 列出所选 Worker 的活动 ID 和构建标识。构建成功会生成 `$out\$id.dll`，并已用同一个 Worker 校验文件的活动标识、宿主版本及工厂签名。这个步骤可以独立于游戏运行。[构建清单](../tools/build/build_activity.py) · [注册工厂](../worker/Activities.cs)
+`activity-abi` 列出所选 Worker 的活动 ID 和构建标识。构建成功会生成 `$out\$id.dll`，并已用同一个 Worker 校验文件的活动标识、宿主版本及工厂签名。这个步骤可以独立于游戏运行。[构建清单](../tools/build/build_activity.py) · [注册工厂](../worker/Activities/Activities.cs)
 
 ## 选一次行为验证
 
@@ -30,7 +30,7 @@ $out = ".\build\debug-activities\$id"
 | 缺少游戏截图，先查调度或计数 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-regional-boss-progress` | 使用临时进度目录和子进程，检查重复结算、并发计数和次日重置。 |
 | 验证选中的 Boss 策略 DLL | 运行下一段版本校验 | 暂停、过期帧及触控回执断言直接运行候选 DLL 的时间线实现。 |
 
-要复现已有共享素材的 S 级悬赏录制，选 `--tasks bounty_s_115602`。素材下载、固定目录、Worker 版本和四次预期点击见[三帧回放说明](../tests/README.md#s-级悬赏的三帧回放)。
+要复现已有共享素材的 S 级悬赏录制，选 `--tasks bounty_s_115602`。素材、入口点击和连点停止条件见[三帧回放说明](../tests/README.md#s-级悬赏的三帧回放)。
 
 常规日常和结算回放调用所选 Worker 程序集内置的策略。只重新编译外置 DLL 时，这些回放仍会执行原有的内置策略。插件装载机制另有 [verify_activity_plugins](../tools/testing/verify_activity_plugins.py)，它用测试邮件 DLL 验证调度、替换和卸载，并构造错误的 Boss 策略验证预检能捕获回归。
 
@@ -51,42 +51,78 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 ## 活动索引
 
-第一列是独立构建的 ID，第二列是 `worker/` 下的主源码名。共用源码的 ID 可以分别构建，完整的附属 C# 文件列表见[构建清单](../tools/build/build_activity.py)。离线列的「日常」指 `verify_daily_worker --tasks <ID>`，「场景」指测试程序的 `--mode verify-activity-settlement --activity <场景名> --repository .`。这两类通常需要 `tests/fixtures/` 下的本地回放。表中 `verify` 和 `verify-*` 回放通过上文的 `worker_replay --mode` 执行。Boss 策略 DLL 的 `verify-boss-profile` 预检直接在目标 Worker 执行。
+第一列是独立构建的 ID，第二列链接到 `worker/` 下的主源码。共用源码的 ID 可以分别构建，完整的附属 C# 文件列表见[构建清单](../tools/build/build_activity.py)。离线列的「日常」指 `verify_daily_worker --tasks <ID>`，「场景」指测试程序的 `--mode verify-activity-settlement --activity <场景名> --repository .`。这两类通常需要 `tests/fixtures/` 下的本地回放。表中 `verify` 和 `verify-*` 回放通过上文的 `worker_replay --mode` 执行。Boss 策略 DLL 的 `verify-boss-profile` 预检直接在目标 Worker 执行。
 
 实测列的「日常」指控制器 `--command start --mode run --daily-tasks <任务名>`。其他以 `--` 开头的活动开关接在 `--mode run` 后。需要单选时只传目标活动，保留目标本身所需的邀请、时段和配置条件。
 
 | 活动 ID | 主源码 | 定向离线入口 | 实测选择 |
 | --- | --- | --- | --- |
-| `monthly` | MonthlySignIn.cs | 日常，另有场景 `monthly-eleven` | 日常 `monthly` |
-| `limited` | LimitedSignIn.cs | 日常，另有场景 `limited-day-eight` | 日常 `limited` |
-| `blessing`、`weapon`、`curse` | FreeDailyAttempt.cs | 日常，传对应 ID，咒印入口另有场景 `curse-entry` | 日常，传对应 ID |
-| `bounty_shop`、`daily_shop` | CoinShop.cs | 日常，传对应 ID，场景 `shop-buttons` | 日常，传对应 ID |
-| `house` | HouseTraining.cs | 日常，另有场景 `house-interrupt` | 日常 `house` |
-| `friend_rice` | FriendRice.cs | 日常 | 日常 `friend_rice` |
-| `village` | VillageSweep.cs | 日常，另有场景 `village-reward-tooltip` | 日常 `village` |
-| `rank` | RankRewards.cs | 日常 | 日常 `rank` |
-| `pet_feed` | PetPatrol.cs | 日常，主页入口用 `verify-pet --home <空闲主页图> --after <巡逻倒计时主页图>` | 日常 `pet_feed`，可指定 `--pet-feed-reward` |
-| `arena_reward` | ArenaRewards.cs | 日常 | 日常 `arena_reward` |
-| `landlady_quiz` | LandladyQuiz.cs | 日常，另有场景 `quiz-six` | 日常 `landlady_quiz` |
-| `bounty`、`bounty_s` | DailyBounty.cs | 日常，分别传 ID，场景 `bounty-defeat`、`bounty-s-refresh` | 日常，传对应 ID，普通悬赏按配置传 `--bounty-grade` |
-| `bounty-invite` | DailyBounty.cs | 场景 `board-invite-152`、`hall-invite`、`bounty-guest-room` | 日常 `bounty` 或 `bounty_s`，开启被动邀请后由符合配置的来邀触发 |
-| `mail` | MailboxRewards.cs | 场景 `mailbox-empty`、`mailbox-attachment` | 日常 `mail` |
-| `battle_pass` | BattlePassRewards.cs | 场景 `battle-pass` | 日常 `battle_pass` |
-| `workshop` | CreativeWorkshop.cs | 场景 `creative-workshop`、`workshop-course` | 日常 `workshop` |
-| `regional_boss` | RegionalBoss.cs | `verify-regional-boss-progress`。有素材时运行 `verify-regional-boss-policy --repository .` | 日常 `regional_boss` |
-| `family-boss`、`family-boss-invite` | FamilyBoss.cs | 场景 `family-boss-create` 含建队及来宾等待，`family-boss-claim` 查领奖 | 自建用日常 `family_boss`。来宾用 `--family-boss-help`，等待邀请 |
-| `family-war` | FamilyWarActivity.cs | 场景 `family-war`、`family-war-last-five-seconds` | `--family-war-enabled`。补位用 `--family-war-autofill` |
-| `family-abyss`、`family-abyss-rewards` | FamilyAbyssChallenge.cs | [调度回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssScheduleReplay.cs)用 `verify-family-abyss-schedule`，无需截图。[战斗回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssBattleReplay.cs)用 `verify-family-abyss-battle`。配卡场景 `family-abyss-card-prestart`、`family-abyss-card-attempt-drop` 验证开战前六白及掉次数换保命卡。其他固定场景包括 `family-abyss-preparation`、`family-abyss-rewards`、`family-abyss-settlement` | `--family-abyss-enabled`，调度器按时段分别创建挑战或领奖策略 |
-| `abyss` | AbyssPreparation.cs | 场景 `abyss`、`abyss-claims`、`abyss-full` | `--abyss-enabled` |
-| `intelligence` | IntelligenceActivity.cs | 场景 `intelligence`、`intelligence-match`。单帧用 `intelligence-screen-probe --image <图> --cpu` | `--activity-enabled --activity-mode daily` |
-| `xumi` | XumiTrials.cs | 场景 `xumi`。录制目录可用 `verify-xumi-combat --runs <目录>` | `--xumi-enabled` |
-| `weekend-rotation` | WeekendRotation.cs | 场景 `weekend-rotation`、`weekend-rotation-invitation` | 如 `--weekend-rotation multiplayer=daily`，按开放状态交给子活动 |
-| `oni` | WeekendOni.cs | 场景 `weekend-oni-entry`、`weekend-oni-combat` | `--weekend-enabled --weekend-activity oni --weekend-mode daily` |
-| `multiplayer`、`samescreen` | WeekendRace.cs | 场景 `weekend` 回放多人竞速。`weekend-rotation` 含同屏入口识别 | `--weekend-enabled --weekend-activity <ID>` |
-| `boss-profile` | BossDodgePolicy.cs | 上面的 `verify-boss-profile` 候选 DLL 校验 | 控制器 `--mode boss-profile --boss-profile <配置> --observe-only --boss-strategy-version <预检版本>` 可只观察 |
-| `hayabusa` | HayabusaTrial.cs | `verify-hayabusa --timed-touch` 检查定时触控。视频与实帧选项见 [Worker 说明](../worker/README.md) | 控制器 `--mode observe` 可只观察隼白。`--mode hayabusa` 会控制游戏 |
-| `reverse-bounty` | ReverseBounty.cs | 场景 `bounty-quota-evidence` 检查房间奖励上限识别。列表可用 `bounty-board-probe --reverse --image <图> --cpu` | 控制器单独 `--mode run` 进入逆袭悬赏，不传日常及其他活动开关 |
-| `training-probe` | TrainingProbe.cs | `verify` 检查共用帧循环和触控撤回。训练所进场路径需实机 | Worker 直接用 `--mode training-probe --folder <MuMu目录> --index <实例> --stop-at-setup`，会操作到训练设置页 |
+| `monthly` | [MonthlySignIn.cs](../worker/Activities/Daily/MonthlySignIn.cs) | 日常，另有场景 `monthly-eleven` | 日常 `monthly` |
+| `limited` | [LimitedSignIn.cs](../worker/Activities/Daily/LimitedSignIn.cs) | 日常，另有场景 `limited-day-eight` | 日常 `limited` |
+| `blessing`、`weapon`、`curse` | [FreeDailyAttempt.cs](../worker/Activities/Daily/FreeDailyAttempt.cs) | 日常，传对应 ID，咒印入口另有场景 `curse-entry` | 日常，传对应 ID |
+| `bounty_shop`、`daily_shop` | [CoinShop.cs](../worker/Activities/Daily/CoinShop.cs) | 日常，传对应 ID，场景 `shop-buttons` | 日常，传对应 ID |
+| `house` | [HouseTraining.cs](../worker/Activities/Daily/HouseTraining.cs) | 日常，另有场景 `house-interrupt` | 日常 `house` |
+| `friend_rice` | [FriendRice.cs](../worker/Activities/Daily/FriendRice.cs) | 日常 | 日常 `friend_rice` |
+| `village` | [VillageSweep.cs](../worker/Activities/Daily/VillageSweep.cs) | 日常，另有场景 `village-reward-tooltip` | 日常 `village` |
+| `rank` | [RankRewards.cs](../worker/Activities/Daily/RankRewards.cs) | 日常 | 日常 `rank` |
+| `pet_feed` | [PetPatrol.cs](../worker/Activities/Daily/PetPatrol.cs) | 日常，主页入口用 `verify-pet --home <空闲主页图> --after <巡逻倒计时主页图>` | 日常 `pet_feed`，可指定 `--pet-feed-reward` |
+| `arena_reward` | [ArenaRewards.cs](../worker/Activities/Daily/ArenaRewards.cs) | 日常 | 日常 `arena_reward` |
+| `landlady_quiz` | [LandladyQuiz.cs](../worker/Activities/Daily/LandladyQuiz.cs) | `quiz-six` 验证答案反馈，`quiz-152-gift` 验证送分题的两个相同错误选项以及普通题重复保护 | 日常 `landlady_quiz` |
+| `bounty`、`bounty_s` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 日常，分别传 ID，场景 `bounty-defeat`、`bounty-s-refresh` | 日常，传对应 ID，普通悬赏按配置传 `--bounty-grade` |
+| `bounty_order` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) / [BountyOwnedOrderPage.cs](../worker/Activities/Bounty/BountyOwnedOrderPage.cs) | `verify-owned-bounty --board <公开列表帧> --owned-list <我的召令列表帧>` 检查选卡。地区招募由 `BountyRecruitmentTests` 检查 | `--daily-tasks bounty_order`，只清自己持有的 S 级召令。开启主动邀请且未指定小号时，单人房通过邀请抽屉的地区频道招募一次 |
+| `bounty-invite` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 场景 `board-invite-152`、`hall-invite`、`bounty-guest-room` | 日常 `bounty` 或 `bounty_s`，开启被动邀请后由符合配置的来邀触发 |
+| `mail` | [MailboxRewards.cs](../worker/Activities/Daily/MailboxRewards.cs) | 场景 `mailbox-empty`、`mailbox-attachment` | 日常 `mail` |
+| `battle_pass` | [BattlePassRewards.cs](../worker/Activities/Daily/BattlePassRewards.cs) | 场景 `battle-pass` | 日常 `battle_pass` |
+| `workshop` | [CreativeWorkshop.cs](../worker/Activities/Workshop/CreativeWorkshop.cs) | 场景 `creative-workshop`、`workshop-course` | 日常 `workshop` |
+| `regional_boss` | [RegionalBoss.cs](../worker/Activities/Regional/RegionalBoss.cs) | `verify-regional-boss-progress`。有素材时运行 `verify-regional-boss-policy --repository .` | 日常 `regional_boss` |
+| `family-boss`、`family-boss-invite` | [FamilyBoss.cs](../worker/Activities/Family/FamilyBoss.cs) | `family-boss-create`、`family-boss-claim` 覆盖建队领奖。`family-boss-152-abyss-recovery`、`family-boss-152-slow-load`、`family-boss-152-hard-locked` 回放误入深渊、慢载入和困难未解锁 | 自建用日常 `family_boss`。来宾用 `--family-boss-help`，等待邀请 |
+| `family-war` | [FamilyWarActivity.cs](../worker/Activities/Family/FamilyWarActivity.cs) | `family-war-152-shortcut`、`family-war-152-team-settlement`、`family-war-152-top-scroll` 覆盖进场、团本提交和积分页。`family-war-152-head-decision`、`family-war-152-head-defeat`、`family-war-152-final-score-scroll` 回放头目战决策、战败和赛后积分页。另有 `family-war-return-for-upper-chest`、`family-war-last-five-seconds` | `--family-war-enabled`。补位用 `--family-war-autofill` |
+| `family-abyss`、`family-abyss-rewards` | [FamilyAbyssChallenge.cs](../worker/Activities/Abyss/FamilyAbyssChallenge.cs) | [调度回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssScheduleReplay.cs)用 `verify-family-abyss-schedule`，无需截图。[战斗回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssBattleReplay.cs)用 `verify-family-abyss-battle`。配卡场景 `family-abyss-card-prestart`、`family-abyss-card-attempt-drop` 验证开战前六白及掉次数换保命卡。其他固定场景包括 `family-abyss-preparation`、`family-abyss-rewards`、`family-abyss-settlement` | `--family-abyss-enabled`，调度器按时段分别创建挑战或领奖策略 |
+| `abyss` | [AbyssPreparation.cs](../worker/Activities/Abyss/AbyssPreparation.cs) | 场景 `abyss`、`abyss-claims`、`abyss-full` | `--abyss-enabled` |
+| `intelligence` | [IntelligenceActivity.cs](../worker/Activities/Intelligence/IntelligenceActivity.cs) | 场景 `intelligence`、`intelligence-match`。单帧用 `intelligence-screen-probe --image <图> --cpu` | `--activity-enabled --activity-mode daily` |
+| `xumi` | [XumiTrials.cs](../worker/Activities/Xumi/XumiTrials.cs) | 场景 `xumi`。录制目录可用 `verify-xumi-combat --runs <目录>` | `--xumi-enabled` |
+| `weekend-rotation` | [WeekendRotation.cs](../worker/Activities/Weekend/WeekendRotation.cs) | 场景 `weekend-rotation`、`weekend-rotation-invitation` | 如 `--weekend-rotation multiplayer=daily`，按开放状态交给子活动 |
+| `oni` | [WeekendOni.cs](../worker/Activities/Weekend/WeekendOni.cs) | 场景 `weekend-oni-entry`、`weekend-oni-combat` | `--weekend-enabled --weekend-activity oni --weekend-mode daily` |
+| `brawl` | [WeekendBrawl.cs](../worker/Activities/Weekend/WeekendBrawl.cs) | `weekend-brawl` 覆盖进场、跳过接力和宝箱积分。`weekend-brawl-advance-wait` 和 `weekend-brawl-advance-timeout` 用 185 实机无 HUD 帧验证等待第二轮及超时上限。`weekend-brawl-card-equip` 验证选牌和装备复查 | `--weekend-enabled --weekend-activity brawl --weekend-mode daily --weekend-squad 0` |
+| `multiplayer`、`samescreen` | [WeekendRace.cs](../worker/Activities/Weekend/WeekendRace.cs) | 场景 `weekend` 回放多人竞速。`weekend-rotation` 含同屏入口识别 | `--weekend-enabled --weekend-activity <ID>` |
+
+`--weekend-squad` 与 `--bounty-squad` 独立。`0` 沿用已部署小队，`1`–`20` 指定周末小队。
+
+`squad-ten-equip-hidden` 重放 185 切换到小队 10 后，左栏把「使用中」标记滚出可见区的实机画面。回放验证已有确认点击时核对装备成功提示，以及错过提示后滚动左栏重查「使用中」，两条路径都须返回主页才记录小队已确认。
+
+`brawl-other-task-recovery` 从误入的乱斗轨迹、结算、宝箱说明、大厅和介绍页退出，再继续原任务。战斗中不猜退出坐标。`brawl-rotate-recovery` 验证周末轮换启动时先退出遗留结算，再按原目标继续。两种恢复都不会给旧对局补记进度。
+
+`family-ss-plus-invite` 在实机邀请底图上合成族员 SS+ 标题，验证拒绝超出支持等级的邀请后继续任务。`board-invite-152` 同时验证普通合规邀请仍可接受。
+
+乱斗回放用 `tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/` 的本地实机帧，模板按资源清单放入 `assets/weekend-brawl/`。宝箱积分和排名分是两项指标，不用排名分判断结算成功。
+
+`weekend-brawl-shop`、`weekend-brawl-shop-mixed` 和 `weekend-brawl-shop-insufficient` 分别验证优先购买强壮、跳过灰色的优先牌、以及全灰时不点击。金色鱼标确定可购买卡位，卡面图标确定优先级，不读取余额、价格或卡牌文字。`weekend-brawl-shop-live-layout` 覆盖 185 实机的大标题和较宽卡位。不限场次用 `--weekend-mode unlimited`，与所选日常同时启用时先清理日常。
+
+`weekend-brawl-shop-live-hud` 使用遮住余额的购买帧及保留实机余额的灰色帧，验证按卡牌金币图标而不是余额数字决定购买，并在被点击的卡位变为不可买后确认。
+
+`weekend-brawl-shop-repeat` 验证一次商店弹出期间，买下强壮后继续购买剩下的金标牌，全部变灰才停止点击。
+
+忍界乱斗有三个独立目标。`daily` 领满 3 个积分宝箱就停，`silver` 领到银箱就停，`unlimited` 不因宝箱进度停止。`weekend-brawl-goals` 使用实机宝箱说明页及替换计数数字的对照帧，验证两个宝箱条件独立生效，以及两种都领满后仍继续确认匹配。
+
+`weekend-brawl-survival` 对照低血地刺与无障碍实机帧。`weekend-brawl-ninjutsu` 回放 185 的兔形跳跃 HUD，核对忍术按钮出现在头像上方和下方时都能点击，首次点击后仍就绪能独立重试，封印和头像区域不触发忍术输入。悬赏、家族深渊、讨伐鬼族、忍界乱斗和竞速共用忍术识别与释放。各活动保留自己的 HUD 布局、释放时机及独立触控通道。双椒的两次分招和最后一次原图标点击由同一套回归验证。
+
+`weekend-brawl-ninjutsu-wallet` 回放金币角标遮住左上忍术环的实机画面，区分冷却、未满和就绪。
+
+`weekend-brawl-sea-spikes` 回放海图珊瑚刺接近角色的画面，验证近身时触发两段跳。对照帧的空中卡牌不会被识别为珊瑚刺。
+
+`weekend-brawl-deep-reef` 用 152 跌进海图深坑前的实机帧验证下沿珊瑚、两段跳，以及短暂漏帧时保留下翻抑制。平地稳定后恢复正常滑步，空中卡牌不触发检测。
+
+`weekend-brawl-fast-pit` 使用 185 的下坡坠坑前序列，验证看到断崖后先停止下翻，并根据断面逼近速度提前两段跳。
+
+`weekend-brawl-rope` 回放熔岩图的绳上和绳下控制，再切回地面。它核对绳索期间没有下翻，地面才恢复滑步。上方有旧竞速地板模板时，另查两次向上输入。
+
+观察掉血或坠落时，先连续采帧，再把关键帧前后合成一张图。例如 `python -m tools.replay.frame_sheet <截图目录> --focus <首次掉血或坠落截图文件名> --before 6 --after 2 --step 0.8 --output <证据目录>/before-death.png`。工具使用本次截图的文件时间标相对秒数，保留关键点附近的原始帧密度。
+
+周末模板识别共用 ONNX 运行时。多人和同屏竞速沿用同一模型，忍界乱斗按战斗控制和大厅/结算分组，讨伐鬼族使用活动入口/大厅分组。ONNX 找候选位置，原有前景和亮度复核只检查候选附近，绳索和地形规则不变。`weekend-oni-onnx` 在实际帧上检查 ONNX 入口和大厅识别。候选包的乱斗回放默认使用包内 ONNX 分组。
+| `boss-profile` | [BossDodgePolicy.cs](../worker/Activities/BossProfile/BossDodgePolicy.cs) | 上面的 `verify-boss-profile` 候选 DLL 校验 | 控制器 `--mode boss-profile --boss-profile <配置> --observe-only --boss-strategy-version <预检版本>` 可只观察 |
+| `hayabusa` | [HayabusaTrial.cs](../worker/Activities/Hayabusa/HayabusaTrial.cs) | `verify-hayabusa --timed-touch` 检查定时触控。视频与实帧选项见 [Worker 说明](../worker/README.md) | 控制器 `--mode observe` 可只观察隼白。`--mode hayabusa` 会控制游戏 |
+| `reverse-bounty` | [ReverseBounty.cs](../worker/Activities/Bounty/ReverseBounty.cs) | 场景 `bounty-quota-evidence` 检查房间奖励上限识别。列表可用 `bounty-board-probe --reverse --image <图> --cpu` | `--mode run --reverse-bounty-enabled`。与其他任务并用时，待执行任务在安全页面优先 |
+| `training-probe` | [TrainingProbe.cs](../worker/Diagnostics/TrainingProbe.cs) | `verify` 检查共用帧循环和触控撤回。训练所进场路径需实机 | Worker 直接用 `--mode training-probe --folder <MuMu目录> --index <实例> --stop-at-setup`，会操作到训练设置页 |
 
 在仓库根目录运行 `dotnet test tests/Ninja3Worker.Tests -c Release --filter FullyQualifiedName~FamilyAbyss` 可单测深渊调度、房间图标和配卡规则。本地准备 152 和 185 的固定截图后，[周五实机截图回放](../tests/Ninja3Worker.Tests/FamilyAbyssFridayRoomTests.cs)会检查跨 20:00、部署栏收起、退队弹窗、掉次数换卡，以及接力回到战斗后只释放一次保命卡。
 
@@ -96,7 +132,7 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 ## 单模块实测与交付
 
-先确认目标实例只有一个输入控制者。控制器启动、状态、暂停、恢复及退出见[实测约定](../AGENTS.md#游戏实测)。例如，已连接目标服务后，只调邮件可用 `python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail`。普通日常会按业务规则实际点击或领取。`--mode run` 省略所有任务和活动开关会运行逆袭悬赏。
+先确认目标实例只有一个输入控制者。控制器启动、状态、暂停、恢复及退出见[实测约定](../AGENTS.md#游戏实测)。例如，已连接目标服务后，只调邮件可用 `python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail`。普通日常会按业务规则实际点击或领取。`--mode run` 必须显式启用至少一项任务。抢队间隔可用 `--join-interval-ms` 设置，默认 30 毫秒。
 
 需要测试独立更新时，对目标 Worker 构建单个 ID 并加 `--install`。此操作会替换当前用户所有实例可见的同名覆盖。已有覆盖先保留可恢复的原文件。让 Worker **新建该活动**，在状态日志中核对载入的文件名及哈希前缀，然后通过新帧、期望动作及完成或重试状态验收。Boss 可用完整 `strategyVersion` 核对预检和运行时的策略身份。
 

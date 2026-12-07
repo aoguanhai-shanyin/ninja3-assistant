@@ -6,8 +6,6 @@
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Size</OptimizationPreference>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <ApplicationIcon>..\winui\Assets\Ninja3Icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
