@@ -4,9 +4,38 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
+// TrainingProbe starts forwarding frames after it presses the practice button.
+internal sealed class HayabusaTrainingBattle(IHayabusaTrial trial) : IFramePolicy
+{
+    private FrameStamp previous;
+    private long elapsed;
+    private bool sawBattle, sawBoss;
+
+    public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
+    {
+        trial.Recognize(frame, pixels);
+        if (sawBoss) return;
+        if (previous.CapturedAt != 0 && previous.Generation == frame.Generation)
+            elapsed += frame.CapturedAt - previous.CapturedAt;
+        previous = frame;
+        var screen = trial.Current;
+        if (screen?.Advice is not null)
+            sawBoss = true;
+        else if (screen?.Scene == GameScene.Battle && !sawBattle)
+        {
+            sawBattle = true;
+            elapsed = 0;
+        }
+        else if (elapsed >= Qpc.Milliseconds(sawBattle ? 90_000 : 45_000))
+            throw new TimeoutException(sawBattle ? "进入战斗后未确认隼白。" : "点击训练后未确认战斗开场。");
+    }
+
+    public void Decide(FrameStamp frame, TouchLoop touch) => trial.Decide(frame, touch);
+}
+
 // Runs against the current training or battle screen. Navigation into practice belongs to TrainingProbe.
 internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, HayabusaObjectModel attacks,
-    bool observeOnly, Action<string> status, Action<object>? timing = null, bool debugHitLog = false) : IHayabusaTrial
+    bool observeOnly, Action<string> status, Action<object>? timing = null, bool debugHitLog = false) : IHayabusaTrial, IHayabusaSurvivalTraining, IHayabusaLearningTrial
 {
     public static IHayabusaTrial Create(string assets, HayabusaPlayer player, HayabusaObjectModel attacks,
         bool observeOnly, Action<string> status, Action<object>? timing, bool debugHitLog) =>
@@ -15,15 +44,19 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
     private enum Stage { Waiting, Opening, Boss, Relay, Stalled, Victory, Defeat }
     private sealed record TimedInput(string Board, long Epoch, int Step, long Captured, long Queued, HayabusaTimedTap Tap,
         TouchDownTiming Down);
+    private sealed record ImmediateInput(FrameStamp Frame, ScreenPoint Point, TouchDownTiming Down, bool WeaponRetry);
     private readonly GameScreenReader reader = new(assets, player: player, attacks: attacks, bossOnly: true);
     private readonly BountyBattleReader opening = new(assets);
     private readonly HayabusaTrialView view = new(assets);
-    private readonly HayabusaRelayNinjutsu relaySkill = new(assets);
+    private readonly HayabusaRelayNinjutsu runeButton = new(assets);
     private readonly HayabusaFrameMotion motion = new();
     private readonly HayabusaDamageLog? damageLog = debugHitLog ? new() : null;
     private readonly HayabusaTimedDodge timedDodge = new();
     private readonly HayabusaSlamOpening groundSlam = new();
     private readonly HayabusaShurikenOpening shuriken = new();
+    private readonly HayabusaRisingColumn risingColumn = new();
+    private HayabusaRisingCue risingCue;
+    private long lastRisingPreparation;
     private readonly BattleMovement movement = new();
     private readonly Mat upright = new();
     private readonly object gate = new();
@@ -34,16 +67,30 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
     private int stable;
     private bool ownsBoss, relayed;
     private long elapsed, lastFrame, generation, changedSceneGeneration, lastBossFrame, lastSkill;
-    private ScreenPoint? skill;
+    private (ScreenPoint? Point, bool Primary) skill;
+    private long lastPrimary;
     private ScreenPoint? relayNinja;
     private Task<bool>? relayPress;
     private FrameStamp timedStart;
-    private (FrameStamp Frame, long Anchor, HayabusaTeachingDodge Plan)? teachingOpening;
+    private (FrameStamp Frame, long Anchor, HayabusaTeachingDodge Plan, double TimeScale)? teachingOpening;
     private HayabusaTeachingDodge? teachingPlan;
     private HayabusaDodgeControls lastDodgeControls;
     private (FrameStamp Frame, HayabusaAdvice Advice, Task<bool> Pressed)? timedPress;
     private long lastRelayTap;
-    private readonly ConcurrentQueue<(string Action, Task<bool> Pressed, TimedInput? Timing)> receipts = new();
+    private long survivalStart;
+    private HayabusaLearningControl? learning;
+    public void UseLearningControl(HayabusaLearningControl control)
+    {
+        learning = control;
+        reader.LearnedHayabusaDodge = true;
+        reader.RetryUnspentHayabusaWeapons = control.RetryUnspentWeapons;
+    }
+    public void EnableSurvivalTraining()
+    {
+        survivalStart = Qpc.Now;
+        reader.ReserveHayabusaWeapons = true;
+    }
+    private readonly ConcurrentQueue<(string Action, Task<bool> Pressed, TimedInput? Timing, ImmediateInput? Immediate)> receipts = new();
     private readonly ConcurrentQueue<object> timingOpenings = new();
     private readonly Dictionary<string, int> actionCounts = new()
     {
@@ -66,7 +113,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         {
             stable = 0;
             lastBossFrame = 0;
-            lastSkill = 0;
+            lastSkill = lastPrimary = 0;
             ownsBoss = false;
             motion.Reset();
             opening.Reset();
@@ -75,14 +122,18 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         lastFrame = frame.CapturedAt;
         screen = reader.ReadMuMu(frame, pixels, upright);
         var boss = screen.Advice is not null;
-        if (!observeOnly && boss)
+        risingCue = default;
+        if (!observeOnly && boss && learning is null)
         {
             var slam = groundSlam.Read(frame, upright, rgba: true);
             long? wall = shuriken.Read(screen);
+            risingCue = risingColumn.Read(screen);
             if (!timedDodge.Active)
             {
-                if (slam is not null) teachingOpening = (frame, frame.CapturedAt, slam);
-                else if (wall is { } anchor) teachingOpening = (frame, anchor, HayabusaTeachingDodge.Shuriken4);
+                if (slam is not null) teachingOpening = (frame, frame.CapturedAt, slam, 1);
+                else if (risingCue.FirstJumpAt != 0)
+                    teachingOpening = (frame, risingCue.FirstJumpAt, HayabusaTeachingDodge.Shuriken3, risingCue.TimeScale);
+                else if (wall is { } anchor) teachingOpening = (frame, anchor, HayabusaTeachingDodge.Shuriken4, 1);
             }
         }
         if (!boss && frame.CapturedAt - lastBossFrame >= Qpc.Milliseconds(150)) groundSlam.Reset();
@@ -90,7 +141,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         ownsBoss |= boss;
         if (screen.Scene is GameScene.TrainingSetup or GameScene.Home) ownsBoss = false;
         stage = Stage.Waiting;
-        skill = null;
+        skill = default;
         relayNinja = ownsBoss && !boss && screen.Scene is GameScene.Unknown or GameScene.Battle
             ? view.FreeRelayNinja(upright) : null;
         if (relayNinja.HasValue)
@@ -124,14 +175,12 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         if (stage is Stage.Boss or Stage.Opening)
         {
             if (!moving) stage = Stage.Stalled;
-            else if (!observeOnly && stage == Stage.Boss && screen.Advice is { Point: null } advice &&
+            else if (!observeOnly && survivalStart == 0 && stage == Stage.Boss && screen.Advice is { Point: null } advice &&
                 frame.CapturedAt - lastSkill >= Qpc.Milliseconds(125))
             {
                 var ninjutsu = opening.ReadNinjutsu(upright, onRope: true, allowWhiteCharge: true);
-                skill = ninjutsu.FollowUp;
-                if (skill is null && advice.AllowsSkill)
-                    skill = ninjutsu.Ready ?? (relayPress is { IsCompletedSuccessfully: true, Result: true }
-                        ? relaySkill.FollowUp(upright) ?? HayabusaTrialView.RelayedNinjutsu(upright) : null);
+                skill = HayabusaTrialView.SelectNinjutsu(upright, ninjutsu, runeButton,
+                    advice.AllowsSkill && frame.CapturedAt - lastPrimary >= Qpc.Milliseconds(500));
             }
         }
         lock (gate) current = screen;
@@ -145,11 +194,15 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
             if (tap.Frame.Generation == frame.Generation && tap.Pressed.IsCompletedSuccessfully && tap.Pressed.Result)
                 reader.AcceptHayabusaAdvice(screen with { Frame = tap.Frame }, tap.Advice, tap.Pressed);
         }
-        if (elapsed >= Qpc.Milliseconds(600_000) || stage is Stage.Victory or Stage.Defeat)
+        bool timedOut = survivalStart != 0 ? frame.CapturedAt - survivalStart >= Qpc.Milliseconds(1_080_000)
+            : elapsed >= Qpc.Milliseconds(600_000);
+        if (stage != Stage.Boss || timedOut) learning?.Clear();
+        if (timedOut || stage is Stage.Victory or Stage.Defeat)
         {
             if (!observeOnly) touch.ChangeScene(frame);
             if (completion.TrySetResult())
-                status(stage switch { Stage.Victory => "隼白训练已确认胜利结算。", Stage.Defeat => "隼白训练已确认失败结算。", _ => "隼白训练已到达十分钟时限。" });
+                status(stage switch { Stage.Victory => "隼白训练已确认胜利结算。", Stage.Defeat => "隼白训练已确认失败结算。",
+                    _ when survivalStart != 0 => "隼白生存训练已到达十八分钟保护时限。", _ => "隼白训练已到达十分钟时限。" });
             return;
         }
         // A combat effect can obscure the boss portrait for a few frames.
@@ -196,17 +249,42 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         }
         if (observeOnly || stage is not (Stage.Boss or Stage.Opening) || ++stable < (stage == Stage.Boss ? 3 : 2))
             return;
-        if (stage == Stage.Boss && TryTimedDodge(frame, touch)) return;
-        if (stage == Stage.Boss && screen.Advice is { Point: { } target } advice)
+        if (stage == Stage.Boss)
         {
-            int finger = advice.Move == HayabusaMove.Weapon ? 4 : 5;
-            if (TapAction(advice.Move.ToString(), target, touch, finger, holdMs: 25) is { } pressed)
-                reader.AcceptHayabusaAdvice(screen, advice, pressed);
-            return;
+            if (learning is not null)
+            {
+                learning.Observe(screen, upright, touch, motion.ChangedAt);
+                if (reader.HayabusaEmergencyWeapon is { } emergency)
+                    PressAdvice(new(HayabusaMove.Weapon, emergency));
+                return;
+            }
+            bool timed = TryTimedDodge(frame, touch);
+            var preparation = timed ? null : risingCue.Preparation(screen);
+            if (preparation == HayabusaMove.FlipUp && screen.DodgeControls is { } up &&
+                frame.CapturedAt - lastRisingPreparation > Qpc.Milliseconds(400))
+            {
+                PressAdvice(up.DodgeMove(HayabusaMove.FlipUp));
+                lastRisingPreparation = frame.CapturedAt;
+            }
+            else if (!timed && preparation is null && screen.Advice is { Point: { } } advice)
+                PressAdvice(advice);
+            if (reader.HayabusaEmergencyWeapon is { } ready)
+                PressAdvice(new(HayabusaMove.Weapon, ready));
+            if (timed || preparation.HasValue || screen.Advice?.Point is not null) return;
         }
         if (stage == Stage.Opening) movement.GroundSkate(frame, touch);
-        if (skill is { } cast && TapAction("Ninjutsu", cast, touch, finger: 3, holdMs: 15) is not null)
+        if (skill.Point is { } cast && TapAction("Ninjutsu", cast, touch, finger: 3, holdMs: 15) is not null)
+        {
             lastSkill = frame.CapturedAt;
+            if (skill.Primary) lastPrimary = lastSkill;
+        }
+
+        void PressAdvice(HayabusaAdvice action)
+        {
+            int finger = action.Move == HayabusaMove.Weapon ? 4 : 5;
+            if (action.Point is { } target && TapAction(action.Move.ToString(), target, touch, finger, holdMs: 25) is { } pressed)
+                reader.AcceptHayabusaAdvice(screen, action, pressed);
+        }
     }
 
     private bool IsBriefBossOcclusion(FrameStamp frame) => stage == Stage.Waiting && previous == Stage.Boss && ownsBoss &&
@@ -222,16 +300,20 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
                 return false;
             if (opening.Plan == HayabusaTeachingDodge.Shuriken4 && (screen.Player is not { } player ||
                 screen.RopeHeight is not { } rope || (player.Top + player.Bottom) / 2 > rope - 10)) return false;
+            if (opening.Plan == HayabusaTeachingDodge.Shuriken3 &&
+                (!HayabusaRisingCue.Ready(screen) || now - opening.Anchor > Qpc.Milliseconds(35)))
+                return false;
             teachingOpening = null;
             timedStart = frame;
             teachingPlan = opening.Plan;
-            var steps = teachingPlan.Steps;
+            var steps = opening.TimeScale == 1 ? teachingPlan.Steps : teachingPlan.Steps.Select(step =>
+                step with { OffsetMs = (int)Math.Round(step.OffsetMs * opening.TimeScale) }).ToArray();
             long anchor = Math.Max(opening.Anchor, now - Qpc.Milliseconds(steps[0].OffsetMs));
             timedDodge.Start(frame, frame.Sequence, anchor, steps);
             if (timing is not null)
                 timingOpenings.Enqueue(new { kind = "opening", board = teachingPlan.Id, epoch = frame.Sequence,
                     frequency = Stopwatch.Frequency, cueQpc = opening.Anchor, confirmedQpc = opening.Frame.CapturedAt,
-                    decidedQpc = now, anchorQpc = anchor });
+                    decidedQpc = now, anchorQpc = anchor, timeScale = opening.TimeScale });
             status($"按教学时序躲避{teachingPlan.Name}，共 {steps.Length} 次按键，跨度 {steps[^1].OffsetMs - steps[0].OffsetMs} 毫秒。");
         }
         if (timedDodge.Next(frame, timedStart.Sequence, now) is { } tap)
@@ -248,7 +330,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
                     string action = advice.Move.ToString();
                     TimedInput? sample = timing is null ? null : new(teachingPlan!.Id, timedStart.Sequence, timedDodge.StepNumber,
                         frame.CapturedAt, now, tap, down!);
-                    receipts.Enqueue((action, pressed.Task, sample));
+                    receipts.Enqueue((action, pressed.Task, sample, null));
                     if (down is not null) damageLog?.TrackPress(action, frame, pressed.Task, down);
                     timedDodge.Submitted(tap, pressed.Task);
                     timedPress = (frame with { CapturedAt = Math.Max(now, tap.Due) }, advice, pressed.Task);
@@ -279,10 +361,11 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
     private Task<bool>? TapAction(string action, ScreenPoint point, TouchLoop touch, int finger, int holdMs)
     {
         var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var timing = damageLog is not null && finger == HayabusaTimedTap.Finger ? new TouchDownTiming() : null;
+        var timing = damageLog is not null ? new TouchDownTiming() : null;
         if (!screen.TapAt(point, touch, finger, holdMs, pressed, timing)) return null;
-        receipts.Enqueue((action, pressed.Task, null));
-        if (timing is not null) damageLog?.TrackPress(action, screen.Frame, pressed.Task, timing);
+        receipts.Enqueue((action, pressed.Task, null, timing is null ? null : new(screen.Frame, point, timing,
+            action == nameof(HayabusaMove.Weapon) && reader.IsHayabusaWeaponRetry(point))));
+        if (timing is not null && finger == HayabusaTimedTap.Finger) damageLog?.TrackPress(action, screen.Frame, pressed.Task, timing);
         return pressed.Task;
     }
 
@@ -304,6 +387,10 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
                     timing?.Invoke(new { kind = "tap", board = sample.Board, epoch = sample.Epoch, step = sample.Step,
                         move = next.Action, capturedQpc = sample.Captured, queuedQpc = sample.Queued, dueQpc = sample.Tap.Due,
                         deadlineQpc = sample.Tap.Deadline, startedQpc = delivered ? Volatile.Read(ref sample.Down.Started) : (long?)null, delivered });
+                if (next.Immediate is { } input)
+                    timing?.Invoke(new { kind = "immediate", move = next.Action, weaponRetry = input.WeaponRetry, frame = input.Frame.Sequence,
+                        capturedQpc = input.Frame.CapturedAt, startedQpc = delivered ? Volatile.Read(ref input.Down.Started) : (long?)null,
+                        frequency = Stopwatch.Frequency, point = input.Point, delivered });
                 if (!delivered) continue;
                 actionCounts[next.Action]++;
                 changed = true;
@@ -320,7 +407,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         reader.Dispose();
         opening.Dispose();
         view.Dispose();
-        relaySkill.Dispose();
+        runeButton.Dispose();
         groundSlam.Dispose();
         upright.Dispose();
     }
@@ -336,13 +423,14 @@ internal sealed class HayabusaTrialView : IDisposable
         try
         {
             foreach (string name in new[] { "hayabusa-victory", "hayabusa-result-name", "hayabusa-defeat",
-                         "hayabusa-shadow-result-name", "hayabusa-training-relay-free" })
+                         "hayabusa-shadow-result-name", "hayabusa-training-relay-free",
+                         "hayabusa-training-win-stamp", "hayabusa-training-win-title" })
             {
                 using var original = Cv2.ImRead(Path.Combine(assets, name + ".png"), ImreadModes.Grayscale);
                 if (original.Empty()) throw new InvalidDataException($"缺少训练识别模板 {name}。");
                 double[] scales = name switch
                 {
-                    "hayabusa-training-relay-free" => [1],
+                    "hayabusa-training-relay-free" or "hayabusa-training-win-stamp" or "hayabusa-training-win-title" => [1],
                     "hayabusa-defeat" or "hayabusa-shadow-result-name" => [1, .9, 1.1],
                     _ => [1, .85, 1.15]
                 };
@@ -355,8 +443,11 @@ internal sealed class HayabusaTrialView : IDisposable
     public bool? Settlement(Mat rgba)
     {
         Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
+        // The name fades in over the result bar. Its lettering survives the brightness change.
         if (Matches("hayabusa-defeat", new(350, 10, 600, 200), .90, 25) &&
-            Matches("hayabusa-shadow-result-name", new(240, 240, 420, 160), .90, 25)) return false;
+            Matches("hayabusa-shadow-result-name", new(240, 240, 420, 160), .90)) return false;
+        if (Matches("hayabusa-training-win-stamp", new(480, 295, 320, 140), .93) &&
+            Matches("hayabusa-training-win-title", new(453, 85, 360, 100), .93)) return true;
         if (Matches("hayabusa-victory", new(350, 220, 650, 360), .88) &&
             Matches("hayabusa-result-name", new(350, 0, 700, 260), .85)) return true;
         return null;
@@ -371,11 +462,39 @@ internal sealed class HayabusaTrialView : IDisposable
             ? new(442, 350) : null;
     }
 
-    public static ScreenPoint? RelayedNinjutsu(Mat rgba)
+    internal static (ScreenPoint? Point, bool Primary) SelectNinjutsu(Mat rgba,
+        (ScreenPoint? Ready, ScreenPoint? FollowUp) buttons, HayabusaRelayNinjutsu? runes, bool allowPrimary)
+    {
+        if (buttons.FollowUp is { } feather) return (feather, false);
+        if (runes is not null)
+        {
+            var rune = runes.FollowUp(rgba, out bool active);
+            if (active) return (rune, false);
+        }
+        if (!allowPrimary) return default;
+        var primary = buttons.Ready ?? ChargedNinjutsu(rgba);
+        return (primary, primary.HasValue);
+    }
+
+    public static ScreenPoint? ChargedNinjutsu(Mat rgba)
     {
         ScreenPoint rope = new(74, 374), upper = new(55, 62);
         if (BattleNinjutsuReader.HasCharge(rgba, rope, 58, allowWhiteCharge: true)) return rope;
         return BattleNinjutsuReader.HasCharge(rgba, upper, 48, allowWhiteCharge: true) ? upper : null;
+    }
+
+    internal static (ScreenPoint? Ready, ScreenPoint? FollowUp) PolicyNinjutsu(Mat rgba, BattleNinjutsuReader reader,
+        HayabusaRelayNinjutsu runes)
+    {
+        var buttons = reader.ReadButtons(rgba, onRope: true, allowWhiteCharge: true);
+        if (buttons.FollowUp is not null) return (null, buttons.FollowUp);
+        var rune = runes.FollowUp(rgba, out bool active);
+        if (active) return (null, rune);
+        // Both observed first casts start below the portrait. The small top gauge
+        // can remain full after a delivered tap. A cast moves/enlarges the white follow-up ring.
+        ScreenPoint upperGauge = new(74, 335), lowerGauge = new(74, 374);
+        if (BattleNinjutsuReader.HasBoundedCharge(rgba, upperGauge, 54, allowWhiteCharge: false)) return (upperGauge, null);
+        return (BattleNinjutsuReader.HasBoundedCharge(rgba, lowerGauge, 58, allowWhiteCharge: true) ? lowerGauge : null, null);
     }
 
     private bool Matches(string key, Rect box, double threshold, double? maxError = null)

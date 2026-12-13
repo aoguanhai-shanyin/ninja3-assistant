@@ -61,6 +61,8 @@ class AssistantController:
         self.paused = False
         self.state, self.mode = 'idle', None
         self.boss_profile, self.observe_only, self.boss_strategy_version = None, False, None
+        self.start_training = False
+        self.survival_training = False
         self.activity_enabled, self.activity_mode = False, 'daily'
         self.weekend_enabled, self.weekend_mode, self.weekend_activity = False, 'daily', 'multiplayer'
         self.weekend_rotation = None
@@ -88,7 +90,8 @@ class AssistantController:
         with self.lock:
             return {'state': self.state, 'mode': self.mode, 'folder': str(self.folder), 'index': self.index,
                     'worker': str(self.worker), 'boss_profile': self.boss_profile, 'observe_only': self.observe_only,
-                    'boss_strategy_version': self.boss_strategy_version,
+                    'boss_strategy_version': self.boss_strategy_version, 'start_training': self.start_training,
+                    'survival_training': self.survival_training,
                     'activity_enabled': self.activity_enabled, 'activity_mode': self.activity_mode,
                     'weekend_enabled': self.weekend_enabled, 'weekend_mode': self.weekend_mode,
                     'weekend_activity': self.weekend_activity,
@@ -187,11 +190,15 @@ class AssistantController:
               abyss_enabled=False,
               family_abyss_enabled=False, family_abyss_settings=None, family_war_enabled=False,
               family_war_autofill=False, family_boss_help=False, boss_profile=None, observe_only=False, boss_strategy_version=None,
-              work_fps=CAPTURE_FPS_DEFAULTS['work_fps'],
+              start_training=False, survival_training=False, work_fps=CAPTURE_FPS_DEFAULTS['work_fps'],
               regional_watch_fps=CAPTURE_FPS_DEFAULTS['regional_watch_fps'],
               combat_fps=CAPTURE_FPS_DEFAULTS['combat_fps']):
         if mode not in ('hayabusa', 'observe', 'capture', 'run', 'boss-profile'):
             raise ValueError('mode must be hayabusa, observe, capture, run, or boss-profile')
+        if type(start_training) is not bool or (start_training and (mode not in ('hayabusa', 'boss-profile') or observe_only)):
+            raise ValueError('start_training requires hayabusa or active boss-profile mode')
+        if type(survival_training) is not bool or survival_training and (mode != 'hayabusa' or not start_training):
+            raise ValueError('survival_training requires hayabusa mode and start_training')
         capture_fps = dict(work_fps=work_fps, regional_watch_fps=regional_watch_fps, combat_fps=combat_fps)
         for key, value in capture_fps.items():
             if type(value) is not int or not 1 <= value <= 60:
@@ -306,6 +313,8 @@ class AssistantController:
             self.state, self.mode = 'starting', mode
             self.boss_profile, self.observe_only = boss_profile, observe_only
             self.boss_strategy_version = boss_strategy_version
+            self.start_training = start_training
+            self.survival_training = survival_training
             self.navigation = None
             self.activity_enabled, self.activity_mode = activity_enabled, activity_mode
             self.weekend_enabled, self.weekend_mode = weekend_enabled, weekend_mode
@@ -364,6 +373,10 @@ class AssistantController:
                            '--folder', str(self.folder), '--index', str(self.index)]
                 if self.mode == 'observe':
                     command.append('--observe-only')
+                if self.start_training:
+                    command.append('--start-training')
+                if self.survival_training:
+                    command.append('--survival-training')
                 if self.mode == 'capture':
                     command += ['--assets', str(ROOT / 'assets')]
                 if self.mode == 'boss-profile':
@@ -644,6 +657,8 @@ class AssistantController:
                               bounty_passive_invite=message.get('bounty_passive_invite',True),
                               pet_feed_reward=message.get('pet_feed_reward'),
                               boss_strategy_version=message.get('boss_strategy_version'),
+                              start_training=message.get('start_training', False),
+                              survival_training=message.get('survival_training', False),
                               boss_profile=message.get('boss_profile'), observe_only=message.get('observe_only', False),
                               **{k: message[k] for k in CAPTURE_FPS_DEFAULTS if k in message})
         if command == 'launch':
@@ -730,6 +745,8 @@ def main():
     parser.add_argument('--boss-profile')
     parser.add_argument('--boss-strategy-version')
     parser.add_argument('--observe-only', action='store_true')
+    parser.add_argument('--start-training', action='store_true')
+    parser.add_argument('--survival-training', action='store_true')
     parser.add_argument('--activity-enabled', action='store_true')
     parser.add_argument('--activity-mode', choices=('daily', 'continuous'), default='daily')
     parser.add_argument('--weekend-enabled',action='store_true')
@@ -782,6 +799,10 @@ def main():
         parser.error('--boss-profile must name an existing local JSON file')
     if args.observe_only and (args.command != 'start' or args.mode != 'boss-profile'):
         parser.error('--observe-only requires --command start --mode boss-profile')
+    if args.start_training and (args.command != 'start' or args.mode not in ('hayabusa', 'boss-profile') or args.observe_only):
+        parser.error('--start-training requires --command start and an active hayabusa or boss-profile mode')
+    if args.survival_training and (args.mode != 'hayabusa' or not args.start_training):
+        parser.error('--survival-training requires --mode hayabusa --start-training')
     if args.index is not None and args.index < 0:
         parser.error('index must not be negative')
     if args.command and args.serve:
@@ -841,6 +862,10 @@ def main():
         message = {'command': args.command, 'mode': args.mode}
         if args.command == 'start':
             message.update(activity_enabled=args.activity_enabled, activity_mode=args.activity_mode, **capture_fps)
+            if args.start_training:
+                message['start_training'] = True
+            if args.survival_training:
+                message['survival_training'] = True
             if args.mode == 'boss-profile':
                 message.update(boss_profile=args.boss_profile, observe_only=args.observe_only)
                 if args.boss_strategy_version is not None:

@@ -6,8 +6,8 @@ internal enum AbyssPhase { Unknown, Preparation, Rewards, Relay, Result, Battle 
 internal enum AbyssReward { Unknown, Available, Claimed, Pending }
 
 internal readonly record struct AbyssScreen(FrameStamp Frame, AbyssPhase Phase, int? Dungeon = null,
-    ScreenPoint? FreeRelay = null, ScreenPoint? Ninjutsu = null, ScreenPoint? VisibleNinjutsu = null,
-    ScreenPoint[]? Weapons = null, bool Jump = false)
+    ScreenPoint? FreeRelay = null, ScreenPoint? Ninjutsu = null, ScreenPoint? FollowUpNinjutsu = null,
+    bool Jump = false, bool Ground = false)
 {
     public static readonly ScreenPoint[] DungeonTabs = [new(290, 605), new(655, 605), new(1027, 605)];
     public static readonly int[] RewardRows = [305, 436];
@@ -24,9 +24,6 @@ internal readonly record struct AbyssScreen(FrameStamp Frame, AbyssPhase Phase, 
 
 internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
 {
-    private static readonly (int X, int Y, int Radius)[] Ninjutsu = [(55, 62, 44), (74, 374, 57)];
-    private static readonly (int X, int Y, int Radius)[] Weapons =
-        [(380, 628, 55), (522, 618, 47), (635, 618, 49), (900, 628, 55)];
     private static readonly (double X, double Y)[] Angles = Enumerable.Range(0, 48)
         .Select(i => (Math.Cos(i * Math.Tau / 48), Math.Sin(i * Math.Tau / 48))).ToArray();
     private readonly Mat white = new();
@@ -53,25 +50,15 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
             return new(frame, AbyssPhase.Result);
         if (!inRound && Ratio(rgba, new(503, 19, 278, 65), Dark) <= .65)
             return new(frame, AbyssPhase.Unknown);
-        var state = combat.Read(frame, rgba);
+        var state = combat.Read(frame, rgba, chargeThroughoutBattle: true);
         if (!state.Active)
             return new(frame, AbyssPhase.Unknown);
 
-        ScreenPoint? ninjutsu = ChargedNinjutsu(rgba), visibleNinjutsu = null;
-        foreach (var (x, y, radius) in Ninjutsu)
-        {
-            if (Ring(rgba, x, y, radius, static p => Gold(p) || Minimum(p) >= 223) >= .70 &&
-                Ring(rgba, x, y, radius - 9, Dark) >= .60)
-                visibleNinjutsu = new(x, y);
-        }
-        var weapons = Weapons.Where(weapon => Ring(rgba, weapon.X, weapon.Y, weapon.Radius, static p => Minimum(p) >= 221) >= .88 &&
-            Ring(rgba, weapon.X, weapon.Y, weapon.Radius, static p => p.Item0 >= 160 &&
-                p.Item0 - p.Item1 >= 65 && p.Item0 - p.Item2 >= 65) <= .60 &&
-            Ring(rgba, weapon.X, weapon.Y, weapon.Radius - 12, static p => Maximum(p) < 110) >= .55)
-            .Select(weapon => new ScreenPoint(weapon.X, weapon.Y)).ToArray();
         bool hazard = state.Terrain == BountyTerrain.Ground && Ratio(rgba, new(407, 350, 130, 140),
             static p => p.Item0 > 195 && p.Item0 - p.Item1 > 95 && p.Item0 - p.Item2 > 100) >= 20d / (130 * 140);
-        return new(frame, AbyssPhase.Battle, Ninjutsu: ninjutsu, VisibleNinjutsu: visibleNinjutsu, Weapons: weapons, Jump: hazard);
+        return new(frame, AbyssPhase.Battle, Ninjutsu: state.Ninjutsu, FollowUpNinjutsu: state.FollowUpNinjutsu,
+            Jump: hazard,
+            Ground: state.Terrain == BountyTerrain.Ground);
 
     }
 
@@ -130,20 +117,11 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
         return selected;
     }
 
-    public static ScreenPoint? ChargedNinjutsu(Mat rgba)
-    {
-        foreach (var (x, y, radius) in Ninjutsu)
-            if (HasRing(rgba, x, y, radius, Gold, .88))
-                return new(x, y);
-        return null;
-    }
-
     private static readonly (int X, int Y, int Radius)[] FamilyGauges =
         [(64, 68, 50), (64, 220, 50), (64, 362, 50), (75, 334, 57), (82, 338, 64), (75, 374, 58)];
     private const int RingThickness = 9;
-    private static readonly Dictionary<int, Point[]> RingOffsets = Ninjutsu.SelectMany(g => new[] { g.Radius, g.Radius - 9 })
-        .Concat(Weapons.SelectMany(g => new[] { g.Radius, g.Radius - 12 }))
-        .Concat(FamilyGauges.SelectMany(g => new[] { g.Radius, g.Radius - 8, g.Radius + 8 })).Distinct()
+    private static readonly Dictionary<int, Point[]> RingOffsets = FamilyGauges
+        .SelectMany(g => new[] { g.Radius, g.Radius - 8, g.Radius + 8 }).Distinct()
         .ToDictionary(radius => radius, radius => Angles.SelectMany(angle => Enumerable.Range(-4, RingThickness)
             .Select(offset => new Point((int)Math.Round((radius + offset) * angle.X),
                 (int)Math.Round((radius + offset) * angle.Y)))).ToArray());

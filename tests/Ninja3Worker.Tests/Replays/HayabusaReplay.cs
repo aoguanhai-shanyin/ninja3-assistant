@@ -162,9 +162,9 @@ internal static class HayabusaReplay
             using var resumed = Cv2.ImRead(resumedBattle);
             if (resumed.Size() != relayImage.Size()) throw new InvalidDataException("接力后的画面尺寸不符。");
             using var rgba = resumed.CvtColor(ColorConversionCodes.BGR2RGBA);
-            relayedNinjutsu = HayabusaTrialView.RelayedNinjutsu(rgba);
+            relayedNinjutsu = HayabusaTrialView.ChargedNinjutsu(rgba);
             if (relayedNinjutsu != new ScreenPoint(74, 374) ||
-                HayabusaTrialView.RelayedNinjutsu(settlement) is not null)
+                HayabusaTrialView.ChargedNinjutsu(settlement) is not null)
                 throw new InvalidDataException("接力后的忍术充能识别与实帧不符。");
         }
         return new { passed = true, checks = resumedBattle is null ? 3 : 5, selected, relayedNinjutsu };
@@ -321,7 +321,6 @@ internal static class HayabusaReplay
         checks += 2;
         using var guidance = new HayabusaGuidance(assets);
         using var arena = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC3, Scalar.All(110));
-        Cv2.Line(arena, new Point(0, 438), new Point(FrameLoop.Width - 1, 438), Scalar.Black, 5);
         var runner = new PlayerBody(380, 375, 420, 435, 1);
         ReadSlash(1, 720, runner);
         if (ReadSlash(2, 660, null).Point is not null)
@@ -339,10 +338,33 @@ internal static class HayabusaReplay
             throw new InvalidDataException("按键和姿态重新一致后没有及时避让。");
         checks += 2;
         guidance.Reset();
+        ReadSlash(1, 720, runner, survival: true);
+        ReadSlash(2, 660, runner, survival: true);
+        if (guidance.EmergencyWeapon is not null)
+            throw new InvalidDataException("尚未确认迫近攻击就使用了保命武器。");
+        var escape = ReadSlash(3, 600, runner, survival: true);
+        if (escape.Move is not (HayabusaMove.Jump or HayabusaMove.FlipDown) ||
+            guidance.EmergencyWeapon != new ScreenPoint(380, 628))
+            throw new InvalidDataException("危险迫近时须保留原躲避并另行提交就绪武器。");
+        guidance.Accepted(new(HayabusaMove.Weapon, guidance.EmergencyWeapon), new(3, 1, Qpc.Milliseconds(1150)));
+        ReadSlash(4, 540, runner, survival: true);
+        if (guidance.EmergencyWeapon is not null)
+            throw new InvalidDataException("同一次横斩耗尽了第二个武器。");
+        checks += 3;
+        guidance.Reset();
+        var rising = runner with { Top = runner.Top - 16, Bottom = runner.Bottom - 16 };
+        ReadSlash(1, 720, runner);
+        ReadSlash(2, 660, runner);
+        ReadSlash(3, 600, rising);
+        double? rise = guidance.PlayerVerticalVelocity;
+        ReadSlash(4, 600, rising);
+        if (rise is not (< -300 and > -340) || guidance.PlayerVerticalVelocity != rise)
+            throw new InvalidDataException("重复采样不应把刚测得的起跳速度归零。");
+        checks++;
+        guidance.Reset();
         var stuck = new PlayerBody(329, 455, 426, 497, .76f);
         for (int i = 1; i <= 8; i++)
         {
-            arena.Set(108, 128, new Vec3b((byte)(110 + i), 110, 110));
             var recovery = ReadSlash(i, 720 - i * 12, stuck);
             if (i < 8 ? recovery.Point is not null : recovery.Move != HayabusaMove.RecoverRope)
                 throw new InvalidDataException("绳下角色持续显示跳键时，应先等待短暂过渡，再尝试恢复。");
@@ -358,12 +380,20 @@ internal static class HayabusaReplay
         var replay = recording is null ? null : FromRecording(assets, recording);
         return new { passed = true, recipes = entries.Length, checks, replay };
 
-        HayabusaAdvice ReadSlash(int frame, int x, PlayerBody? player, bool rightUp = false)
+        HayabusaAdvice ReadSlash(int frame, int x, PlayerBody? player, bool rightUp = false, bool survival = false)
         {
             var slash = new HayabusaObject("slash", new(x - 32, 390, x + 32, 420, 1));
+            arena.SetTo(Scalar.All(110));
+            Cv2.Line(arena, new Point(0, 438), new Point(FrameLoop.Width - 1, 438), Scalar.Black, 5);
+            Cv2.Rectangle(arena, new Rect(x - 32, 390, 64, 30), Scalar.White, -1);
+            if (survival)
+            {
+                Cv2.Circle(arena, new(380, 628), 48, Scalar.Black, 4);
+                Cv2.Circle(arena, new(900, 628), 48, Scalar.Black, 4);
+            }
             GameScreen screen = new(new(frame, 1, Qpc.Milliseconds(1000 + frame * 50)), GameScene.Battle,
                 Player: player, Attacks: [slash]);
-            return guidance.Evaluate(screen, arena, rgba: false, bossHud: true, rightUp: rightUp);
+            return guidance.Evaluate(screen, arena, rgba: false, bossHud: true, rightUp: rightUp, reserveWeapons: survival);
         }
     }
 
@@ -486,14 +516,21 @@ internal static class HayabusaReplay
     private static void VerifyShurikenOpening()
     {
         var reader = new HayabusaShurikenOpening();
-        if (Read(1, 0, -262) is not null || Read(1, 100, -264, -174) is not null ||
-            Read(1, 200, -170, -57) != Qpc.Milliseconds(1000))
-            throw new InvalidDataException("手里剑四式应在确认从上到下增生后保留首枚时间。");
+        // max10: the first four rows are shared with form one. Frame 5087 adds the upper half-step.
+        if (Read(1, 0, -290) is not null || Read(1, 83, -290, -171) is not null ||
+            Read(1, 267, -283, -182, -57) is not null ||
+            Read(1, 417, -281, -225, -179, -60, 34) != Qpc.Milliseconds(1000))
+            throw new InvalidDataException("手里剑四式应在高位两层之间出现新镖后保留首枚时间。");
         if (Read(2, 0, 56) is not null || Read(2, 100, 56, -48) is not null ||
             Read(2, 200, 56, -48, -168) is not null || Read(2, 300, -274, -168, -48) is not null)
             throw new InvalidDataException("从下到上增生的手里剑三式不可当作四式。");
         if (Read(3, 0, -272, -168, -48) is not null || Read(3, 100, -272, -168, -48) is not null)
             throw new InvalidDataException("错过起手的成熟手里剑列不可直接启动四式时序。");
+        // The teaching clip's first form, frames 3298, 3304, 3306, 3316 and 3330.
+        if (Read(4, 0, -225) is not null || Read(4, 200, -227, -145) is not null ||
+            Read(4, 267, -233, -139, -36, 46) is not null || Read(4, 600, -225, -133, -44, 39) is not null ||
+            Read(4, 1067, -220, -135, -41, 46) is not null)
+            throw new InvalidDataException("教学一式的首列不应触发四式按键。");
 
         long? Read(long generation, int at, params int[] offsets) => reader.Read(new GameScreen(
             new(at / 100 + 1, generation, Qpc.Milliseconds(1000 + at)), GameScene.Battle, RopeHeight: 388,

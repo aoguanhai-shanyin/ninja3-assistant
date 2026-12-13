@@ -13,6 +13,27 @@ internal sealed class HayabusaHealthBar : IDisposable
 
     public void Reset() => brightTrack = lowTrack = null;
 
+    // When the low-health fill disappears during a hit, the current frame still shows the red trough.
+    internal static PlayerBody? FromHitFlash(Mat image, bool rgba, PlayerBody recent)
+    {
+        var bounds = HayabusaHitVision.SearchBounds(image.Width, image.Height, recent);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return null;
+        ScreenPoint? hit;
+        if (rgba)
+            hit = HayabusaHitVision.Read(image, recent, bounds);
+        else
+        {
+            var region = new Rect(bounds.X - 27, bounds.Y - 12, bounds.Width + 54, bounds.Height + 24);
+            using var source = new Mat(image, region);
+            using var converted = source.CvtColor(ColorConversionCodes.BGR2RGBA);
+            hit = HayabusaHitVision.Read(converted, recent, bounds, region.Left, region.Top);
+        }
+        if (hit is not { } center) return null;
+        int y = center.Y + (RopeNearBar(image, center.X - 16, center.Y, rgba) ? 72 : 52);
+        return new(center.X - recent.Width / 2, y - recent.Height / 2,
+            center.X + recent.Width / 2, y + recent.Height / 2, .5f);
+    }
+
     // A bar may be absent at full health or hidden by a projectile. Never return a previous position.
     public PlayerBody? Observe(FrameStamp frame, Mat image, bool rgba, PlayerBody? modelBody)
     {

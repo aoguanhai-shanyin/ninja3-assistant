@@ -61,6 +61,16 @@ internal interface IHayabusaTrial : IFramePolicy, IDisposable
 internal delegate IHayabusaTrial HayabusaTrialFactory(string assets, HayabusaPlayer player,
     HayabusaObjectModel attacks, bool observeOnly, Action<string> status, Action<object>? timing, bool debugHitLog);
 
+internal interface IHayabusaSurvivalTraining
+{
+    void EnableSurvivalTraining();
+}
+
+internal interface IHayabusaLearningTrial
+{
+    void UseLearningControl(HayabusaLearningControl control);
+}
+
 internal interface IReverseBounty : IFramePolicy, IActivityCheckpoint, IDisposable { }
 
 internal delegate IReverseBounty ReverseBountyFactory(string assets, RankModel rank, HayabusaVisionSession vision,
@@ -69,6 +79,11 @@ internal delegate IReverseBounty ReverseBountyFactory(string assets, RankModel r
 internal interface ITrainingProbe : IFramePolicy, IDisposable
 {
     Task Completion { get; }
+}
+
+internal interface IHighestTrainingSettings
+{
+    void RequireHighestSettings(Action<string> evidence);
 }
 
 internal delegate ITrainingProbe TrainingProbeFactory(string assets, OcrQueue ocr, Action<string> report,

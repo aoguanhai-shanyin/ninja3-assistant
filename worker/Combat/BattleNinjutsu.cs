@@ -2,21 +2,25 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum NinjutsuMode { Bounty, Abyss, Oni, Brawl, Race }
+internal enum NinjutsuMode { Bounty, Abyss, Oni, Brawl, Race, WarmSnow }
 
 // Activity code decides when the battle permits a cast. This class owns recognition
 // of character sequences, retries and confirmation for every battle HUD.
 internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, BloodShadowLayout? layout = null) : IDisposable
 {
     private CharacterNinjutsu? character;
-    private Task<bool>? primaryPress;
+    private Task<bool>? primaryPress, expandedOwlPress;
+    private ScreenPoint? relocatedReady;
     private long? readySince;
     private long lastReadyFrame, lastCast, lastFollowUp;
     private int missingFrames;
 
     private int Finger => mode is NinjutsuMode.Brawl ? 0 : mode is NinjutsuMode.Race ? 5 : 3;
+    private bool SinglePrimary => mode is NinjutsuMode.Bounty or NinjutsuMode.WarmSnow;
     private int Hold => mode is NinjutsuMode.Brawl ? 55 : 20;
     internal bool LowerPrimary => character?.LowerPrimary == true;
+    internal bool AwaitingVisibleBranch(long now) => character?.AwaitingBloodBranch(now) == true;
+
     internal bool UsesHudFollowUp => character?.UsesHudFollowUp != false;
 
     internal void ObserveCharacter(Mat rgba, long now)
@@ -27,11 +31,45 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
 
     private CharacterNinjutsu Characters() => character ??= new(assets!, layout ?? new());
 
+    // All activity HUDs use one primary-charge fallback. Callers keep only
+    // their scene evidence (portrait visibility, lower layout and gold requirement).
+    internal ScreenPoint? ReadPrimary(Mat rgba, ScreenPoint? ready = null, bool knownLower = false,
+        bool includePortrait = true, bool requireGold = false)
+    {
+        relocatedReady = assets is not null ? Characters().ReadRelocatedPrimary(rgba) : null;
+        if (relocatedReady is { } moved) return moved;
+        if (ready.HasValue || assets is null) return ready;
+        if (AbyssVision.FullFamilyGauge(rgba, LowerPrimary || knownLower, includePortrait) is { } gauge &&
+            (!requireGold || AbyssVision.FamilyGaugeHasGold(rgba, gauge)))
+            return gauge;
+        return ReadLowerPepper(rgba);
+    }
+
     internal ScreenPoint? ReadLowerPepper(Mat rgba)
     {
         var lower = new ScreenPoint(75, 374);
         return assets is not null && AbyssVision.IsFullFamilyGauge(rgba, lower.X, lower.Y, 58) &&
             Characters().IsPepper(rgba, lower) ? lower : null;
+    }
+
+    internal bool HasExpandedOwlPress => expandedOwlPress is not null;
+    internal bool AwaitingExpandedOwlAnimation(long now) =>
+        expandedOwlPress is { IsCompletedSuccessfully: true, Result: true } &&
+        now - lastCast <= Qpc.Milliseconds(12_000);
+
+    // An accepted cast may leave the enlarged white gauge visible through the entire
+    // animation. Rearm on the observed return to the corner, not a missed template frame.
+    internal void UpdateExpandedOwl(GameScreen screen, TouchLoop touch, ScreenPoint? ready,
+        bool returnedToCorner, Action<string>? status = null)
+    {
+        if (expandedOwlPress is { IsCompleted: false }) return;
+        if (expandedOwlPress is { IsCompletedSuccessfully: true, Result: true } && !returnedToCorner)
+            return;
+        expandedOwlPress = null;
+        if (ready is not { } point || Submit(screen, touch, point, Finger, Hold) is not { } receipt) return;
+        expandedOwlPress = receipt;
+        lastCast = Qpc.Now;
+        status?.Invoke($"雪落忍界：忍术图标已移位，已提交忍术 ({point.X},{point.Y})。");
     }
 
     internal void Update(GameScreen screen, TouchLoop touch, ScreenPoint? ready, ScreenPoint? followUp,
@@ -53,7 +91,7 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
 
         if (followUp is null && rgba is not null && assets is not null && (character is not null || ready is not null) &&
             Characters().Update(screen, rgba, touch, delay ? null : ready, status,
-                mode, Finger, Hold))
+                mode, Finger, Hold, relocatedReady.HasValue && relocatedReady == ready))
             return;
 
         if (mode == NinjutsuMode.Brawl && primaryPress is { IsCompletedSuccessfully: true, Result: true } &&
@@ -75,18 +113,20 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
         else if (ready is { } point)
         {
             if (delay || primaryPress is { IsCompleted: false } ||
-                mode == NinjutsuMode.Bounty && primaryPress is { IsCompletedSuccessfully: true, Result: true } ||
+                SinglePrimary && primaryPress is { IsCompletedSuccessfully: true, Result: true } ||
                 mode != NinjutsuMode.Bounty && now - lastCast < Qpc.Milliseconds(interval))
                 return;
             if (Submit(screen, touch, point, Finger, Hold) is { } pressed)
             {
                 if (mode == NinjutsuMode.Abyss && now - lastCast > Qpc.Milliseconds(1000))
                     status?.Invoke($"家族深渊已提交忍术 ({point.X},{point.Y})。");
+                else if (mode == NinjutsuMode.WarmSnow)
+                    status?.Invoke($"雪落忍界：共用忍术控制器已提交忍术 ({point.X},{point.Y})。");
                 primaryPress = pressed;
                 lastCast = now;
             }
         }
-        else if (mode == NinjutsuMode.Bounty && primaryPress is not null)
+        else if (SinglePrimary && primaryPress is not null)
         {
             touch.Revoke(screen.Frame, Finger);
             if (++missingFrames >= 2) primaryPress = null;
@@ -103,7 +143,8 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
 
     internal void Reset()
     {
-        primaryPress = null;
+        primaryPress = expandedOwlPress = null;
+        relocatedReady = null;
         readySince = null;
         lastReadyFrame = lastCast = lastFollowUp = 0;
         missingFrames = 0;

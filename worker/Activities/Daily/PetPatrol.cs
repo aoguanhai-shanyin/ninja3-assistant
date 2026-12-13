@@ -82,7 +82,7 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         }
         if (now < nextAction)
             return;
-        if (screen.Is(GameScene.Home) && reader.FindHomePetEntry() is { } pet)
+        if (reader.FindHomePetEntry(screen) is { } pet)
         {
             if (screen.TapAt(pet, touch, holdMs: 70))
                 Defer(now);

@@ -40,7 +40,7 @@ internal sealed class DailyProgress
     public bool ReadFreeAttempt(DateOnly day, FreeDailyKind kind) =>
         Read(Path.ChangeExtension(path, $"{kind.ToString().ToLowerInvariant()}.json"), day) == 1;
 
-    public bool ReadLimitedSignIn(DateOnly day) => Read(Path.ChangeExtension(path, "limited.json"), day) == 1;
+    public bool ReadLimitedSignIn(DateOnly day) => Read(Path.ChangeExtension(path, TenDaySignInPage.Campaign + ".json"), day) == 1;
     public bool ReadRankRewards(DateOnly day) => Read(Path.ChangeExtension(path, "rank.json"), day) == 1;
     public int ReadWorkshopAttempts(DateOnly week) =>
         Read(Path.ChangeExtension(path, "workshop.json"), week, CreativeWorkshop.AttemptLimit) ?? 0;
@@ -125,7 +125,7 @@ internal sealed class DailyProgress
     public void ConfirmFreeAttempt(DateOnly day, FreeDailyKind kind) =>
         Confirm(Path.ChangeExtension(path, $"{kind.ToString().ToLowerInvariant()}.json"), day, 1);
 
-    public void ConfirmLimitedSignIn(DateOnly day) => Confirm(Path.ChangeExtension(path, "limited.json"), day, 1);
+    public void ConfirmLimitedSignIn(DateOnly day) => Confirm(Path.ChangeExtension(path, TenDaySignInPage.Campaign + ".json"), day, 1);
     public void ConfirmRankRewards(DateOnly day) => Confirm(Path.ChangeExtension(path, "rank.json"), day, 1);
 
     public void ConfirmHouseDeadline(DateTimeOffset finishes) =>

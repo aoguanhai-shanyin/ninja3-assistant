@@ -42,6 +42,9 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private string lastStatus = "";
     private string? settled;
     private bool combatVisible;
+    private bool quietRoom, quietRoomOpen;
+    private ulong submittedRoomSignature;
+    private long lastRoomRead;
     private readonly ActivityHandoff handoff = new();
     public bool AcceptsHandoffRequest => !rewards;
     public bool IsExtra => false;
@@ -52,6 +55,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         handoff.Reset();
         movedAcrossCourtyard = false;
         readySince = null;
+        quietRoom = false;
         swipedTeamPages.Clear();
         teamSearch = TeamSearch.LaterPages;
         searchLeftAfterEnd = sawPreviousTeam = false;
@@ -83,11 +87,13 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             generation = frame.Generation;
             request = null;
             nextTap = nextRead = 0;
+            quietRoom = false;
             progress = now;
         }
         if (!rewards && open && LoadingRoster(rgba))
         {
             combatVisible = true;
+            quietRoom = false;
             roomSeen = true;
             pendingSettlement = true;
             fightingFloor = null;
@@ -102,6 +108,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
              battle.Update(frame, rgba, touch, PercentEnabled(inBattle: true))))
         {
             combatVisible = true;
+            quietRoom = false;
             roomSeen = true;
             pendingSettlement = true;
             if (options.PercentMode == "floor" && fightingFloor is null) CheckBossLevel(frame);
@@ -117,6 +124,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         if (!rewards && FamilyAbyssTeamList.Read(rgba) is { } teams)
         {
             request = null;
+            quietRoom = false;
             SearchTeams(frame, touch, teams, wall);
             return;
         }
@@ -134,6 +142,15 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                 nextTap = now + Qpc.Milliseconds(600);
             return;
         }
+        // A previously confirmed idle room has no action to take while its state is unchanged.
+        // Loading, battle, room list and its notice checks run before this gate; changed pixels,
+        // the opening boundary, the ready timeout and handoff all wake the normal reader.
+        bool QuietRoomUnchanged() =>
+            quietRoom && !handoff.Requested && !handoff.Returning &&
+            quietRoomOpen == open && (!open || readySince is { } since && wall - since < TimeSpan.FromSeconds(60)) &&
+            now - lastRoomRead < Qpc.Milliseconds(3000) &&
+            RoomWaitSignature(rgba, ignoreCountdown: !open) == submittedRoomSignature;
+        if (request is null && QuietRoomUnchanged()) return;
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
         if (cardMenu && CardPanel(frame, touch))
         {
@@ -146,16 +163,41 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             request = null;
             if (result.Error is not null) throw new InvalidOperationException("读取家族深渊页面失败。", result.Error);
             words = result.Words;
+            quietRoom = false;
             Act(frame, touch, wall, open);
         }
         if (request is { } sent && ocr.RequestExpired(sent, now, 2500)) request = null;
-        if (request is null && now >= nextTap && now >= nextRead)
+        if (request is null && now >= nextTap && now >= nextRead && !QuietRoomUnchanged())
         {
             bgra.CopyTo(evidence);
+            if (!rewards)
+            {
+                submittedRoomSignature = RoomWaitSignature(rgba, ignoreCountdown: !open);
+                lastRoomRead = now;
+            }
             ocr.Submit(frame, "family-abyss", bgra);
             request = frame;
             nextRead = now + Qpc.Milliseconds(270);
         }
+    }
+
+    internal static unsafe ulong RoomWaitSignature(Mat rgba, bool ignoreCountdown = false)
+    {
+        // Sample the full room, except the clock text and chat badge. A changed
+        // signature only invalidates the wait; it can never authorize an action.
+        ulong hash = 14695981039346656037UL;
+        int rows = rgba.Rows, cols = rgba.Cols;
+        for (int y = 3; y < rows; y += 8)
+        {
+            var row = new ReadOnlySpan<uint>((void*)rgba.Ptr(y), cols);
+            for (int x = 3; x < row.Length; x += 8)
+            {
+                if ((ignoreCountdown && x >= 1000 && y is >= 646 and < 682) || (x < 90 && y is >= 639 and < 673))
+                    continue;
+                hash = (hash ^ (row[x] & 0x00ffffffU)) * 1099511628211UL;
+            }
+        }
+        return hash;
     }
 
     private void Act(FrameStamp frame, TouchLoop touch, DateTimeOffset wall, bool open)
@@ -431,6 +473,8 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                         Report($"第 {floor} 层已准备，等待族员队长开战。");
                         return;
                     }
+                    quietRoom = !open || ready;
+                    quietRoomOpen = open;
                     Report($"已在深渊第 {floor} 层队伍，剩余可失败 {remaining} 次，等待开战。");
                     return;
                 }

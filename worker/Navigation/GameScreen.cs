@@ -64,7 +64,8 @@ internal enum GameScene
     ShopPurchase,
     BattlePass,
     SquadDeployment,
-    CreativeWorkshop, OniActivity, VillageRewardTooltip, Mailbox, ClientUpdate, WeekendBrawl, WeekendBrawlRecovery
+    CreativeWorkshop, OniActivity, VillageRewardTooltip, Mailbox, ClientUpdate, WeekendBrawl, WeekendBrawlRecovery,
+    WeekendRaceLobby
 }
 
 internal enum GameControl
@@ -187,6 +188,11 @@ internal sealed class GameScreenReader : IDisposable
     private readonly bool limited;
     private readonly bool house;
     private readonly bool friends;
+    private readonly bool petPatrol;
+
+    private const string FriendsCaption = "daily-cleanup/friend-home-label";
+    private const string ActivitiesCaption = "daily-cleanup/home-activities-caption";
+    private const string PetCaption = "daily-cleanup/home-pet-caption";
     private readonly bool shops;
 
     public GameScreenReader(string assets, bool navigation = false, HayabusaPlayer? player = null,
@@ -196,7 +202,7 @@ internal sealed class GameScreenReader : IDisposable
         HayabusaObjectModel? attacks = null, bool intelligence = false, bool bossOnly = false, bool systemControlsOnly = false,
         bool mailbox = false, bool regionalChat = false, bool familyBossRoom = false, bool abyssResult = false,
         bool workshop = false, bool weekendOni = false, bool teamInviteButtons = false, bool rewardSplash = false,
-        bool weekendBrawl = false, WeekendActivityModels? weekendModels = null)
+        bool weekendBrawl = false, WeekendActivityModels? weekendModels = null, bool warmSnow = false)
     {
         this.weekendModels = weekendModels;
         this.navigation = navigation;
@@ -209,6 +215,7 @@ internal sealed class GameScreenReader : IDisposable
         this.limited = limited;
         this.house = house;
         this.friends = friends;
+        this.petPatrol = petPatrol;
         try
         {
             if (navigation || systemControlsOnly)
@@ -218,6 +225,10 @@ internal sealed class GameScreenReader : IDisposable
                 if (systemControlsOnly)
                 {
                     // The source capture shows the game at half the SDK resolution.
+                    AddWinterSignInTemplates();
+                    Add("startup-restart-title", new(490, 278, 250, 62), .92, 28);
+                    Add("startup-restart-message", new(450, 358, 380, 61), .92, 28);
+                    Add("startup-restart-button", new(535, 492, 202, 57), .92, 25);
                     Add("startup-update-title", new(440, 218, 375, 142), .74, 43, scale: 2);
                     Add("startup-update-download", new(385, 295, 350, 145), .78, 43, scale: 2);
                     Add("startup-update-confirm", new(680, 443, 265, 135), .80, 30, scale: 2);
@@ -231,6 +242,109 @@ internal sealed class GameScreenReader : IDisposable
             Add("training-title", new(80, 0, 240, 110), .95, 25);
             Add("training-parameters", new(1130, 0, 150, 125), .95, 25);
             Add("startup-home", new(700, 540, 300, 150), .92, 25);
+            if (warmSnow)
+            {
+                Add("warm-snow/home-entry", new(867, 537, 143, 68), .91, 29);
+                Add("warm-snow/hall-title", new(112, 15, 219, 85), .93, 28);
+                Add("warm-snow/hall-card", new(221, 118, 280, 97), .92, 28);
+                Add("warm-snow/landing-title", new(115, 15, 310, 105), .93, 28);
+                Add("warm-snow/solo", new(365, 248, 97, 198), .90, 30);
+                Add("warm-snow/temple", new(150, 70, 194, 47), .85, 18);
+                Add("warm-snow/statue-figure", new(0, 142, 1280, 252), .90, 27);
+                Add("warm-snow/statue-unlimited-figure", new(0, 80, 1280, 115), .86, 30);
+                Add("warm-snow/statue-unlimited", new(80, 165, 1120, 102), .91, 30);
+                Add("warm-snow/school-unlimited-title", new(35, 195, 76, 184), .92, 30);
+                Add("warm-snow/school-guanri", new(725, 414, 100, 115), .90, 30);
+                Add("warm-snow/statue-seven", new(80, 165, 1120, 102), .90, 30);
+                Add("warm-snow/school-title", new(35, 195, 76, 184), .90, 30);
+                Add("warm-snow/school-shadow", new(725, 414, 100, 115), .90, 30);
+                Add("warm-snow/school-select", new(820, 523, 208, 69), .90, 30);
+                Add("warm-snow/school-close", new(1098, 114, 85, 84), .90, 30);
+                Add("warm-snow/school-confirm-title", new(520, 222, 240, 59), .90, 30);
+                Add("warm-snow/school-confirm", new(526, 432, 224, 69), .90, 30);
+                Add("warm-snow/temple-gate", new(90, 285, 210, 226), .90, 30);
+                Add("warm-snow/room-time", new(113, 71, 171, 46), .84, 26);
+                Add("warm-snow/room-blue", new(726, 20, 75, 72), .90, 30);
+                Add("warm-snow/room-menu", new(1176, 15, 92, 79), .90, 30);
+                Add("warm-snow/room-chest", new(300, 442, 683, 168), .90, 30);
+                Add("warm-snow/room-soul-vessel", new(405, 365, 765, 233), .90, 30);
+                Add("warm-snow/loot-book", new(130, 476, 950, 166), .90, 30);
+                Add("warm-snow/loot-refine-bowl", new(80, 418, 1100, 172), .93, 26);
+                Add("warm-snow/loot-refine-pickup", new(80, 418, 1100, 172), .93, 26);
+                Add("warm-snow/loot-relic-right", new(90, 434, 1090, 154), .955, 25);
+                Add("warm-snow/loot-relic", new(77, 423, 1100, 205), .90, 30);
+                Add("warm-snow/book-title", new(546, 60, 185, 63), .91, 30);
+                Add("warm-snow/book-confirm-enabled", new(530, 652, 350, 56), .92, 30);
+                Add("warm-snow/book-rage", new(170, 362, 940, 51), .92, 32);
+                Add("warm-snow/book-defense", new(170, 362, 940, 51), .94, 32);
+                Add("warm-snow/talent-upgrade", new(125, 225, 1030, 411), .91, 26);
+                Add("warm-snow/talent-cost-soul", new(125, 195, 1030, 407), .91, 26);
+                Add("warm-snow/talent-zero", new(1138, 28, 61, 33), .95, 25);
+                Add("warm-snow/talent-wallet", new(1047, 10, 75, 66), .92, 26);
+                Add("warm-snow/book-empty", new(175, 209, 930, 150), .91, 30);
+                Add("warm-snow/book-vigor", new(175, 209, 930, 150), .91, 30);
+                Add("warm-snow/book-under", new(175, 209, 930, 150), .91, 30);
+                Add("warm-snow/book-fly", new(175, 209, 930, 150), .91, 30);
+                Add("warm-snow/book-frenzy", new(175, 209, 930, 150), .91, 30);
+                Add("warm-snow/gear-current-empty", new(402, 132, 145, 64), .92, 24);
+                Add("warm-snow/gear-page", new(106, 184, 99, 63), .90, 30);
+                Add("warm-snow/gear-menu", new(10, 2, 100, 94), .90, 30);
+                Add("warm-snow/gear-close", new(1118, 63, 95, 95), .90, 30);
+                Add("warm-snow/gear-replace", new(1090, 488, 124, 113), .94, 25);
+                Add("warm-snow/gear-pick", new(1089, 484, 127, 122), .90, 30);
+                Add("warm-snow/gear-empty", new(104, 100, 104, 470), .90, 30);
+                Add("warm-snow/portal-relic", new(0, 250, 1280, 189), .91, 30);
+                Add("warm-snow/portal-book", new(0, 250, 1280, 190), .91, 30);
+                Add("warm-snow/portal-soul", new(0, 250, 1280, 190), .91, 30);
+                Add("warm-snow/portal-healing", new(0, 344, 1280, 95), .93, 30);
+                Add("warm-snow/clear-guide-dialog", new(0, 232, 1280, 126), .95, 29);
+                Add("warm-snow/clear-guide-npc", new(0, 389, 1280, 108), .88, 26);
+                Add("warm-snow/clear-confirm-title", new(560, 220, 154, 58), .94, 26);
+                Add("warm-snow/clear-confirm-prompt", new(385, 272, 275, 65), .94, 26);
+                Add("warm-snow/clear-confirm-button", new(522, 422, 236, 80), .94, 27);
+                Add("warm-snow/rest-statue", new(110, 288, 1120, 156), .92, 30);
+                Add("warm-snow/label-boss", new(0, 343, 1280, 134), .91, 30);
+                Add("warm-snow/label-guardian", new(0, 345, 1280, 151), .91, 30);
+                Add("warm-snow/label-thunder", new(0, 345, 1280, 151), .91, 30);
+                Add("warm-snow/label-bat", new(0, 345, 1280, 151), .91, 30);
+                Add("warm-snow/chapter-guide-dialog", new(0, 219, 1280, 150), .96, 22);
+                Add("warm-snow/chapter-guide", new(0, 393, 1280, 98), .92, 29);
+                Add("warm-snow/chapter-title", new(530, 220, 210, 66), .95, 23);
+                Add("warm-snow/chapter-enter", new(521, 422, 245, 85), .94, 25);
+                Add("warm-snow/boss-confirm-title", new(550, 219, 177, 70), .94, 24);
+                Add("warm-snow/boss-confirm-prompt", new(386, 280, 253, 54), .94, 24);
+                Add("warm-snow/boss-confirm-enter", new(540, 428, 220, 81), .94, 24);
+                Add("warm-snow/warning-title", new(527, 220, 222, 64), .90, 30);
+                Add("warm-snow/warning-go", new(642, 434, 235, 73), .90, 30);
+                Add("warm-snow/motion-slide", new(144, 586, 119, 80), .89, 34);
+                Add("warm-snow/motion-jump", new(1045, 572, 99, 105), .89, 34);
+                Add("warm-snow/motion-down", new(143, 583, 97, 95), .89, 34);
+                Add("warm-snow/motion-up", new(1045, 582, 94, 91), .89, 34);
+                AddFixedExitTemplate("warm-snow/skill-flight-ready", new(272, 495, 76, 80), .93);
+                AddFixedExitTemplate("warm-snow/skill-flight-dark", new(272, 495, 76, 80), .93);
+                AddFixedExitTemplate("warm-snow/guanri-flight", new(278, 494, 62, 35), .92);
+                AddFixedExitTemplate("warm-snow/guanri-infinity", new(284, 518, 46, 36), .91);
+                AddFixedExitTemplate("warm-snow/wuxiang-ready", new(934, 497, 71, 70), .90);
+                Add("warm-snow/skill-shadow", new(930, 495, 84, 87), .88, 35);
+                Add("warm-snow/skill-swords", new(933, 493, 82, 86), .88, 35);
+                Add("warm-snow/skill-swords-cooldown-top", new(947, 493, 57, 31), .67, 18);
+                Add("warm-snow/result-title", new(111, 243, 85, 202), .89, 26);
+                Add("warm-snow/result-return", new(519, 635, 240, 70), .89, 26);
+                Add("warm-snow/talent-life", new(104, 493, 196, 140), .89, 26);
+                Add("warm-snow/talent-return", new(671, 623, 232, 90), .89, 26);
+                Add("warm-snow/exit-title", new(574, 139, 133, 78), .89, 26);
+                Add("warm-snow/exit-temporary", new(554, 378, 168, 72), .89, 26);
+                Add("warm-snow/tasks-icon", new(1050, 25, 100, 100), .93, 28);
+                Add("warm-snow/tasks-title", new(551, 101, 170, 60), .93, 28);
+                Add("warm-snow/tasks-achievements", new(551, 353, 170, 70), .93, 28);
+                Add("warm-snow/daily-claim", new(0, 0, 1, 1), .92, 24);
+                Add("warm-snow/daily-claimed", new(0, 0, 1, 1), .92, 28);
+                Add("warm-snow/reward-snowflake", new(560, 406, 159, 69), .93, 27);
+                Add("warm-snow/reward-confirm", new(575, 614, 131, 62), .92, 29);
+                Add("warm-snow/tasks-close", new(1146, 68, 92, 84), .92, 27);
+                Add("warm-snow/daily-relic-row", new(289, 180, 305, 157), .94, 27);
+                Add("warm-snow/daily-monster-row", new(289, 180, 285, 157), .94, 27);
+            }
             if (regionalChat)
             {
                 Add("regional-boss/home-chat", new(16, 387, 78, 131), .94, 29);
@@ -297,7 +411,11 @@ internal sealed class GameScreenReader : IDisposable
                     Add("daily-cleanup/check", new(0, 0, 1, 1), .86);
                 Add("daily-cleanup/monthly-sidebar", new(20, 130, 230, 90), .92, 28);
                 Add("daily-cleanup/monthly", new(130, 20, 970, 205), .92, 28);
-                Add("daily-cleanup/home-monthly", new(10, 150, 93, 250), .92, 28);
+                if (monthly)
+                {
+                    Add("daily-cleanup/home-monthly", new(10, 150, 93, 250), .92, 28);
+                    AddHomeCaption(ActivitiesCaption, new(21, 289, 65, 35), .96);
+                }
                 Add("daily-cleanup/reward-continue", new(500, 640, 300, 75), .92, 28);
                 Add("daily-cleanup/reward", new(300, 0, 600, 180), .92, 28);
                 Add("daily-cleanup/reward-banner", new(500, 50, 290, 125), .94, 28);
@@ -332,16 +450,13 @@ internal sealed class GameScreenReader : IDisposable
                     crop: new Rect(5, 11, 29, 29), foreground: true);
             }
             if (limited)
-            {
-                Add("daily-cleanup/anniversary", new(0, 0, 650, 220), .92, 28);
-                Add("daily-cleanup/ten-signin", new(100, 0, 750, 220), .92, 28);
-                Add("daily-cleanup/ten-signin-entry", new(0, 600, 580, 115), .94, 28);
-                Add("daily-cleanup/home-thanks", new(80, 130, 250, 470), .94, 28);
-                Add("daily-cleanup/limited-check", new(0, 0, 1, 1), .9, 28);
-            }
+                AddWinterSignInTemplates();
             if (petPatrol)
             {
                 Add("daily-cleanup/pet-home-label", new(50, 130, 295, 480), .93, 22);
+                AddHomeCaption(PetCaption, new(101, 299, 81, 34), .95);
+                if (!navigation)
+                    AddPetPageTemplates();
                 Add("daily-cleanup/pet-exp-reward", new(239, 595, 108, 109), .96, 28);
             }
             if (arena)
@@ -357,6 +472,9 @@ internal sealed class GameScreenReader : IDisposable
                 Add("daily-cleanup/friend-list", new(112, 10, 128, 73), .92, 28);
                 Add("daily-cleanup/friend-inbox-entry", new(1170, 20, 98, 85), .92, 28);
                 Add("daily-cleanup/rank-preview", new(120, 0, 300, 110), .92, 28);
+                AddFixedExitTemplate("daily-cleanup/rank-current-preview-corner", new(967, 4, 265, 84), .93);
+                AddFixedExitTemplate("daily-cleanup/rank-current-preview-paper", new(1050, 164, 144, 81), .93);
+                AddFixedExitTemplate("daily-cleanup/rank-preview-next", new(1053, 660, 197, 60), .93);
                 Add("daily-cleanup/rank", new(120, 0, 200, 110), .92, 28);
                 Add("daily-cleanup/hall", new(0, 0, 400, 120), .92, 28);
                 Add("daily-cleanup/trial", new(0, 0, 470, 120), .92, 28);
@@ -388,6 +506,7 @@ internal sealed class GameScreenReader : IDisposable
             if (friends)
             {
                 Add("daily-cleanup/friend-home", new(10, 320, 84, 98), .92, 28);
+                AddHomeCaption(FriendsCaption, new(24, 378, 56, 29), .96);
                 Add("daily-cleanup/friend-rice-claim", new(0, 0, 1, 1), .91, 28);
                 Add("daily-cleanup/friend-rice-envelope", new(0, 0, 1, 1), .92, 28);
                 Add("daily-cleanup/friend-row-gift", new(0, 0, 1, 1), .92, 28);
@@ -411,6 +530,11 @@ internal sealed class GameScreenReader : IDisposable
                 Add("startup-network", new(480, 240, 320, 100), .92, 25);
                 Add("startup-hall-title", new(80, 0, 300, 110), .93, 30);
                 Add("startup-hall-bounty", new(910, 100, 330, 120), .92, 30);
+                AddFixedExitTemplate("daily-cleanup/nav-abyss-title", new(96, 10, 254, 80), .93);
+                AddFixedExitTemplate("daily-cleanup/nav-abyss-back", new(8, 7, 90, 92), .94);
+                AddPetPageTemplates();
+                AddFixedExitTemplate("daily-cleanup/nav-quiz-title", new(106, 6, 312, 77), .93);
+                AddFixedExitTemplate("daily-cleanup/nav-quiz-back", new(17, 3, 86, 87), .94);
                 Add("board-title", new(80, 0, 340, 120), .95, 30);
                 Add("refresh", new(1040, 120, 210, 100), .92);
                 Add("prepared", new(940, 610, 330, 106), .92);
@@ -617,6 +741,15 @@ internal sealed class GameScreenReader : IDisposable
             throw;
         }
 
+        void AddWinterSignInTemplates()
+        {
+            Add("daily-cleanup/winter-signin-title", new(135, 35, 600, 133), .92, 30);
+            Add("daily-cleanup/winter-signin-entry", new(205, 605, 120, 94), .92, 30);
+            Add("daily-cleanup/winter-signin-check", new(0, 0, 1, 1), .93, 26);
+            Add("daily-cleanup/winter-signin-gift", new(505, 412, 267, 62), .91, 30);
+            Add("daily-cleanup/winter-signin-reward-confirm", new(575, 614, 131, 62), .92, 29);
+        }
+
         void AddInvitationButtons()
         {
             Rect accept = new(680, 475, 260, 110), decline = new(340, 475, 270, 110);
@@ -625,6 +758,25 @@ internal sealed class GameScreenReader : IDisposable
             // The expanded game popup on some instances draws both buttons at 105%.
             Add("invite-accept", accept, .96, alias: "invite-accept-large", scale: 1.05);
             Add("invite-decline", decline, .96, alias: "invite-decline-large", scale: 1.05);
+        }
+
+        void AddHomeCaption(string name, Rect area, double threshold)
+        {
+            if (File.Exists(Path.Combine(assets, name + ".png")))
+                Add(name, area, threshold, 20, foreground: true, foregroundCutoff: 175, dilation: 1);
+        }
+
+        void AddPetPageTemplates()
+        {
+            AddFixedExitTemplate("daily-cleanup/nav-pet-title", new(119, 1, 197, 85), .93);
+            AddFixedExitTemplate("daily-cleanup/nav-pet-back", new(26, 5, 87, 91), .94);
+        }
+
+        // Replays can load older asset sets; the current release manifest requires these files.
+        void AddFixedExitTemplate(string name, Rect area, double threshold)
+        {
+            if (File.Exists(Path.Combine(assets, name + ".png")))
+                Add(name, area, threshold, maxError: 22);
         }
 
         void Add(string name, Rect area, double threshold, double? maxError = null, string? alias = null,
@@ -978,7 +1130,8 @@ internal sealed class GameScreenReader : IDisposable
                 Match("hayabusa-right-jump") is not null || Match("hayabusa-right-jump-live") is not null)
                 ? new(rightUp) : null;
             var advice = boss ? guidance?.Evaluate(identified, pixels, rgba, controls.HasValue,
-                controls.HasValue ? Match("weapon-ready") : null, rightUp) : null;
+                controls.HasValue ? Match("weapon-ready") : null, rightUp, reserveWeapons: ReserveHayabusaWeapons,
+                learnedPolicyGray: LearnedHayabusaDodge ? gray : null) : null;
             return identified with
             {
                 Advice = advice, Formation = boss ? guidance?.Formation : null, DodgeControls = controls,
@@ -988,6 +1141,7 @@ internal sealed class GameScreenReader : IDisposable
                 FlashResponse = boss ? guidance?.FlashResponse : null
             };
         }
+        // Leaving combat for character selection also invalidates the old player's visual track.
         player?.Reset();
         attacks?.Reset();
         guidance?.Reset();
@@ -1002,18 +1156,13 @@ internal sealed class GameScreenReader : IDisposable
         {
             if (ReadReward(frame) is { } reward)
                 return reward;
-            if (limited && Match("daily-cleanup/anniversary") is not null)
-                return new(frame, GameScene.Anniversary, Back: new(1195, 98));
-            if (limited && TenDaySignInPage.Read(frame, this, gray) is { } calendar)
-                return calendar;
-            if (Match("daily-cleanup/monthly-sidebar") is not null)
-                return new(frame, GameScene.MonthlySignIn, SignInSidebar: true, Back: new(1238, 48));
-            if (Match("daily-cleanup/monthly") is not null)
-                return new(frame, GameScene.MonthlySignIn, Back: new(1200, 710));
-            if (Match("house-catalog") is not null && Match("house-shop") is not null)
-                return new(frame, GameScene.House, Back: new(65, 50),
-                    ClaimTraining: house && Match("daily-cleanup/house-complete") is not null ? new(320, 650) : null);
+            if (limited && TenDaySignInPage.Matches(this, pixels, rgba))
+                return new(frame, GameScene.TenDaySignIn, Back: TenDaySignInPage.Close);
+            if (ReadSignInOrHouse(frame) is { } dailyMenu)
+                return dailyMenu;
         }
+        if (petPatrol && ReadPetPage(frame) is not null)
+            return new(frame, GameScene.PetPatrol); // The active patrol must not use the navigator's exit action.
         if (freeAttempts && ReadFreeAttempts(frame, pixels, rgba) is { } daily)
             return daily;
         if (Match("training-title") is not null && Match("training-parameters") is not null)
@@ -1034,7 +1183,8 @@ internal sealed class GameScreenReader : IDisposable
         if (Match("startup-home") is not null || navigation && !freeAttempts &&
             Match("intelligence/navigation-home") is not null &&
             (Match("intelligence/navigation-home-summon") ?? Match("daily-cleanup/home")) is not null)
-            return new(frame, GameScene.Home, OpenMonthlySignIn: monthly ? Match("daily-cleanup/home-monthly") : null);
+            return new(frame, GameScene.Home, OpenMonthlySignIn: monthly ? FindHomeMonthly() : null,
+                OpenFriends: friends ? FindHomeFriends() : null);
         ScreenPoint? slide = Match("battle-slide") ?? Match("battle-down");
         ScreenPoint? jump = Match("battle-jump");
         if (slide is not null && jump is not null)
@@ -1042,6 +1192,70 @@ internal sealed class GameScreenReader : IDisposable
         if (navigation && ReadTeamRoomFooter(frame) is { } room)
             return room;
         return new(frame, GameScene.Unknown);
+    }
+
+    // These fixed daily pages share the same catalogue used by their own activity readers.
+    // Navigation calls it on the already prepared gray frame before searching other activities.
+    internal GameScreen? ReadDailyMenuExit(FrameStamp frame) =>
+        ReadSignInOrHouse(frame) ?? ReadRankMenu(frame) ?? ReadFixedActivityExit(frame);
+
+    internal GameScreen? ReadFixedActivityExit(FrameStamp frame) =>
+        FixedExit(frame, GameScene.AbyssAdventure, "daily-cleanup/nav-abyss-title", "daily-cleanup/nav-abyss-back") ??
+        ReadPetPage(frame) ??
+        FixedExit(frame, GameScene.LandladyQuiz, "daily-cleanup/nav-quiz-title", "daily-cleanup/nav-quiz-back");
+
+    private GameScreen? ReadPetPage(FrameStamp frame) =>
+        FixedExit(frame, GameScene.PetPatrol, "daily-cleanup/nav-pet-title", "daily-cleanup/nav-pet-back");
+
+    private GameScreen? FixedExit(FrameStamp frame, GameScene scene, string title, string arrow)
+    {
+        // The shared arrow is not enough to identify a page; both controls must be visible now.
+        return templates.ContainsKey(title) && templates.ContainsKey(arrow) &&
+            Match(title) is not null && Match(arrow) is { } back
+            ? new(frame, scene, Back: back) : null;
+    }
+
+    private GameScreen? ReadSignInOrHouse(FrameStamp frame)
+    {
+        if (Match("daily-cleanup/monthly-sidebar") is not null)
+            return new(frame, GameScene.MonthlySignIn, SignInSidebar: true, Back: new(1238, 48));
+        if (Match("daily-cleanup/monthly") is not null)
+            return new(frame, GameScene.MonthlySignIn, Back: new(1200, 710));
+        if (Match("house-catalog") is not null && Match("house-shop") is not null)
+            return new(frame, GameScene.House, Back: new(65, 50),
+                ClaimTraining: house && Match("daily-cleanup/house-complete") is not null ? new(320, 650) : null);
+        return null;
+    }
+
+    // Rank rewards only need the reward popup and the two rank pages on the
+    // hot path; keep the general reader as a fallback for entering and recovery.
+    internal GameScreen ReadRankRewards(FrameStamp frame, Mat upright)
+    {
+        if (PresetSwitch.IsVisible(upright, rgba: true))
+            return new(frame, GameScene.DefaultPreset);
+        PrepareUprightGray(upright);
+        return ReadReward(frame) ?? ReadRankMenu(frame) ?? ReadGray(frame, upright, rgba: true);
+    }
+
+    private GameScreen? ReadRankMenu(FrameStamp frame)
+    {
+        if (IsCurrentRankPreview() || Match("daily-cleanup/rank-preview") is not null)
+            return new(frame, GameScene.RankPreview, Back: new(75, 50));
+        if (Match("daily-cleanup/rank") is not null)
+            return new(frame, GameScene.RankTasks, Back: new(75, 50));
+        return null;
+    }
+
+    internal bool IsCurrentRankPreview() =>
+        RankAsset("rank-current-preview-corner") is not null && Match("daily-cleanup/rank") is not null;
+
+    internal bool IsCurrentRankPreviewExpanded() => RankAsset("rank-current-preview-paper") is not null;
+    internal ScreenPoint? RankPreviewNext() => RankAsset("rank-preview-next");
+
+    private ScreenPoint? RankAsset(string name)
+    {
+        string asset = "daily-cleanup/" + name;
+        return templates.ContainsKey(asset) ? Match(asset) : null;
     }
 
     private GameScreen? ReadFreeAttempts(FrameStamp frame, Mat pixels, bool rgba)
@@ -1055,10 +1269,8 @@ internal sealed class GameScreenReader : IDisposable
         if (Match("daily-cleanup/friend-list") is not null &&
             Match("daily-cleanup/friend-inbox-entry") is not null)
             return new(frame, GameScene.Friends, Entry: new(1217, 49), Back: new(55, 46));
-        if (Match("daily-cleanup/rank-preview") is not null)
-            return new(frame, GameScene.RankPreview, Back: new(75, 50));
-        if (Match("daily-cleanup/rank") is not null)
-            return new(frame, GameScene.RankTasks, Back: new(75, 50));
+        if (ReadRankMenu(frame) is { } rank)
+            return rank;
         if (Match("daily-cleanup/trial") is not null)
             return new(frame, GameScene.VillageTrial, Back: new(58, 53));
         if (Match("daily-cleanup/hall") is not null)
@@ -1088,14 +1300,14 @@ internal sealed class GameScreenReader : IDisposable
             return new(frame, GameScene.GoldVault, Back: new(40, 48), Entry: new(1215, 365));
         if (Match("daily-cleanup/summon") is not null)
             return new(frame, GameScene.Summon, Back: new(40, 48), Entry: Match("daily-cleanup/weapon-entry"),
-                LimitedSignIn: limited ? Match("daily-cleanup/ten-signin-entry") : null);
+                LimitedSignIn: limited ? Match("daily-cleanup/winter-signin-entry") : null);
         if (ReadFamilyCourtyard(frame, pixels, rgba) is { } courtyard)
             return courtyard;
         if (Match("intelligence/navigation-home") is not null &&
             (Match("intelligence/navigation-home-summon") ?? Match("daily-cleanup/home")) is { } summon)
-            return new(frame, GameScene.Home, OpenMonthlySignIn: Match("daily-cleanup/home-monthly"), Entry: summon,
-                LimitedSignIn: limited ? Match("daily-cleanup/home-thanks") : null,
-                OpenFriends: friends ? Match("daily-cleanup/friend-home") : null);
+            return new(frame, GameScene.Home, OpenMonthlySignIn: monthly ? FindHomeMonthly() : null, Entry: summon,
+                LimitedSignIn: null,
+                OpenFriends: friends ? FindHomeFriends() : null);
         return null;
     }
 
@@ -1156,18 +1368,50 @@ internal sealed class GameScreenReader : IDisposable
         return white > count * .20 && dark > count * .40;
     }
 
-    public bool IsLimitedSignInClaimed(ScreenPoint point)
+    internal (WarmSnowDailyPage Page, WarmSnowBattleControls? Controls, WarmSnowRunPage Run) ReadWarmSnowFrame(
+        Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool preferCombat, bool explore = false, bool skipRoomRelic = false, bool skipBlankPortal = false)
     {
-        int x = point.X + 30;
-        int y = point.Y + 5;
-        if (x >= FrameLoop.Width || y >= FrameLoop.Height)
-            return false;
-        return Match("daily-cleanup/limited-check", new(x, y, Math.Min(85, FrameLoop.Width - x),
-            Math.Min(90, FrameLoop.Height - y))) is not null;
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        if (preferCombat && WarmSnowBattleControls.Read(this, upright) is { } battle) return (default, battle, default);
+        var page = WarmSnowDailyPage.Read(this, upright);
+        if (page.Panel != WarmSnowPanel.Unknown) return (page, null, default);
+        if (!preferCombat && WarmSnowBattleControls.Read(this, upright) is { } opened) return (default, opened, default);
+        return (default, null, WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore, skipRoomRelic, skipBlankPortal));
     }
 
-    public ScreenPoint? FindHomePetEntry() => Match("daily-cleanup/pet-home-label") is { } label
-        ? new(label.X, label.Y - 29) : null; // The clickable icon is above the idle label.
+    internal WarmSnowRunPage ReadWarmSnowRun(Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool explore = false)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore);
+    }
+
+    internal WarmSnowBattleControls? ReadWarmSnowBattle(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return WarmSnowBattleControls.Read(this, upright);
+    }
+
+    internal WarmSnowDailyPage ReadWarmSnowDaily(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return WarmSnowDailyPage.Read(this, upright);
+    }
+
+    internal ScreenPoint? ReadWinterGift(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("daily-cleanup/winter-signin-gift") is not null
+            ? Match("daily-cleanup/winter-signin-reward-confirm") : null;
+    }
+
+    internal bool ReadWinterSignIn(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return TenDaySignInPage.Matches(this, upright, rgba: true);
+    }
+
+    public ScreenPoint? FindHomePetEntry(GameScreen screen) => screen.Is(GameScene.Home)
+        ? FindHomeCaption(PetCaption, 29, "daily-cleanup/pet-home-label", 29) : null;
     public bool HasPetExperienceReward() => Match("daily-cleanup/pet-exp-reward") is not null;
     public ScreenPoint? FindGoldVaultCard() => Match("daily-cleanup/gold-vault-entry");
     public ScreenPoint? FindSilverVaultCard() => Match("daily-cleanup/weapon-entry");
@@ -1250,6 +1494,12 @@ internal sealed class GameScreenReader : IDisposable
         static bool Gold(Vec4b p) => p.Item0 > 195 && p.Item1 > p.Item2 + 65;
     }
 
+    public ScreenPoint? ReadRestartUpdate(Mat upright)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return Match("startup-restart-title") is not null && Match("startup-restart-message") is not null
+            ? Match("startup-restart-button") : null;
+    }
     public ScreenPoint? ReadResourceUpdate(Mat upright)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
@@ -1335,6 +1585,11 @@ internal sealed class GameScreenReader : IDisposable
         Match("prepared") is not null ? new(frame, GameScene.TeamRoom) :
         Match("ready") is { } ready ? new(frame, GameScene.TeamRoom, Ready: ready) : null;
     public bool IsReverseSettlement() => Match("result-boss") is not null;
+    internal bool ReserveHayabusaWeapons { get; set; }
+    internal bool RetryUnspentHayabusaWeapons { set { if (guidance is not null) guidance.RetryUnspentWeapons = value; } }
+    internal bool IsHayabusaWeaponRetry(ScreenPoint point) => guidance?.IsWeaponRetry(point) == true;
+    internal bool LearnedHayabusaDodge { get; set; }
+    internal ScreenPoint? HayabusaEmergencyWeapon => guidance?.EmergencyWeapon;
     public void AcceptHayabusaAdvice(GameScreen screen, HayabusaAdvice action, Task<bool>? pressed = null) =>
         guidance?.Accepted(action, screen.Frame, pressed);
 
@@ -1464,14 +1719,14 @@ internal sealed class GameScreenReader : IDisposable
 
     public ScreenPoint? LeavePracticeResult(Mat rgba)
     {
-        if (Match("hayabusa-defeat") is null ||
-            WeekendVision.Share(rgba, new(421, 653, 147, 49), static p =>
-                p.Item0 >= 215 && p.Item1 >= 145 && p.Item2 <= 175) < .7 ||
-            WeekendVision.Share(rgba, new(705, 655, 157, 45), static p =>
-                p.Item0 < 120 && p.Item1 > 145 && p.Item2 > 200) < .5)
-            return null;
-        return new(495, 679);
+        return Match("hayabusa-defeat") is not null ? PracticeResultExit(rgba) : null;
     }
+
+    internal static ScreenPoint? PracticeResultExit(Mat rgba) =>
+        WeekendVision.Share(rgba, new(421, 653, 147, 49), static p =>
+            p.Item0 >= 215 && p.Item1 >= 145 && p.Item2 <= 175) >= .7 &&
+        WeekendVision.Share(rgba, new(705, 655, 157, 45), static p =>
+            p.Item0 < 120 && p.Item1 > 145 && p.Item2 > 200) >= .5 ? new(495, 679) : null;
 
     public (int Top, int Bottom)? IntelligenceTaskArea()
     {
@@ -1485,6 +1740,8 @@ internal sealed class GameScreenReader : IDisposable
 
     public ScreenPoint? ClaimIntelligenceReward(Rect row) => Match("intelligence-tasks/claim-label", row);
     public bool IntelligenceRewardClaimed(Rect row) => Match("intelligence-tasks/claimed-label", row) is not null;
+
+    internal ScreenPoint? MatchOptional(string name) => templates.ContainsKey(name) ? Match(name) : null;
 
     internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false)
     {
@@ -1510,6 +1767,19 @@ internal sealed class GameScreenReader : IDisposable
             return null;
         }
         return Match(gray, template, area, threshold, dimmed);
+    }
+
+    private ScreenPoint? FindHomeFriends() => FindHomeCaption(FriendsCaption, 27, "daily-cleanup/friend-home");
+
+    private ScreenPoint? FindHomeMonthly() => FindHomeCaption(ActivitiesCaption, 29, "daily-cleanup/home-monthly");
+
+    private ScreenPoint? FindHomeCaption(string caption, int above, string legacy, int legacyAbove = 0)
+    {
+        // Installed builds use foreground only. A present but obscured caption must not fall back to icon pixels.
+        bool hasCaption = templates.ContainsKey(caption);
+        if (Match(hasCaption ? caption : legacy) is not { } point)
+            return null;
+        return point with { Y = point.Y - (hasCaption ? above : legacyAbove) };
     }
 
     internal void SetWeekendFrame(FrameStamp stamp, Mat upright) => weekendFrame = (stamp, upright);

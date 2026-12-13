@@ -19,7 +19,9 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     private FrameStamp? request;
     private long generation, nextTap, lastKnown, battleLoadingUntil;
     private bool createSent, roomKnown, fought, leaving, settled, won;
-    private bool rosterSeen, invitedThisRoom;
+    private BountyRecruitTab? seenRosterTab;
+    private bool invitedThisRoom, rosterTop;
+    private readonly RoomRosterScan rosterScan = new();
     private bool rewardPending, switchedDifficulty;
     private int pages;
 
@@ -65,14 +67,22 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         {
             Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
             request = null;
-            if (rosterSeen) Recruit(roster);
+            if (seenRosterTab == roster.Tab) Recruit(roster);
             bgra.CopyTo(evidence);
-            rosterSeen = true;
+            seenRosterTab = roster.Tab;
             lastKnown = now;
             return;
         }
-        rosterSeen = false;
+        seenRosterTab = null;
         var page = navigation.ReadFamilyBossPage(frame, rgba);
+        // The dim room can still pass waiting-room recognition behind the modal.
+        // Resolve the shared leave confirmation before interpreting room controls.
+        if (FindLeaveConfirmation(navigation, rgba) is { } leave && Tap(leave, 850))
+        {
+            request = null;
+            leaving = true;
+            return;
+        }
         if (navigation.IsLoginHome(allowDailyVariant: true))
         {
             request = null;
@@ -101,23 +111,30 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         }
         if (!fought && navigation.ReadFamilyBossWaitingRoom())
         {
-            request = null;
             roomKnown = true;
             lastKnown = now;
             roomWait.Enter(now);
             if (!guest && !leaving && battleLoadingUntil == 0 && handoff.TryBegin()) leaving = true;
             if (leaving || roomWait.Expired(now, shortCaptainWait: !guest))
             {
+                request = null;
                 leaving = true;
                 Tap(new(66, 45));
+                return;
             }
-            else if (!guest && !invitedThisRoom)
+            if (guest || invitedThisRoom)
             {
-                foreach (int x in (ReadOnlySpan<int>)[345, 598, 851, 1103])
-                    if (navigation.Match("family-boss/invite-slot", new(x, 299, 85, 78)) is { } slot && Tap(slot))
-                        break;
+                request = null;
+                return;
             }
-            return;
+            foreach (int x in (ReadOnlySpan<int>)[345, 598, 851, 1103])
+                if (navigation.Match("family-boss/invite-slot", new(x, 299, 85, 78)) is { } slot && Tap(slot))
+                {
+                    request = null;
+                    return;
+                }
+            // A known room can use a different invite-slot skin. Keep the OCR request
+            // alive so the normal room controls can find the labelled invitation slot.
         }
         // ReadFamilyBossPage has prepared this frame for template matching.
         if (!fought && !guest && !roomKnown && !leaving)
@@ -295,18 +312,37 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         void Recruit(BountyRosterPage roster)
         {
             if (invitations.WaitingForPress) return;
-            if (roster.Tab == BountyRecruitTab.Family && !roomWait.Expired(now, shortCaptainWait: true) &&
-                invitations.CountFrom(BountyRecruitTab.Family) < 3)
+            if (!roomWait.Expired(now, shortCaptainWait: true) && invitations.CountFrom(BountyRecruitTab.Family) < 3)
             {
-                navigation.ReadHall(rgba); // Populate the matcher with the current pixels, not the OCR snapshot.
-                var player = roster.OnlinePlayers([], evidence, bgra, navigation,
-                    roster.FirstOfflineRow(evidence, bgra, navigation)).FirstOrDefault(candidate => !invitations.AlreadyInvited(candidate));
-                if (player is not null && invitations.Invite(roster, player, touch))
+                if (roster.Tab != BountyRecruitTab.Family)
                 {
-                    nextTap = now + Qpc.Milliseconds(650);
+                    if (roster.SelectSource(BountyRecruitTab.Family, touch))
+                        nextTap = now + Qpc.Milliseconds(650);
                     return;
                 }
-                if (BountyRosterPage.ReadStablePage(evidence, bgra) is null) return;
+                navigation.PrepareUprightGray(rgba); // Match the current frame, never the older evidence snapshot.
+                var step = RoomRosterScan.InviteVisible(roster, [], evidence, bgra, navigation, invitations, touch);
+                if (step == RoomRosterStep.Invited) nextTap = now + Qpc.Milliseconds(650);
+                if (step != RoomRosterStep.Exhausted) return;
+
+                // A quiet first page is not proof that the roster is empty. Check the top and
+                // then every visible page within the existing room budget.
+                var stable = rosterTop ? BountyRosterPage.ReadStablePage(evidence, bgra) :
+                    BountyRosterPage.ReadStableScrollPosition(evidence, bgra);
+                if (stable is null) return;
+                if (!rosterTop)
+                {
+                    var scroll = rosterScan.Scroll(roster, stable, true, touch, static () => { });
+                    if (scroll == RoomRosterStep.Scrolled) nextTap = now + Qpc.Milliseconds(800);
+                    if (scroll == RoomRosterStep.Exhausted) rosterTop = true;
+                    return;
+                }
+                if (roster.FirstOfflineRow(evidence, bgra, navigation) is null)
+                {
+                    var scroll = rosterScan.Scroll(roster, stable, false, touch, static () => { });
+                    if (scroll == RoomRosterStep.Scrolled) nextTap = now + Qpc.Milliseconds(800);
+                    if (scroll != RoomRosterStep.Exhausted) return;
+                }
             }
             if (roster.Close(touch))
             {
@@ -338,7 +374,9 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
 
     private void ResetRound()
     {
-        createSent = roomKnown = fought = leaving = settled = won = rosterSeen = invitedThisRoom = switchedDifficulty = false;
+        createSent = roomKnown = fought = leaving = settled = won = invitedThisRoom = rosterTop = switchedDifficulty = false;
+        seenRosterTab = null;
+        rosterScan.ResetRoom();
         pages = 0;
         battleLoadingUntil = 0;
         roomWait.Reset();
@@ -353,6 +391,16 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         status("已确认本周家族首领无法继续建队，下周再检查。");
     }
 
+    internal static ScreenPoint? FindLeaveConfirmation(GameScreenReader reader, Mat rgba)
+    {
+        // These two flat button interiors and the fixed leave glyph verify a
+        // confirmation dialog, not a highlighted button in the underlying room.
+        Vec4b cancel = rgba.At<Vec4b>(532, 402), confirm = rgba.At<Vec4b>(527, 741);
+        if (cancel.Item0 < 75 || cancel.Item1 < 150 || cancel.Item2 < cancel.Item0 + 65 ||
+            confirm.Item0 < 215 || confirm.Item1 < 165 || confirm.Item2 > 130)
+            return null;
+        return reader.BountyMatches("leave-title") ? new(810, 525) : null;
+    }
     internal static DateTimeOffset NextWeek(DateTimeOffset now)
     {
         var local = now.ToOffset(TimeSpan.FromHours(8));

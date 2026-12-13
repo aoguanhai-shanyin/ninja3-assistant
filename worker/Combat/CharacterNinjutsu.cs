@@ -12,13 +12,17 @@ internal sealed class CharacterNinjutsu : IDisposable
     private readonly Mat gray = new(), small = new(), scores = new();
     private Ninja ninja;
     private int taps, scanSlot;
-    private long nextAction, unchargedSince, nextIdentification;
-    private bool rearmed, searchPrepared, upperWentDark;
+    private long nextAction, unchargedSince, nextIdentification, bloodCastAt;
+    private bool rearmed, searchPrepared, upperWentDark, bloodCornerSeen, bloodPrimaryPress;
     private Task<bool>? press;
     private ScreenPoint? branch, castPrimary;
     private (ScreenPoint First, ScreenPoint Second)? pair;
     internal bool LowerPrimary => ninja == Ninja.Pepper;
     internal bool HasInput => press is not null || taps > 0;
+    internal bool AwaitingBloodBranch(long now) =>
+        ninja == Ninja.Blood && (taps > 0 || bloodPrimaryPress) && bloodCastAt > 0 &&
+        now - bloodCastAt <= Qpc.Milliseconds(11_000);
+
     internal bool UsesHudFollowUp => ninja is Ninja.Unknown or Ninja.Hayabusa;
 
     internal bool IsPepper(Mat rgba, ScreenPoint point) => Identify(rgba, point, .85, 8) == Ninja.Pepper;
@@ -63,6 +67,30 @@ internal sealed class CharacterNinjutsu : IDisposable
         nextIdentification = now + Qpc.Milliseconds(160);
     }
 
+    // The Blood Shadow icon relocates from its corner to the enlarged slot.
+    // Use this change immediately; do not wait for the hint hand or ring color.
+    internal ScreenPoint? ReadRelocatedPrimary(Mat rgba)
+    {
+        if (ninja != Ninja.Blood || press is not null || taps > 0 && !rearmed) return null;
+        if (BloodAt(GaugeCenters[0], .91, 14) is not null)
+        {
+            bloodCornerSeen = true;
+            return null;
+        }
+        return bloodCornerSeen ? BloodAt(GaugeCenters[1], .90, 9) : null;
+
+        ScreenPoint? BloodAt(ScreenPoint slot, double threshold, int tolerance)
+        {
+            var area = Around(slot, 36);
+            using var patch = new Mat(rgba, area);
+            Cv2.CvtColor(patch, gray, ColorConversionCodes.RGBA2GRAY);
+            if (Best(gray, primary[Ninja.Blood], out var match) < threshold) return null;
+            var center = new ScreenPoint(area.X + match.X, area.Y + match.Y);
+            return Math.Abs(center.X - slot.X) <= tolerance && Math.Abs(center.Y - slot.Y) <= tolerance
+                ? center : null;
+        }
+    }
+
     private Ninja Identify(Mat rgba, ScreenPoint point, double best, int tolerance)
     {
         var box = Around(point, 44);
@@ -82,13 +110,18 @@ internal sealed class CharacterNinjutsu : IDisposable
 
     // A true result reserves only the ninjutsu button. Weapons, links and cards still run this frame.
     public bool Update(GameScreen screen, Mat rgba, TouchLoop touch, ScreenPoint? ready, Action<string>? status = null,
-        NinjutsuMode mode = NinjutsuMode.Abyss, int finger = 3, int hold = 20)
+        NinjutsuMode mode = NinjutsuMode.Abyss, int finger = 3, int hold = 20, bool relocatedReady = false)
     {
         long now = screen.Frame.CapturedAt;
         if (press is { IsCompleted: false }) return true;
         if (press is not null)
         {
-            if (press.IsCompletedSuccessfully && press.Result) taps++;
+            if (press.IsCompletedSuccessfully && press.Result)
+            {
+                taps++;
+                if (bloodPrimaryPress) bloodCornerSeen = false;
+            }
+            bloodPrimaryPress = false;
             press = null;
         }
         if (taps > 0 && ready is null)
@@ -103,7 +136,7 @@ internal sealed class CharacterNinjutsu : IDisposable
         if (ready is { } charge && (taps == 0 || rearmed && (ninja != Ninja.Pepper || taps >= 4)))
         {
             Ninja current = ninja == Ninja.Unknown || taps > 0 ? Identify(rgba, charge, .85, 8) : ninja;
-            if (current != Ninja.Unknown && ReadyRing(rgba, charge, mode, current))
+            if (current != Ninja.Unknown && (relocatedReady || ReadyRing(rgba, charge, mode, current)))
             {
                 ninja = current;
                 taps = 0;
@@ -155,6 +188,8 @@ internal sealed class CharacterNinjutsu : IDisposable
         if (BattleNinjutsu.Submit(screen, touch, point, finger, hold) is { } receipt)
         {
             press = receipt;
+            bloodPrimaryPress = ninja == Ninja.Blood && taps == 0;
+            if (bloodPrimaryPress) bloodCastAt = now;
             nextAction = now + Qpc.Milliseconds(165);
             string activity = mode == NinjutsuMode.Abyss ? "家族深渊" : mode == NinjutsuMode.Brawl ? "忍界乱斗" : "";
             if (ninja == Ninja.Pepper && taps == 3) status?.Invoke($"{activity}已提交双椒忍术收尾 ({point.X},{point.Y})。");
@@ -280,12 +315,13 @@ internal sealed class CharacterNinjutsu : IDisposable
     public void Reset()
     {
         ninja = Ninja.Unknown;
+        bloodCornerSeen = bloodPrimaryPress = false;
         taps = scanSlot = 0;
         press = null;
         pair = null;
         branch = castPrimary = null;
         rearmed = upperWentDark = false;
-        nextAction = unchargedSince = nextIdentification = 0;
+        nextAction = unchargedSince = nextIdentification = bloodCastAt = 0;
     }
 
     public void Dispose()

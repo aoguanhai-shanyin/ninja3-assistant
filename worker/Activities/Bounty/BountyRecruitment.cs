@@ -7,7 +7,7 @@ internal enum BountyRecruitTab { Friends, Family, Chat }
 [Flags]
 internal enum BountySocialGoal { None = 0, Friend = 1, Family = 2, Both = Friend | Family }
 
-internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecruitTab Tab)
+internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecruitTab Tab, bool FamilyOnlyLayout = false)
 {
     public sealed record Candidate(string Name, ScreenPoint Button, int LabelWidth, byte[] Label, byte[] Portrait, byte[] Glyphs)
     {
@@ -25,8 +25,10 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
 
     public bool SelectSource(BountyRecruitTab source, TouchLoop touch)
     {
-        if (source == Tab || source == BountyRecruitTab.Chat) return false;
-        return Screen.TapAt(source == BountyRecruitTab.Friends ? new(885, 60) : new(1040, 60), touch, holdMs: 70);
+        if (source == Tab || source == BountyRecruitTab.Chat || FamilyOnlyLayout && source != BountyRecruitTab.Family)
+            return false;
+        return Screen.TapAt(source == BountyRecruitTab.Friends || FamilyOnlyLayout ? new(885, 60) : new(1040, 60),
+            touch, holdMs: 70);
     }
 
     public bool Close(TouchLoop touch) => Screen.Tap(GameControl.Back, touch, holdMs: 70);
@@ -137,7 +139,8 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
             : bar.Val0 is > 28 and < 47 && bar.Val1 is > 41 and < 60 && bar.Val2 is > 65 and < 86;
         return expected
             ? new(new(frame, GameScene.TeamRoom, Back: new(750, 350)),
-                familyOnly && selected == BountyRecruitTab.Friends ? BountyRecruitTab.Family : selected.Value) : null;
+                familyOnly && selected == BountyRecruitTab.Friends ? BountyRecruitTab.Family : selected.Value,
+                FamilyOnlyLayout: familyOnly) : null;
     }
 
     // Only the left edge of the third card is visible while the drawer is open.
@@ -250,7 +253,7 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
             if (!reader.BountyMatches("recruit-invite", button) || !OcrLabels.SameGlyphs(evidence, current, button, dark: true))
                 continue;
             var center = new ScreenPoint(button.X + button.Width / 2, button.Y + button.Height / 2);
-            if (center.Y >= firstOfflineRow) yield break;
+            if (center.Y >= firstOfflineRow) continue;
             if (center.Y - 28 < 89 || center.Y + 28 >= 675 ||
                 center.Y is >= 219 and <= 303 && ToastCoversRoster(current)) continue;
             Rect name = new(910, center.Y - 17, 166, 37);
@@ -301,4 +304,81 @@ internal sealed class BountyRoomInvitations
         sent.Add((invite.Tab, invite.Player));
         return true;
     }
+}
+
+internal enum RoomRosterStep { Waiting, Invited, Scrolled, Exhausted }
+
+// Room owners share the same cursor. A queued input or an unconfirmed frame cannot
+// finish a page. Only an SDK-acknowledged scroll followed by a stable list can do so.
+internal sealed class RoomRosterScan
+{
+    private byte[]? beforeSwipe;
+    private Task<bool>? pressed;
+    private int unmoved;
+    private bool? lastTowardTop;
+    private readonly List<(BountyRecruitTab Tab, byte[] Page)> pages = [];
+    internal void ResetCursor() => (beforeSwipe, pressed, unmoved, lastTowardTop) = (null, null, 0, null);
+    internal void ResetRoom() { ResetCursor(); pages.Clear(); }
+
+    internal static RoomRosterStep InviteVisible(BountyRosterPage roster, OcrQueue.Word[] words, Mat evidence,
+        Mat current, GameScreenReader reader, BountyRoomInvitations invitations, TouchLoop touch, string? exactName = null)
+    {
+        if (invitations.WaitingForPress) return RoomRosterStep.Waiting;
+        var player = roster.OnlinePlayers(words, evidence, current, reader, null, exactName)
+            .FirstOrDefault(candidate => !invitations.AlreadyInvited(candidate));
+        return player is null ? RoomRosterStep.Exhausted :
+            invitations.Invite(roster, player, touch) ? RoomRosterStep.Invited : RoomRosterStep.Waiting;
+    }
+
+    internal RoomRosterStep Scroll(BountyRosterPage roster, byte[] page, bool towardTop, TouchLoop touch,
+        Action progress)
+    {
+        if (lastTowardTop != towardTop)
+        {
+            ResetCursor();
+            lastTowardTop = towardTop;
+        }
+        if (pressed is { } previous)
+        {
+            if (!previous.IsCompleted) return RoomRosterStep.Waiting;
+            pressed = null;
+            if (previous.IsCompletedSuccessfully && previous.Result && beforeSwipe is { } before)
+            {
+                bool same = towardTop ? BountyRosterPage.SameScrollPosition(before, page) :
+                    BountyRosterPage.SamePage(before, page);
+                unmoved = same ? unmoved + 1 : 0;
+                if (!same && (towardTop || Remember(roster.Tab, page))) progress();
+                if (unmoved >= 2)
+                {
+                    ResetCursor();
+                    return RoomRosterStep.Exhausted;
+                }
+            }
+            else unmoved = 0;
+        }
+        if (roster.ScrollPlayers(touch, towardTop) is not { } receipt) return RoomRosterStep.Waiting;
+        if (!towardTop) Remember(roster.Tab, page);
+        (beforeSwipe, pressed) = (page, receipt);
+        return RoomRosterStep.Scrolled;
+    }
+
+    private bool Remember(BountyRecruitTab tab, byte[] page)
+    {
+        if (pages.Any(seen => seen.Tab == tab && BountyRosterPage.SamePage(seen.Page, page))) return false;
+        pages.Add((tab, page));
+        return true;
+    }
+}
+
+internal static class RoomRecruitmentOrder
+{
+    internal static BountyRecruitTab? NextSource(BountySocialGoal requested, BountySocialGoal scanned)
+    {
+        var remaining = requested & ~scanned;
+        return remaining.HasFlag(BountySocialGoal.Friend) ? BountyRecruitTab.Friends :
+            remaining.HasFlag(BountySocialGoal.Family) ? BountyRecruitTab.Family : null;
+    }
+
+    internal static bool MayPostOwnedOrder(BountySocialGoal scanned, bool canDepart, bool hasVacancy) =>
+        NextSource(BountySocialGoal.Both, scanned) is null && !canDepart && hasVacancy;
 }

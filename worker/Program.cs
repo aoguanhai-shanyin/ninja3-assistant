@@ -36,13 +36,33 @@ internal static class Program
                     "simulate", "probe", "screenshot", "observe", "hayabusa", "video-probe", "rank-probe", "ocr-probe",
                     "run", "monthly-probe", "confirm-preset", "confirm-network", "hayabusa-debug", "hayabusa-video",
                     "bounty-board-probe", "hayabusa-attack-probe", "intelligence-portrait-probe",
-                    "intelligence-screen-probe", "xumi-screen-probe", "weekend-screen-probe", "boss-profile",
+                    "intelligence-screen-probe", "xumi-screen-probe", "weekend-screen-probe", "warm-snow-screen-probe", "boss-profile",
                     "verify-boss-profile", "activity-abi", "verify-activity", "training-probe"
                 });
                 return 0;
             }
             string assets = Option("--assets") ?? Path.Combine(AppContext.BaseDirectory, "assets");
             string mode = Required("--mode");
+            bool startTraining = args.Contains("--start-training");
+            bool survivalTraining = args.Contains("--survival-training");
+            bool learnedPolicy = args.Contains("--learned-policy");
+            bool policyNinjutsu = args.Contains("--policy-ninjutsu");
+            bool retryUnspentWeapon = args.Contains("--retry-unspent-weapon");
+            bool requireHighest = args.Contains("--require-highest-training");
+            if (policyNinjutsu && !learnedPolicy)
+                throw new ArgumentException("--policy-ninjutsu 需要 --learned-policy。");
+            if (retryUnspentWeapon && !learnedPolicy)
+                throw new ArgumentException("--retry-unspent-weapon 需要 --learned-policy。");
+            if (requireHighest && (mode != "hayabusa" || !startTraining))
+                throw new ArgumentException("--require-highest-training 需要 --mode hayabusa --start-training。");
+            if (learnedPolicy && (!survivalTraining || args.Contains("--observe-only")))
+                throw new ArgumentException("--learned-policy 需要可操作的隼白生存训练。");
+            if (survivalTraining && (mode != "hayabusa" || !startTraining))
+                throw new ArgumentException("--survival-training 需要 --mode hayabusa --start-training。");
+            if (startTraining && mode is not ("hayabusa" or "boss-profile"))
+                throw new ArgumentException("--start-training 需要 --mode hayabusa 或 --mode boss-profile。");
+            if (startTraining && args.Contains("--observe-only"))
+                throw new ArgumentException("--observe-only 不能与 --start-training 同时使用；开始训练会发送游戏输入。");
             if (mode != "run" && args.Any(arg => arg is "--work-fps" or "--regional-watch-fps" or "--combat-fps"))
                 throw new ArgumentException("采集帧率选项需要 --mode run。");
             bool reverseBounty = args.Contains("--reverse-bounty-enabled");
@@ -136,6 +156,22 @@ internal static class Program
                         Emit("probe", vision.Read(new(1, 1, Qpc.Now), rgba, hall: args.Contains("--hall")));
                     }
                     break;
+                case "warm-snow-screen-probe":
+                    using (var combat = new WarmSnowCombat(assets))
+                    using (var reader = new GameScreenReader(assets, navigation: true, warmSnow: true))
+                    using (var image = Cv2.ImRead(Required("--image"), ImreadModes.Color))
+                    using (var rgba = new Mat())
+                    {
+                        if (image.Width != FrameLoop.Width || image.Height != FrameLoop.Height)
+                            throw new ArgumentException("雪落忍界回放需要 1280×720 画面。");
+                        Cv2.CvtColor(image, rgba, ColorConversionCodes.BGR2RGBA);
+                        var observed = reader.ReadWarmSnowDaily(rgba);
+                        var battle = observed.Panel == WarmSnowPanel.Unknown ? reader.ReadWarmSnowBattle(rgba) : null;
+                        var skill = battle is { } controls ? combat.Read(rgba, controls) : default;
+                        Emit("probe", new { panel = observed.Panel.ToString(), observed.Next, observed.Close, observed.Relics, observed.Monsters,
+                            observed.ClaimRelics, observed.ClaimMonsters, observed.RelicsClaimed, observed.MonstersClaimed, battle, ninjutsu = skill.Ready, followUp = skill.FollowUp });
+                    }
+                    break;
                 case "weekend-screen-probe":
                     using (var model = await WeekendModel.Open(Option("--weekend-model") ?? Path.Combine(assets, "weekend-matcher"),
                         offlineCpu: args.Contains("--cpu")))
@@ -184,11 +220,13 @@ internal static class Program
                     break;
                 case "hayabusa":
                     await RunHayabusa(Required("--folder"), RequiredIndex(), assets, args.Contains("--observe-only"),
-                        args.Contains("--hide-game-window"), startup!, args.Contains("--debug-hit-log"));
+                        args.Contains("--hide-game-window"), startup!, args.Contains("--debug-hit-log"), startTraining, survivalTraining,
+                        learnedPolicy, args.Contains("--record-policy-frames"), requireHighest, policyNinjutsu, retryUnspentWeapon,
+                        args.Contains("--record-weapon-hud"));
                     break;
                 case "boss-profile":
                     await RunBossProfile(Required("--folder"), RequiredIndex(), assets, Required("--boss-profile"),
-                        args.Contains("--observe-only"), startup!, args.Contains("--debug-hit-log"), args.Contains("--start-training"), Option("--boss-strategy-version"));
+                        args.Contains("--observe-only"), startup!, args.Contains("--debug-hit-log"), startTraining, Option("--boss-strategy-version"));
                     break;
                 case "run":
                     var defaults = CaptureRates.Default;
@@ -198,8 +236,11 @@ internal static class Program
                     string[] tasks = taskOption < 0 ? [] :
                         args.Skip(taskOption + 1).TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal))
                         .Distinct(StringComparer.Ordinal).ToArray();
-                    if (tasks.Any(task => task is not ("monthly" or "limited" or "blessing" or "weapon" or "curse" or "house" or "friend_rice" or "pet_feed" or "rank" or "village" or "bounty_shop" or "daily_shop" or "arena_reward" or "landlady_quiz" or "bounty" or "bounty_s" or "bounty_order" or "battle_pass" or "workshop" or "regional_boss" or "mail" or "family_boss")))
+                    if (tasks.Any(task => task is not ("monthly" or "limited" or "blessing" or "weapon" or "curse" or "house" or "friend_rice" or "pet_feed" or "rank" or "village" or "bounty_shop" or "daily_shop" or "arena_reward" or "landlady_quiz" or "bounty" or "bounty_s" or "bounty_order" or "battle_pass" or "workshop" or "regional_boss" or "mail" or "family_boss" or "warm_snow")))
                         throw new ArgumentException("每日任务名称无效。");
+                    bool snowExplore = args.Contains("--warm-snow-explore");
+                    if (snowExplore && !tasks.Contains("warm_snow", StringComparer.Ordinal))
+                        throw new ArgumentException("雪落连续探索须启用雪落忍界任务。");
                     bool intelligence = args.Contains("--activity-enabled");
                     bool abyss = args.Contains("--abyss-enabled");
                     var familyAbyss = familyEnabled ? FamilyAbyssOptions.Parse(Option) : null;
@@ -228,7 +269,7 @@ internal static class Program
                             abyss, familyAbyss, familyWar, familyWarFill, familyBossHelp, xumi,
                             weekend && rotation is null ? Option("--weekend-mode") ?? "daily" : null,
                             Option("--weekend-activity") ?? "multiplayer", rotation, weekendSquad, hidden, startup!, bountySquad,
-                            Option("--bounty-alt-name"), joinInterval, captureRates, reverseBounty);
+                            Option("--bounty-alt-name"), joinInterval, captureRates, reverseBounty, snowExplore);
                     else
                         throw new ArgumentException("未开启任何任务。");
                     break;
@@ -412,8 +453,6 @@ internal static class Program
     private static async Task RunBossProfile(string folder, int index, string assets, string profilePath,
         bool observeOnly, WorkerCommands commands, bool debugHitLog, bool startTraining, string? expectedStrategy)
     {
-        if (observeOnly && startTraining)
-            throw new ArgumentException("--observe-only 不能与 --start-training 同时使用；开始训练会发送游戏输入。");
         var (strategy, version) = BossDodgeStrategy.Resolve(expectedStrategy);
         if (expectedStrategy is null)
             Emit("verification", await new BossDodgeReplay(strategy).Verify(profilePath, version));
@@ -459,13 +498,34 @@ internal static class Program
     }
 
     private static async Task RunHayabusa(string folder, int index, string assets, bool observeOnly, bool hidden,
-        WorkerCommands commands, bool debugHitLog)
+        WorkerCommands commands, bool debugHitLog, bool startTraining = false, bool survivalTraining = false,
+        bool learnedPolicy = false, bool recordPlayfield = false, bool requireHighest = false, bool policyNinjutsu = false,
+        bool retryUnspentWeapon = false, bool recordWeaponHud = false)
     {
         using var vision = await HayabusaVisionSession.LoadAsync(assets, offlineCpu: false, commands.Stopping);
         Emit("backend", vision.Attacks.Backend);
         using var trial = Activities.HayabusaTrial.Factory(
             assets, vision.Player, vision.Attacks, observeOnly,
             message => Emit("status", message), value => Emit("hayabusa_timing", value), debugHitLog);
+        if (survivalTraining)
+        {
+            if (trial is not IHayabusaSurvivalTraining survival)
+                throw new InvalidOperationException("当前隼白策略未实现训练所生存模式。");
+            survival.EnableSurvivalTraining();
+            Emit("status", "已启用隼白训练所生存模式。");
+        }
+        using var ninjutsu = learnedPolicy && policyNinjutsu ? new BattleNinjutsuReader(assets) : null;
+        using var runes = ninjutsu is null ? null : new HayabusaRelayNinjutsu(assets);
+        if (learnedPolicy)
+        {
+            if (trial is not IHayabusaLearningTrial interactive)
+                throw new InvalidOperationException("当前隼白策略未实现训练环境接口。");
+            var control = new HayabusaLearningControl(Emit, recordPlayfield,
+                ninjutsu is null ? null : rgba => HayabusaTrialView.PolicyNinjutsu(rgba, ninjutsu, runes!))
+                { RetryUnspentWeapons = retryUnspentWeapon, RecordWeaponHud = recordWeaponHud };
+            interactive.UseLearningControl(control);
+            commands.TrainingAction = control.Receive;
+        }
         string package = observeOnly
             ? await new MuMuStartup(folder, index).FindGamePackage(commands.Stopping)
             : await PrepareGame(folder, index, hidden, commands.Stopping);
@@ -480,9 +540,19 @@ internal static class Program
             return;
         }
         await using var ocr = new OcrQueue(assets);
-        using var preset = new PresetConfirmation(ocr, trial, systemAssets: assets, status: message => Emit("status", message));
+        using var training = startTraining ? Activities.TrainingProbe.Factory(assets, ocr, stage => Emit("training", stage),
+            battlePolicy: new HayabusaTrainingBattle(trial)) : null;
+        if (requireHighest)
+        {
+            if (training is not IHighestTrainingSettings settings)
+                throw new InvalidOperationException("训练所策略不支持开局前核验关卡参数。");
+            settings.RequireHighestSettings(png => Emit("hayabusa_training_settings", png));
+        }
+        using var preset = new PresetConfirmation(ocr, (IFramePolicy?)training ?? trial, systemAssets: assets,
+            status: message => Emit("status", message));
         await Control(preset, source, new NativeTouchDevice(source), () => trial.Current,
-            trial.Completion, periodicMetrics: true, ocr: ocr, startup: commands, reportActions: ReportActions);
+            training is null ? trial.Completion : Task.WhenAny(trial.Completion, training.Completion).Unwrap(),
+            periodicMetrics: true, ocr: ocr, startup: commands, reportActions: ReportActions);
         FlushHitLog();
 
         void FlushHitLog()
@@ -507,7 +577,7 @@ internal static class Program
         bool abyssEnabled, FamilyAbyssOptions? familyAbyss, bool familyWar, bool familyWarFill, bool familyBossHelp, bool xumiEnabled,
         string? weekendMode, string weekendActivity,
         IReadOnlyDictionary<string, string>? weekendRotation, int weekendSquad, bool hidden, WorkerCommands commands,
-        int bountySquad, string? bountyAltName, int joinInterval, CaptureRates captureRates, bool reverseBounty)
+        int bountySquad, string? bountyAltName, int joinInterval, CaptureRates captureRates, bool reverseBounty, bool snowExplore)
     {
         if (bountyGrade is not ("A" or "B" or "C" or "D"))
             throw new ArgumentException("每日普通悬赏等级必须为 A、B、C 或 D。");
@@ -515,8 +585,9 @@ internal static class Program
             throw new ArgumentException("情报模拟战模式必须为 daily 或 continuous。");
         if (weekendMode is not (null or "daily" or "unlimited") &&
             !(weekendActivity == "brawl" && weekendMode == "silver") &&
+            !(weekendActivity == "samescreen" && weekendMode == "review") &&
             (!int.TryParse(weekendMode, out int races) || races is < 4 or > 25))
-            throw new ArgumentException("周末模式必须为 daily、unlimited、4 到 25，忍界乱斗也支持 silver。");
+            throw new ArgumentException("周末模式必须为 daily、unlimited、4 到 25，同屏竞速也支持 review，忍界乱斗也支持 silver。");
         if (weekendActivity is not ("multiplayer" or "samescreen" or "oni" or "brawl"))
             throw new ArgumentException("周末活动必须为 multiplayer、samescreen、oni 或 brawl。");
         if (weekendActivity == "oni" && weekendMode is not (null or "daily"))
@@ -540,6 +611,21 @@ internal static class Program
         long houseDeadlineTicks = storedDeadline?.UtcTicks ?? 0;
         Emit("backend", weekend?.Backend ?? weekendTemplates?.Backend ?? intelligence?.Backend ?? "OpenCV / OnnxOCR (CPU)");
         await using var ocr = new OcrQueue(assets, idleUnloadAfterMs: 20_000);
+        if (Environment.GetCommandLineArgs().Contains("--weekend-direct-control"))
+        {
+            // Explicit diagnostic handoff for an already open same-screen race.
+            // Never route another activity or an ordinary multi-task run through it.
+            if (weekend is null || weekendActivity != "samescreen" || weekendMode != "unlimited" ||
+                tasks.Length != 0 || !Environment.GetCommandLineArgs().Contains("--weekend-wall-review"))
+                throw new ArgumentException("直接接管仅用于同屏竞速单局复盘。");
+            using var race = new WeekendRace(assets, ocr, weekend, weekendActivity, weekendMode,
+                matchFinished: () => Emit("kill", 1));
+            using var source = await new MuMuStartup(folder, index).OpenCapture(commands.Stopping);
+            Emit("status", "同屏竞速单局复盘：直接接管当前比赛或大厅。");
+            await Control(race, source, new NativeTouchDevice(source), completion: race.Completion,
+                periodicMetrics: true, ocr: ocr, startup: commands, captureRates: captureRates);
+            return;
+        }
         bool waitsForA = bountyGrade == "A" && tasks.Contains("bounty", StringComparer.Ordinal);
         var rewardQuotas = new BountyRewardQuotas();
         var squadMemory = new BountySquadMemory();
@@ -622,25 +708,17 @@ internal static class Program
                 });
             });
         }
-        if (tasks.Contains("limited", StringComparer.Ordinal))
+        bool winterSignIn = tasks.Contains("limited", StringComparer.Ordinal);
+        if (winterSignIn)
         {
-            daily.Add("限时签到", () =>
+            daily.Add("限定十抽签到", () =>
             {
                 DateOnly day = Today();
                 if (progress.ReadLimitedSignIn(day))
-                    return Checked("今日限时签到已确认。");
-                var signIn = Activities.LimitedSignIn.Factory(assets, ocr);
-                return new(signIn, signIn, signIn.Completion, () =>
-                {
-                    if (signIn.Completion.Result is { AnniversaryChecked: true, TenDayChecked: true })
-                    {
-                        progress.ConfirmLimitedSignIn(day);
-                        Emit("status", "今日限时签到已确认。");
-                    }
-                    else
-                        Emit("status", "十日签到已检查，本轮主页未显示三千日答谢礼入口。");
-                });
-            });
+                    return Checked("今日限定十抽签到已确认。");
+                var signIn = Activities.LimitedSignIn.Factory(assets, () => progress.ReadLimitedSignIn(day));
+                return new(signIn, signIn, signIn.Completion, () => { });
+            }, eligible: () => TenDaySignInPage.IsOpen(DateTimeOffset.UtcNow));
         }
         foreach (var (kind, id, label) in new[]
         {
@@ -909,6 +987,15 @@ internal static class Program
                     RecheckAt: () => CreativeWorkshop.NextWeek(DateTimeOffset.UtcNow));
             }, eligible: () => CreativeWorkshop.IsOpen(DateTimeOffset.UtcNow));
         }
+        if (tasks.Contains("warm_snow", StringComparer.Ordinal))
+        {
+            daily.AddLongRunning(snowExplore ? "雪落忍界单人探索" : "雪落忍界单人日常", () =>
+            {
+                var snow = new WarmSnowDaily(assets, message => Emit("status", message), exploreAfterDaily: snowExplore);
+                return new(snow, snow, snow.Completion, () => Emit("status", snowExplore ? "雪落忍界本轮探索已安全收尾。" : "雪落忍界两项日常奖励均已确认领取。"));
+            }, eligible: () => WarmSnowDailyPage.IsOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: !snowExplore,
+                afterOtherTasks: snowExplore, background: snowExplore);
+        }
         if (tasks.Contains("regional_boss", StringComparer.Ordinal))
         {
             var startedDay = Today();
@@ -922,7 +1009,7 @@ internal static class Program
                 return new(regional, regional, regional.Completion, () =>
                     Emit("status", "今日地区首领已成功结算 10 次。"));
             }, extras: true, eligible: () => !alreadyAtCap || Today() != startedDay,
-                afterOtherTasks: true, squad: bountySquad, background: unlimitedBrawl);
+                afterOtherTasks: true, squad: bountySquad, idleObserver: true);
         }
         if (tasks.Contains("family_boss", StringComparer.Ordinal))
         {
@@ -962,7 +1049,15 @@ internal static class Program
             commands.ThrowIfStopped();
             using var preset = new PresetConfirmation(ocr, daily, systemAssets: assets, status: message => Emit("status", message),
                 presetChanged: squadMemory.Forget, keepPreparedSquad: () => daily.KeepPreparedSquad,
-                handleChannelPromotion: package == "com.pandadastudio.ninjamustdie3.m4399");
+                handleChannelPromotion: package == "com.pandadastudio.ninjamustdie3.m4399",
+                restartGame: () => new MuMuStartup(folder, index).RelaunchGame(package, commands.Stopping),
+                winterSignInConfirmed: winterSignIn ? () =>
+                {
+                    DateOnly day = Today();
+                    if (progress.ReadLimitedSignIn(day)) return;
+                    progress.ConfirmLimitedSignIn(day);
+                    Emit("status", "今日限定十抽签到已确认。");
+                } : null);
             using var source = new MuMuCapture(folder, index, package, commands.Stopping, message => Emit("status", message));
             await Control(preset, source, new NativeTouchDevice(source), completion: daily.Completion,
                 periodicMetrics: true, ocr: ocr, startup: commands, captureRates: captureRates);

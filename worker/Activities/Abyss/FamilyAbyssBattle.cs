@@ -28,7 +28,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
 
     public static bool IsAbyssHud(Mat rgba)
     {
-        if (HasCardBelt(rgba)) return true;
+        if (BattleCardBelt.AbyssExpanded(rgba)) return true;
         // The arrows disappear as cards are used. Abyss still shows multiple teammates side by side.
         int memberBars = 0;
         foreach (int x in new[] { 1097, 1156, 1214 })
@@ -50,16 +50,6 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         }
     }
 
-    private static bool HasCardBelt(Mat rgba)
-    {
-        // The two small arrows above the expanded card belt sit at the same spot on ground and rope.
-        return Bright(820, 477) && Bright(806, 481) && Bright(828, 481) &&
-            Bright(802, 489) && Bright(824, 489) && Bright(810, 494) &&
-            !Bright(807, 476) && !Bright(824, 494) && !Bright(815, 485);
-
-        bool Bright(int x, int y) => WeekendVision.Minimum(rgba.At<Vec4b>(y, x)) >= 190;
-    }
-
     public bool TryRelay(FrameStamp frame, Mat rgba, TouchLoop touch, int first, int second, bool allowPaidRelay = false)
     {
         if (!XumiVision.RelayVisible(rgba)) return false;
@@ -68,6 +58,8 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         int slot = relays switch { 0 => first, 1 => second, _ => 0 };
         if (slot is < 1 or > 3 || relayPress is { IsCompleted: false } ||
             frame.CapturedAt - lastRelay < Qpc.Milliseconds(550)) return true;
+        // Keep the modal protected, but skip candidate and price recognition when no purchase is allowed.
+        if (!allowPaidRelay) return RelayWait("未授权付费接力，等待接力页结束。");
         int remaining = ReadRelayDigit(rgba, new Rect(688, 102, 18, 28), tries: true);
         if (remaining is not (1 or 2)) return RelayWait("等待确认本局剩余接力次数。");
         if (relayPress is { IsCompletedSuccessfully: true, Result: false })
@@ -119,7 +111,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         }
         int price = ReadRelayDigit(rgba, new Rect(x - 8, 439, 47, 34), tries: false);
         if (price != 5) return RelayWait("等待确认深渊接力价格为5勾玉。");
-        if (!allowPaidRelay || spent + price > 10)
+        if (spent + price > 10)
             return RelayWait("当前接力价格超出本场授权。");
         var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (new GameScreen(frame, GameScene.Unknown).TapAt(new(x, 350), touch, holdMs: 55, pressed: pressed))
@@ -227,8 +219,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
             }
         }
         if (dodgingBoss || !barVisible) return true;
-        var gauge = AbyssVision.FullFamilyGauge(rgba, ninjutsu.LowerPrimary || state.Ninjutsu is { Y: > 350 }) ??
-            ninjutsu.ReadLowerPepper(rgba);
+        var gauge = ninjutsu.ReadPrimary(rgba, knownLower: state.Ninjutsu is { Y: > 350 });
         ScreenPoint? blueFollowUp = null;
         if (ninjutsu.UsesHudFollowUp && state.FollowUpNinjutsu is null)
         {
@@ -238,7 +229,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         // This layout enlarges the button during its cutscene. A lit feather or rune must authorize that stage.
         if (hasBlueSkill && gauge == new ScreenPoint(82, 338)) gauge = null;
         ninjutsu.Update(screen, touch, gauge, state.FollowUpNinjutsu ?? blueFollowUp, rgba, status: status);
-        var weapon = weapons.Observe(rgba, null, now, innerY: HasCardBelt(rgba) ? 669 : 618);
+        var weapon = weapons.Observe(rgba, null, now, innerY: BattleCardBelt.AbyssExpanded(rgba) ? 669 : 618);
         if (weapon is { } ready && now - lastWeapon >= Qpc.Milliseconds(75))
         {
             var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

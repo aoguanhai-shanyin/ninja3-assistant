@@ -29,6 +29,7 @@ internal sealed class HayabusaPlayer : IDisposable
 {
     private readonly HayabusaObjectModel model;
     private readonly HayabusaHealthBar healthBar = new();
+    private readonly HayabusaAppearance appearance = new();
     private FrameStamp? lastFrame;
     private PlayerBody? current;
     private (FrameStamp Frame, PlayerBody Body)? previous;
@@ -50,12 +51,13 @@ internal sealed class HayabusaPlayer : IDisposable
             if (frame.Generation != seen.Frame.Generation || elapsed is <= 0 or > .35)
                 previous = null;
         }
+        var priorBody = current;
         current = null;
         foreach (var detection in model.Detect(frame, image, rgba))
         {
             PlayerBody body = detection.Body;
             if (body.Left <= 0 || body.Top <= 70 || body.Right >= FrameLoop.Width ||
-                body.Bottom >= 555 || body.Width < 12 || body.Height < 12)
+                body.Bottom >= 555 || body.Width < 12 || body.Height < 12 || IsStatusIcon(image, rgba, body))
                 continue;
             if (previous is { } tracked &&
                 body.Distance(tracked.Body) > Math.Min(240,
@@ -69,10 +71,62 @@ internal sealed class HayabusaPlayer : IDisposable
             current = body;
         }
         if (current is { } found)
+        {
             previous = (frame, found);
+            appearance.Remember(frame, image, rgba, found);
+        }
         current = healthBar.Observe(frame, image, rgba, current);
+        if (current is null && previous is { } recent)
+            current = HayabusaHealthBar.FromHitFlash(image, rgba, priorBody ?? recent.Body);
+        current ??= appearance.Find(frame, image, rgba);
         lastFrame = frame;
         return current;
+    }
+
+    internal static unsafe bool IsStatusIcon(Mat image, bool rgba, PlayerBody body)
+    {
+        if (body.Width is >= 38 and <= 62 && body.Height is >= 54 and <= 84 &&
+            Math.Abs((body.Left + body.Right) / 2 - 463) <= 6 && Math.Abs((body.Top + body.Bottom) / 2 - 130) <= 8)
+            return IsBossCooldown(image, rgba);
+        if (body.Width is < 30 or > 51 || body.Height is < 42 or > 60 ||
+            Math.Abs((body.Left + body.Right) / 2 - 233) > 6 || Math.Abs((body.Top + body.Bottom) / 2 - 150) > 6)
+            return false;
+        // Check all six blue spokes of the snowflake and the gaps in the live status icon.
+        return Blue(233, 135) && Blue(233, 128) && Blue(233, 142) && Blue(226, 131) && Blue(240, 138) &&
+            Blue(240, 131) && Blue(226, 138) && !Blue(226, 135) && !Blue(240, 135) && !Blue(229, 140) && !Blue(237, 140);
+
+        bool Blue(int x, int y)
+        {
+            byte* pixel = (byte*)image.Ptr(y) + x * (rgba ? 4 : 3);
+            int red = pixel[rgba ? 0 : 2], blue = pixel[rgba ? 2 : 0];
+            return blue > 170 && blue - red > 85 && pixel[1] - red > 40;
+        }
+    }
+
+    private static unsafe bool IsBossCooldown(Mat image, bool rgba)
+    {
+        // Every cooldown occupies two separate lines: an isolated status glyph and its pale timer.
+        return Count(451, 105, 464, 126) >= 35 && Count(465, 105, 478, 126) >= 45 &&
+            Count(444, 107, 450, 127) + Count(482, 107, 488, 127) <= 8 && Count(450, 133, 479, 138) <= 6 &&
+            Count(450, 141, 464, 155, pale: true) >= 30 && Count(466, 140, 479, 155, pale: true) >= 30 &&
+            Count(448, 157, 480, 161) <= 10;
+
+        int Count(int left, int top, int right, int bottom, bool pale = false)
+        {
+            int result = 0, stride = rgba ? 4 : 3;
+            for (int y = top; y <= bottom; y++)
+            {
+                byte* pixel = (byte*)image.Ptr(y) + left * stride;
+                for (int x = left; x <= right; x++, pixel += stride)
+                {
+                    int r = pixel[rgba ? 0 : 2], g = pixel[1], b = pixel[rgba ? 2 : 0];
+                    int min = Math.Min(r, Math.Min(g, b)), max = Math.Max(r, Math.Max(g, b));
+                    bool match = pale ? min > 114 && max - min < 83 : max > 155 && r + g + b - min - max > 103;
+                    if (match) result++;
+                }
+            }
+            return result;
+        }
     }
 
     public void Reset()
@@ -81,17 +135,19 @@ internal sealed class HayabusaPlayer : IDisposable
         lastFrame = null;
         current = null;
         healthBar.Reset();
+        appearance.Reset();
         model.Reset();
     }
 
     public void Dispose()
     {
         healthBar.Dispose();
+        appearance.Dispose();
         model.Dispose();
     }
 }
 
-internal readonly record struct HayabusaObject(string Kind, PlayerBody Body);
+internal readonly record struct HayabusaObject(string Kind, PlayerBody Body, bool HeldLightning = false);
 
 internal sealed class HayabusaObjectModel : IDisposable
 {
@@ -105,7 +161,8 @@ internal sealed class HayabusaObjectModel : IDisposable
     private readonly OrtValue[] inputs;
     private readonly RunOptions run = new();
     private readonly Mat padded = new(Size, Size, MatType.CV_8UC3, Scalar.All(Letterbox));
-    private readonly Mat converted = new();
+    private readonly Mat resizedRgba = new();
+    private readonly Mat lastImage = new();
     private readonly List<(PlayerBody Body, int Class, int Index)> candidates = [];
     private readonly List<HayabusaObject> accepted = [];
     private readonly HayabusaSlashVision? slashVision;
@@ -201,12 +258,24 @@ internal sealed class HayabusaObjectModel : IDisposable
     {
         if (lastFrame == frame)
             return accepted;
+        // MuMu may return the identical rendered image at several capture timestamps.
+        // Reuse only pixel detections. Motion and input deadlines still use the new timestamp.
+        if (lastFrame?.Generation == frame.Generation && image.IsContinuous() &&
+            lastImage.Type() == image.Type() && lastImage.Size() == image.Size())
+        {
+            int bytes = checked((int)(image.Total() * image.ElemSize()));
+            if (new ReadOnlySpan<byte>((void*)image.Data, bytes).SequenceEqual(new ReadOnlySpan<byte>((void*)lastImage.Data, bytes)))
+            {
+                lastFrame = frame;
+                return accepted;
+            }
+        }
         using var crop = new Mat(image, new Rect(0, cropTop, FrameLoop.Width, cropBottom - cropTop));
         using var target = new Mat(padded, new Rect(0, paddingTop, Size, resizedHeight));
         if (rgba)
         {
-            Cv2.CvtColor(crop, converted, ColorConversionCodes.RGBA2BGR);
-            Cv2.Resize(converted, target, target.Size());
+            Cv2.Resize(crop, resizedRgba, target.Size());
+            Cv2.CvtColor(resizedRgba, target, ColorConversionCodes.RGBA2BGR);
         }
         else
         {
@@ -225,6 +294,7 @@ internal sealed class HayabusaObjectModel : IDisposable
         Infer();
         slashVision?.AddTo(accepted, image, rgba);
         if (lightning?.Read(image, rgba) is { } charge) accepted.Add(charge);
+        image.CopyTo(lastImage);
         lastFrame = frame;
         return accepted;
     }
@@ -307,7 +377,8 @@ internal sealed class HayabusaObjectModel : IDisposable
     {
         slashVision?.Dispose();
         lightning?.Dispose();
-        converted.Dispose();
+        resizedRgba.Dispose();
+        lastImage.Dispose();
         padded.Dispose();
         run.Dispose();
     }

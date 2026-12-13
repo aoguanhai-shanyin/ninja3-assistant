@@ -277,13 +277,9 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
         if (!useSkills) return;
 
         var pixels = skillHud ?? hud;
-        var ready = screen.Ninjutsu;
-        if (ready is null && screen.FollowUpNinjutsu is null && pixels is not null && assets is not null &&
-            AbyssVision.FullFamilyGauge(pixels, ninjutsu.LowerPrimary, includePortrait: autoRuns) is { } gauge &&
-            (autoRuns || AbyssVision.FamilyGaugeHasGold(pixels, gauge)))
-            ready = gauge;
-        if (ready is null && screen.FollowUpNinjutsu is null && pixels is not null)
-            ready = ninjutsu.ReadLowerPepper(pixels);
+        var ready = screen.FollowUpNinjutsu is null && pixels is not null
+            ? ninjutsu.ReadPrimary(pixels, screen.Ninjutsu, includePortrait: autoRuns, requireGold: !autoRuns)
+            : screen.Ninjutsu;
         ninjutsu.Update(current, touch, ready, screen.FollowUpNinjutsu, pixels, rewardQuotaExhausted);
         if (!autoRuns && now - lastWeapon >= Qpc.Milliseconds(400))
         {

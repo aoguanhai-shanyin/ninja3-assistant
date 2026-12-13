@@ -4,44 +4,72 @@ namespace Ninja3Worker;
 
 internal static class TenDaySignInPage
 {
-    public static GameScreen? Read(FrameStamp frame, GameScreenReader reader, Mat gray)
-    {
-        if (reader.Match("daily-cleanup/ten-signin", new Rect(170, 45, 550, 120), dimmed: true) is null)
-            return null;
-        using var title = new Mat(gray, new Rect(179, 50, 524, 105));
-        if (Cv2.Mean(title).Val0 > 62)
-            return new(frame, GameScene.TenDaySignIn, Back: new(1220, 705));
+    public const string Campaign = "limited-20261210-bloodshadow";
+    public static readonly ScreenPoint Close = new(1186, 66);
 
-        // The item description has a bright rectangular border over the dimmed calendar.
-        using var edges = new Mat();
-        Cv2.Canny(gray, edges, 75, 130);
-        Cv2.FindContours(edges, out Point[][] contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
-        foreach (var contour in contours)
+    public static bool IsOpen(DateTimeOffset now) =>
+        now >= new DateTimeOffset(2026, 12, 10, 4, 0, 0, TimeSpan.Zero) &&
+        now < new DateTimeOffset(2027, 1, 13, 16, 0, 0, TimeSpan.Zero);
+
+    private static ReadOnlySpan<int> Lefts => [161, 357, 553, 749, 945];
+    private static ReadOnlySpan<int> Tops => [285, 468];
+
+    public static bool Matches(GameScreenReader reader, Mat upright, bool rgba) =>
+        (rgba ? RedFrame(upright.At<Vec4b>(655, 134), true) && RedFrame(upright.At<Vec4b>(652, 1150), true)
+              : RedFrameBgr(upright.At<Vec3b>(655, 134)) && RedFrameBgr(upright.At<Vec3b>(652, 1150))) &&
+        reader.Match("daily-cleanup/winter-signin-title") is not null;
+
+    private static bool RedFrameBgr(Vec3b p) => RedFrame(new Vec4b(p.Item0, p.Item1, p.Item2, 0), false);
+
+    public static unsafe bool MayBeVisible(Mat bottomUp)
+    {
+        Vec4b left = ((Vec4b*)bottomUp.Ptr(FrameLoop.Height - 1 - 655))[134];
+        Vec4b right = ((Vec4b*)bottomUp.Ptr(FrameLoop.Height - 1 - 652))[1150];
+        return RedFrame(left, true) && RedFrame(right, true);
+    }
+
+    private static bool RedFrame(Vec4b pixel, bool rgba)
+    {
+        int red = rgba ? pixel.Item0 : pixel.Item2;
+        int blue = rgba ? pixel.Item2 : pixel.Item0;
+        return red is >= 125 and <= 195 && pixel.Item1 is >= 42 and <= 88 && red - blue >= 68;
+    }
+
+    public static ScreenPoint? Claimable(Mat upright)
+    {
+        foreach (int y in Tops)
+        foreach (int x in Lefts)
         {
-            Rect box = Cv2.BoundingRect(contour);
-            if (box.Width is >= 500 and <= 620 && box.Height is >= 130 and <= 220 &&
-                Cv2.ContourArea(contour) > .88 * box.Width * box.Height)
-                return new(frame, GameScene.TenDayRewardDetails, Back: new(1220, 705));
+            if (Gold(upright.At<Vec4b>(y + 28, x + 12)) && Gold(upright.At<Vec4b>(y + 28, x + 158)) &&
+                GoldBody(upright.At<Vec4b>(y + 54, x + 15)) && GoldBody(upright.At<Vec4b>(y + 54, x + 155)))
+                return new(x + 86, y + 90);
         }
         return null;
     }
 
-    public static bool CanClaim(Mat bgra, ScreenPoint label)
+    public static bool AlreadyClaimed(GameScreenReader reader, Mat upright)
     {
-        if (label.Y + 100 > bgra.Height) return false;
-        // Glows spill onto adjacent days. Both edges inside this card must light up.
-        return BrightEdge(label.X - 86) && BrightEdge(label.X + 85);
-
-        bool BrightEdge(int x)
+        bool checkedCard = false;
+        foreach (int y in Tops)
+        foreach (int x in Lefts)
         {
-            int white = 0;
-            for (int y = label.Y; y < label.Y + 100; y++)
-            {
-                Vec4b pixel = bgra.At<Vec4b>(y, x);
-                if (Math.Min(pixel.Item0, Math.Min(pixel.Item1, pixel.Item2)) > 200)
-                    white++;
-            }
-            return white > 35;
+            Vec4b header = upright.At<Vec4b>(y + 28, x + 12);
+            if (header.Item0 >= 227 && header.Item1 is >= 140 and <= 190 && header.Item2 is >= 111 and <= 172)
+                continue; // Locked card, with the verified salmon-colored header.
+            if (reader.Match("daily-cleanup/winter-signin-check", new Rect(x + 121, y + 117, 61, 61)) is null)
+                return false;
+            checkedCard = true;
         }
+        return checkedCard;
     }
+
+    public static unsafe bool RewardMayBeVisible(Mat raw)
+    {
+        Vec4b* row = (Vec4b*)raw.Ptr(FrameLoop.Height - 1 - 636);
+        return ConfirmGold(row[565]) && ConfirmGold(row[710]);
+        static bool ConfirmGold(Vec4b p) => p.Item0 >= 230 && p.Item1 >= 185 && p.Item2 <= 116;
+    }
+
+    private static bool Gold(Vec4b p) => p.Item0 >= 235 && p.Item1 is >= 153 and <= 212 && p.Item2 <= 100;
+    private static bool GoldBody(Vec4b p) => p.Item0 >= 233 && p.Item1 >= 195 && p.Item2 is >= 95 and <= 175;
 }

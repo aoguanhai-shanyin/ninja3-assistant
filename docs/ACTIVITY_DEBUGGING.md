@@ -58,18 +58,18 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 | 活动 ID | 主源码 | 定向离线入口 | 实测选择 |
 | --- | --- | --- | --- |
 | `monthly` | [MonthlySignIn.cs](../worker/Activities/Daily/MonthlySignIn.cs) | 日常，另有场景 `monthly-eleven` | 日常 `monthly` |
-| `limited` | [LimitedSignIn.cs](../worker/Activities/Daily/LimitedSignIn.cs) | 日常，另有场景 `limited-day-eight` | 日常 `limited` |
+| `limited` | [LimitedSignIn.cs](../worker/Activities/Daily/LimitedSignIn.cs) | 日常；新活动使用独立进度，优先处理登录后弹窗 | 日常 `limited` |
 | `blessing`、`weapon`、`curse` | [FreeDailyAttempt.cs](../worker/Activities/Daily/FreeDailyAttempt.cs) | 日常，传对应 ID，咒印入口另有场景 `curse-entry` | 日常，传对应 ID |
 | `bounty_shop`、`daily_shop` | [CoinShop.cs](../worker/Activities/Daily/CoinShop.cs) | 日常，传对应 ID，场景 `shop-buttons` | 日常，传对应 ID |
 | `house` | [HouseTraining.cs](../worker/Activities/Daily/HouseTraining.cs) | 日常，另有场景 `house-interrupt` | 日常 `house` |
 | `friend_rice` | [FriendRice.cs](../worker/Activities/Daily/FriendRice.cs) | 日常 | 日常 `friend_rice` |
 | `village` | [VillageSweep.cs](../worker/Activities/Daily/VillageSweep.cs) | 日常，另有场景 `village-reward-tooltip` | 日常 `village` |
-| `rank` | [RankRewards.cs](../worker/Activities/Daily/RankRewards.cs) | 日常 | 日常 `rank` |
+| `rank` | [RankRewards.cs](../worker/Activities/Daily/RankRewards.cs) | 日常；`RankRewardsTests` 验证领取区和预览，`NavigationHandoffTests` 验证失败后回主页 | 日常 `rank`。超时不写完成，调度器需在新帧确认主页后再开下项 |
 | `pet_feed` | [PetPatrol.cs](../worker/Activities/Daily/PetPatrol.cs) | 日常，主页入口用 `verify-pet --home <空闲主页图> --after <巡逻倒计时主页图>` | 日常 `pet_feed`，可指定 `--pet-feed-reward` |
 | `arena_reward` | [ArenaRewards.cs](../worker/Activities/Daily/ArenaRewards.cs) | 日常 | 日常 `arena_reward` |
 | `landlady_quiz` | [LandladyQuiz.cs](../worker/Activities/Daily/LandladyQuiz.cs) | `quiz-six` 验证答案反馈，`quiz-152-gift` 验证送分题的两个相同错误选项以及普通题重复保护 | 日常 `landlady_quiz` |
 | `bounty`、`bounty_s` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 日常，分别传 ID，场景 `bounty-defeat`、`bounty-s-refresh` | 日常，传对应 ID，普通悬赏按配置传 `--bounty-grade` |
-| `bounty_order` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) / [BountyOwnedOrderPage.cs](../worker/Activities/Bounty/BountyOwnedOrderPage.cs) | `verify-owned-bounty --board <公开列表帧> --owned-list <我的召令列表帧>` 检查选卡。地区招募由 `BountyRecruitmentTests` 检查 | `--daily-tasks bounty_order`，只清自己持有的 S 级召令。开启主动邀请且未指定小号时，单人房通过邀请抽屉的地区频道招募一次 |
+| `bounty_order` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) / [BountyOwnedOrderPage.cs](../worker/Activities/Bounty/BountyOwnedOrderPage.cs) | `verify-owned-bounty --board <公开列表帧> --owned-list <我的召令列表帧>` 检查选卡。地区招募由 `BountyRecruitmentTests` 检查 | `--daily-tasks bounty_order`，只清自己持有的 S 级召令。开启主动邀请且未指定小号时，先扫描好友、再扫描族员；返回房间确认仍缺人后，通过邀请抽屉的地区频道招募一次 |
 | `bounty-invite` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 场景 `board-invite-152`、`hall-invite`、`bounty-guest-room` | 日常 `bounty` 或 `bounty_s`，开启被动邀请后由符合配置的来邀触发 |
 | `mail` | [MailboxRewards.cs](../worker/Activities/Daily/MailboxRewards.cs) | 场景 `mailbox-empty`、`mailbox-attachment` | 日常 `mail` |
 | `battle_pass` | [BattlePassRewards.cs](../worker/Activities/Daily/BattlePassRewards.cs) | 场景 `battle-pass` | 日常 `battle_pass` |
@@ -120,7 +120,7 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 周末模板识别共用 ONNX 运行时。多人和同屏竞速沿用同一模型，忍界乱斗按战斗控制和大厅/结算分组，讨伐鬼族使用活动入口/大厅分组。ONNX 找候选位置，原有前景和亮度复核只检查候选附近，绳索和地形规则不变。`weekend-oni-onnx` 在实际帧上检查 ONNX 入口和大厅识别。候选包的乱斗回放默认使用包内 ONNX 分组。
 | `boss-profile` | [BossDodgePolicy.cs](../worker/Activities/BossProfile/BossDodgePolicy.cs) | 上面的 `verify-boss-profile` 候选 DLL 校验 | 控制器 `--mode boss-profile --boss-profile <配置> --observe-only --boss-strategy-version <预检版本>` 可只观察 |
-| `hayabusa` | [HayabusaTrial.cs](../worker/Activities/Hayabusa/HayabusaTrial.cs) | `verify-hayabusa --timed-touch` 检查定时触控。视频与实帧选项见 [Worker 说明](../worker/README.md) | 控制器 `--mode observe` 可只观察隼白。`--mode hayabusa` 会控制游戏 |
+| `hayabusa` | [HayabusaTrial.cs](../worker/Activities/Hayabusa/HayabusaTrial.cs) | `verify-hayabusa --timed-touch` 检查教学按键时序与撤回。视频与实帧选项见 [Worker 说明](../worker/README.md) | 控制器 `--command start --mode hayabusa --start-training` 自动进入「SS+级 隼白之影」训练并打一局。`--mode hayabusa` 单独使用时接管当前战斗，`--mode observe` 只观察 |
 | `reverse-bounty` | [ReverseBounty.cs](../worker/Activities/Bounty/ReverseBounty.cs) | 场景 `bounty-quota-evidence` 检查房间奖励上限识别。列表可用 `bounty-board-probe --reverse --image <图> --cpu` | `--mode run --reverse-bounty-enabled`。与其他任务并用时，待执行任务在安全页面优先 |
 | `training-probe` | [TrainingProbe.cs](../worker/Diagnostics/TrainingProbe.cs) | `verify` 检查共用帧循环和触控撤回。训练所进场路径需实机 | Worker 直接用 `--mode training-probe --folder <MuMu目录> --index <实例> --stop-at-setup`，会操作到训练设置页 |
 
@@ -130,6 +130,18 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 被移出队伍后的找队流程也在这组测试中。模拟设备用真实队伍卡合成[横向多页列表](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssTeamListFixtures.cs)，校验刷新、滑动方向和实际点击的队伍。列表扫描应保持零次 OCR 调用。
 
+## 主页换主题后的入口回归
+
+好友、活动（月签到）和通灵兽的入口先确认主页，再在小范围内匹配固定字形，只比较字的前景像素；点击点从字形推回上方图标。发布包里若字形被弹窗、邻居按钮或通灵兽倒计时遮掉，不退回到图标猜测；倒计时仍由原来的巡逻逻辑处理。点击后使用新帧识别好友页、签到面板或巡逻页，不把点击发送当成已进入。
+
+`HomeShortcutTests` 使用本地旧主题和雪景实拍、邻居字形覆盖及调暗帧，检查入口坐标、实际触控与目标页。新增主页入口优先采用相同规则，不为每套背景另存模板，也不为固定入口引入 OCR。动态签到次数、巡逻时长和材料数量不在此规则内。
+
+## 多项日常一起卡在「等待任务入口」
+
+先找第一条失败，再核对托盘里对应实例的最新帧。若小队确认失败后，悬赏、邮件等都未真正开始，优先检查共用导航能否退出遗留的小队页，而不是给每项任务加等待时间。小队主页的旧布局和不显示「默认模式选择」的布局共用同一套边界识别；遗留的装备确认只在识别到当前装备问题和「取消」后收起，不会替任务确认装备。
+
+`SquadEntryRecoveryTests` 覆盖布局边界、无 OCR 打开方案列表、落单小队页返回主页后恢复调度，以及未知弹窗不点击。实拍验证需要本地 `tests/fixtures/evidence/2026-12-08/task-entry/185-2.png` 与用例列出的对照帧，素材不提交。
+
 ## 单模块实测与交付
 
 先确认目标实例只有一个输入控制者。控制器启动、状态、暂停、恢复及退出见[实测约定](../AGENTS.md#游戏实测)。例如，已连接目标服务后，只调邮件可用 `python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail`。普通日常会按业务规则实际点击或领取。`--mode run` 必须显式启用至少一项任务。抢队间隔可用 `--join-interval-ms` 设置，默认 30 毫秒。
@@ -137,3 +149,51 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 需要测试独立更新时，对目标 Worker 构建单个 ID 并加 `--install`。此操作会替换当前用户所有实例可见的同名覆盖。已有覆盖先保留可恢复的原文件。让 Worker **新建该活动**，在状态日志中核对载入的文件名及哈希前缀，然后通过新帧、期望动作及完成或重试状态验收。Boss 可用完整 `strategyVersion` 核对预检和运行时的策略身份。
 
 报告写明活动 ID、Worker 构建标识、插件哈希或内置版本、执行的回放场景和结果。若进行实测，再附实例、观察或输入模式、关键画面和进度。缺少素材时列出缺失路径及尚待验证的行为。
+
+### 家族深渊备战三副本对照
+
+在已授权的单一实例上使用 `--mode run --abyss-enabled --review-prep-three`，将本次启动限制为备战活动。复盘按消灭蝙蝠、切西瓜、收集金币各打一次；即使已领奖，也不重复领奖或把复盘登记为日常完成。对照组追加 `--review-prep-baseline`，只关掉新共用的地面避障，不改当前构建的攻击、金币路线或免费接力规则。两轮使用相同帧率、小队与角色。比较确认的结算贡献，以及首次墙、断面前后的连续实拍，不以“提交两段跳”日志代替越障证据。
+
+`AbyssCourseReplayTests` 验证平地和断面；实拍回放输入只保存在本地，用 `NINJA3_ABYSS_COURSE_FRAMES` 指定 12 月 13 日备战首关样本目录。仅在识别出地面双按钮时执行跑道避障，绳索不走此路径。备战和家族战团本复用角色忍术与武器/连携控制器。卡栏以展开标记和黑底白字次数角标确认；卡栏展开时不识别中间武器位，卡牌与武器共享触点，不能同帧下发两个动作。
+
+### 同屏竞速单局复盘
+
+`--weekend-enabled --weekend-activity samescreen --weekend-mode review` 只跑一局：确认计分次数非零后匹配，完成结算、返回大厅后结束，不自动续排。实测以游戏显示的剩余计分次数为上限，不用 Worker 的结算计数推断积分。旧 Worker 如配套加载支持复盘的活动 DLL，可用 `--weekend-mode 4 --weekend-review`；必须先在日志中确认 DLL 已加载并显示「仅一局」，不能把普通模式 4 当成单局。每场结算记录自己的米数、名次和积分增量，再决定下一场的单项改动。
+
+152 的非计分单局可用 `--weekend-mode unlimited --weekend-wall-review`；只有新帧确认剩余积分场次为 0 才会匹配。加 `--weekend-wall-terrain --weekend-wall-two-tap --weekend-wall-fresh --weekend-sprint-test --weekend-opening-assets <assets>` 验证屋顶规则和超级起步。加速由按钮图触发，不等 GO；约 5 秒内按帧用独立触点连续点击，阶段退出、旧帧和真实复活不复用旧触控计划。两段跳与忍术原来共用触点，越障期间保留第二跳，等落地恢复正常跳滑。高屋顶必须同时看见近处暗墙面和亮瓦沿，普通室内和远处背景不触发。回放以 `WeekendRaceSettlementTests` 和本地 `race-tall-roof` 实拍帧分别核对时序和屋顶识别，落地成功还需实机确认。
+
+### 雪落忍界单人日常
+在「限时活动 → 雪落忍界」打开「启用雪落忍界单人日常」，或仅验证目标实例时运行候选 Worker：
+`Ninja3Worker.exe --mode run --folder <MuMu目录> --index <实例> --daily-tasks warm_snow`。默认关闭，不依赖「每日清理」总开关，不接多人、榜单、商店或成就；单人使用活动试用角色，不切换悬赏小队。
+
+从主页读回两项日常，优先选可识别的圣物房和怪物房，战斗使用共用忍术控制器。出了战斗才回查进度；通过「暂时离开」保存当前局，领取后可继续同一局。两行都显示「已领取」才算完成。入口、装备与场景等待都有上限；失败保留进度，不以点击成功、加载画面或 Boss 掉落代替每日回执。
+
+只读探针：`Ninja3Worker.exe --mode warm-snow-screen-probe --image <1280×720 实机帧> --assets <资源目录>`，不发送触控。实拍回放覆盖装备、宗派入口、绳上与绳下按键、银枭放大忍术、圣物与击杀 0/3 到已领取，不会把多人奖励或成就认成日常。
+
+#### 雪落玩法与回归边界
+
+- 依据：[官方 12 月 10 日公告第四节](https://www.pandadastudio.com/news/20261209165236A7F7817454947BFC97)。单人使用试用血影或银枭，逐级解锁五个难度；秘籍、圣物、货币、商店、回血和 Boss 是不同房型，奖励房也可能有守卫。多人是独立目标，不能把何罗神累计伤害计入单人日常。
+- 单人日常读取游戏任务行的击杀 3 个怪物、获得 3 个圣物。只以任务行进度和领取按钮为准，不从房间名称、按下传送门或出现战利品累计。优先对照每场前后的任务计数；暂离可保留存档，不要用「放弃本局」绕过未知房间。
+- 185 实拍：安全房可能出现木箱，也可能是蓝魂罐。确认安全房双锚点后才匹配容器图；蓝魂罐点击后蓝魂从 0 到 41、传送门出现，同一帧序列回放应由 Chest 转为 Portal。无安全房锚点则不允许碰容器。资源更新走完整发布，核对 dist 中实际 PNG，不用 UI-only 复用旧 Worker 资源。
+- 成就进度与日常两行隔离。可并行观察细雪第一幕、秘籍 20 本、红魂 3 个、橙色圣物 30 件；不要把这些数值的变化当成每日击杀。先以细雪第一幕和自然获得秘籍、红魂为研究路线，不把高难、花费或多人接力加入日常默认行为。新路线出现其他房型时，用“入房→实际交互→下一帧/任务计数”留一组实拍，再补正反回放。
+
+**152 实机路线（12 月 12 日，日常领取后，同一单人存档）**：门上的圣物／秘籍图标表示掉落类型；额外的敌人头像与名字应单独识别。例如同屏出现无敌标的「秘籍」和带「雷神龙」的「圣物」。实测连走两扇无敌标圣物门和一扇无敌标秘籍门，三房均直接开箱，战斗计时保持 01:34；秘籍成就从 11/20 到 13/20（含起始房地上的一本），普通圣物成就增至 16/20。替换核心会把旧圣物留在地上，下一个传送门会弹「未拾取的奖励」，不是没拾到新圣物；须核对已装备的新物和本次确实选择了传送门，不勾「今日不再提示」。
+
+用于下一次日常复测：只缺圣物时优先验证无敌标圣物门；只缺击杀时不再绕去无敌标箱房；两项都缺时，先对照带敌标的圣物门能否同一次交战同时推进两行。不能把成就变化当日常计数，或把没出现敌标当绝对无战斗。先在刷新后用任务面板逐项记前后计数以及到齐耗时。秘籍选择也别按颜色硬排：实机的金色「走火入魔」会令受到的伤害大幅提高，不适合作低配日常默认选项。本次没有验证第一幕通关，也没有改运行中的识别逻辑。
+
+**多人每日伤害（与单人两项并列，不等于冲榜）**：152 实拍入口是「雪落忍界 → 多人模式 → 日常挑战」，读取「今日对何罗神造成伤害」。12 月 12 日 18:58 实机为 0，奖励档显示 100／150／200／300／400 万，分别 100／100／100／200／250 纯净雪花；12 月 10 日公告列的档位不同，运行应从当期游戏页面确认最高档及每档领奖状态，不从首发公告硬编码。公告指日常累计第三关对何罗神的个人伤害，后续需用真实结算和进度回读核实。0 伤害时点击奖品只展示道具说明，不是领奖；暂未跑多人结算、未接入 Worker。完成标准应把单人圣物、单人击杀、多人日常伤害奖励分开，再汇总，不进冲榜挑战。实机截图证据留在本地 2026-12-12/daily-exploration 的 snow-multi 系列。
+
+**152 多人首轮实机回放（12 月 12 日，19:31–19:37）**：公开房列表可能显示未满但实际已满，刷新冷却约 5 秒；新鲜列表中的加号进入房间后，须以绿色「准备」和变为「取消准备」互相验证。自己建房少于 3 人无法开战。五人局从进房到结算约 5 分 46 秒（单样本）。152 首关阵亡，接力需勾玉，未使用；战中榜有 2435，但何罗神结算显示个人 0，返回多人日常页复查仍为 0。这个实拍对照验证不能拿全局伤害、队伍伤害或观战榜作为日常进度。战斗加成界面显示 152 解锁 0/6，生命强化须累计获得 3 执念之魂；不能用蓝魂余额代替该累计值。
+
+只读回放：`python -m tools.diagnostics.warm_snow_multi_probe --daily-reference <日常列表实拍基准> <待测帧...>`。双模板确认列表后只对伤害小区做 OCR；数字不明确返回未知，不把未知视为 0 或完成。该探针不操作房间、战斗或奖励，未接入日常调度。
+
+### 2026-12-13｜雪落贯日（185）
+- 无量尊者第二流派为「贯日」：飞剑每 4 秒回复 1 次、上限 5；「无相」使飞剑 5 秒不耗次数、冷却 28 秒。万剑是另一套热值机制，不能共用次数判断。
+- 先左后右。实机在独立触点 4 上看到 5/5 → 4/5，再看到右键 28 和左键 ∞；窗口内另送出 12 次左触点。触控成功与画面 ∞ 不证明每发命中，更不证明忍术已满。
+- 脚本仅在 Boss 血条和对应技能图标成立时使用贯日，确认 ∞ 后连续触发；忍术复用角色分支，并在就绪或接段时优先。绳上/下躲避触点 5 与地面跳跃触点 2 不被飞剑替换。
+- 结算每累计 100 点历练获 1 执念之魂（红），可用于天赋且累计获得量解锁多人战斗加成；幽冥之魂（蓝）是单局商店货币，结算清空。
+
+### 2026-12-13｜雪落贯日：圣物和无字出口（185）
+- 探索先填空槽，功效／敏捷／力量优先于核心；四格都有才按白、蓝、紫、金严格升级。品质读圣物名称或已装槽位的字色，不根据圣物本身美术猜。核心可能改变满怒机制，留到最后填。
+- 预览低于或等于已有品质则直接关比较面板，不装备。新宝箱或下一战才重新搜掉落；同一次掉落至多三次打开尝试，替换留下的旧物不会循环拾取。同一层实际有多个不同来源掉落时，仍应逐个观察是否符合该原则。
+- 带房间计时和菜单的安全画面，若没有匹配到有字传送门，可用暗内圈、亮青外圈识别已打开的无字门；仍在显现的半透明门及树影不应乱点。同一个门最多尝试两次。

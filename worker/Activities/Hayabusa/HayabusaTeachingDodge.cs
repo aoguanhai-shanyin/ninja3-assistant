@@ -34,6 +34,26 @@ internal sealed record HayabusaTeachingDodge(string Id, string Name, HayabusaTim
         new(7817, HayabusaMove.Jump)
     ]);
 
+    // BV1P4qEYZE7f, public 30 fps. Frame 4075 is the first jump, 4258 starts
+    // an edited slow replay. Frame 4572 matches 4257; normal play resumes
+    // from that point. The HUD clock independently confirms the tail timing.
+    public static readonly HayabusaTeachingDodge Shuriken3 = new("p1_shuriken_3", "手里剑三式",
+    [
+        new(0, HayabusaMove.Jump), new(133, HayabusaMove.FlipDown), new(400, HayabusaMove.FlipUp),
+        new(567, HayabusaMove.FlipDown), new(833, HayabusaMove.FlipUp), new(967, HayabusaMove.Jump),
+        new(1100, HayabusaMove.FlipDown), new(1333, HayabusaMove.FlipUp), new(1500, HayabusaMove.FlipDown),
+        new(1733, HayabusaMove.FlipUp), new(1867, HayabusaMove.Jump), new(2067, HayabusaMove.FlipDown),
+        new(2300, HayabusaMove.FlipUp), new(2433, HayabusaMove.Jump), new(2600, HayabusaMove.FlipDown),
+        new(2767, HayabusaMove.FlipUp), new(3667, HayabusaMove.Jump), new(3800, HayabusaMove.FlipDown),
+        new(4033, HayabusaMove.FlipUp), new(4200, HayabusaMove.FlipDown), new(4433, HayabusaMove.FlipUp),
+        new(4633, HayabusaMove.Jump), new(4767, HayabusaMove.FlipDown), new(5000, HayabusaMove.FlipUp),
+        new(5167, HayabusaMove.FlipDown), new(5400, HayabusaMove.FlipUp), new(5533, HayabusaMove.Jump),
+        new(5700, HayabusaMove.FlipDown), new(6000, HayabusaMove.FlipUp), new(6133, HayabusaMove.FlipDown),
+        new(6400, HayabusaMove.FlipUp), new(7333, HayabusaMove.Jump), new(7533, HayabusaMove.FlipDown),
+        new(8433, HayabusaMove.FlipUp), new(8633, HayabusaMove.Jump), new(8967, HayabusaMove.Jump),
+        new(9433, HayabusaMove.Jump)
+    ]);
+
     // BV1P4qEYZE7f, first visible high shuriken at 158.700. Button feedback
     // from the replay is aligned to the original-speed display before conversion.
     public static readonly HayabusaTeachingDodge Shuriken4 = new("p1_shuriken_4", "手里剑四式",
@@ -66,7 +86,7 @@ internal sealed class HayabusaShurikenOpening
         long now = frame.CapturedAt;
         int count = 0;
         double x = 0, dy = 0;
-        bool middle = false, lower = false;
+        bool between = false, middle = false, lower = false;
         foreach (var attack in attacks)
         {
             if (attack.Kind != "shuriken") continue;
@@ -78,19 +98,22 @@ internal sealed class HayabusaShurikenOpening
             dy = cy;
             if (top is not { } first || Math.Abs(cx - first.X) > 38) continue;
             double fromTop = cy - first.Height;
+            // Forms one and four build the same first four rows from the top.
+            // The four opening then fills the gap between the two highest rows.
+            between |= fromTop / -first.Height is >= .14 and <= .26;
             middle |= fromTop is >= 65 and <= 145;
             lower |= fromTop is >= 150 and <= 325;
         }
         if (top is { } pending)
         {
             long elapsed = now - pending.At;
-            if (elapsed <= Qpc.Milliseconds(420) && elapsed >= Qpc.Milliseconds(65) && middle && lower)
+            if (elapsed <= Qpc.Milliseconds(1100) && elapsed >= Qpc.Milliseconds(200) && between && middle && lower)
             {
                 top = null;
                 lastColumn = now;
                 return pending.At;
             }
-            if (elapsed > Qpc.Milliseconds(420)) top = null;
+            if (elapsed > Qpc.Milliseconds(1100)) top = null;
         }
         // A fully formed column is ambiguous. Only an isolated high start selects form four.
         if (count == 1 && dy <= -190 && (lastColumn == 0 || now - lastColumn >= Qpc.Milliseconds(320)))

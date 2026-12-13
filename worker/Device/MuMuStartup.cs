@@ -63,6 +63,13 @@ internal sealed class MuMuStartup(string folder, int index)
         return package;
     }
 
+    internal async Task RelaunchGame(string package, CancellationToken stop)
+    {
+        await manager.ControlAsync(index, stop, "app", "close", "--package", package);
+        await Task.Delay(800, stop);
+        await manager.ControlAsync(index, stop, "app", "launch", "--package", package);
+    }
+
     private static bool Flag(JsonElement value, string name) =>
         value.TryGetProperty(name, out var property) && property.ValueKind == JsonValueKind.True;
 }

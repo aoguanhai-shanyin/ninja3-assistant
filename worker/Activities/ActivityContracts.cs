@@ -33,5 +33,3 @@ internal enum FreeDailyKind { Blessing, Weapon, Curse }
 internal enum SignInAction { Wait, Claim, ScrollForward, ScrollBack, Complete }
 
 internal readonly record struct SignInDecision(SignInAction Action, int? Count = null, ScreenPoint? Reward = null);
-
-internal readonly record struct LimitedOutcome(bool AnniversaryChecked, bool TenDayChecked);

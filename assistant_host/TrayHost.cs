@@ -228,11 +228,7 @@ internal sealed partial class TrayHost
         // An open GUI handles its existing close/exit flow; the tray-only path has no GUI to request it from.
         nint window;
         lock (_gate) window = _uiWindow;
-        if (window != 0)
-        {
-            PostMessage(window, 0x8000 + 43, 0, 0);
-            return;
-        }
+        if (window != 0 && PostMessage(window, 0x8000 + 43, 0, 0)) return;
         if (await StopAsync().ConfigureAwait(false)) PostThreadMessage(_thread, 0x12, 0, 0);
         else ShowFromTray();
     }

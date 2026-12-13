@@ -86,13 +86,33 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         }
     }
 
+    internal static bool IsTeamLoadingScreen(Mat image)
+    {
+        if (image.Width != FrameLoop.Width || image.Height != FrameLoop.Height || image.Type() != MatType.CV_8UC4)
+            return false;
+        // Dark loading plate plus the game's bottom-right shuriken and text.
+        // A black transition or a dimmed battle cannot renew an admission.
+        return WeekendVision.Share(image, new(50, 65, 1030, 510),
+                static p => WeekendVision.Maximum(p) < 18, step: 15) >= .99 &&
+            WeekendVision.Share(image, new(1137, 582, 99, 83),
+                static p => WeekendVision.Minimum(p) > 155, step: 2) >= .055 &&
+            WeekendVision.Share(image, new(1128, 674, 109, 34),
+                static p => WeekendVision.Minimum(p) > 55, step: 2) >= .035;
+    }
+
     internal ScreenPoint? BattlefieldChest()
     {
         var badge = Find(chest, new(281, 79, 129, 525), .81);
         if (badge is { } at && WeekendVision.Share(current, new(at.X + 15, at.Y - 34, 28, 30),
             static p => p.Item0 > 190 && p.Item1 < 90 && p.Item2 < 90, step: 2) > .39) return at;
         var timer = Find(remaining, new(269, 76, 161, 527), .78);
-        return timer is { } timed && Yellow(current, timed.X + 65, timed.Y + 9) ? timed : null;
+        if (timer is { } timed && Yellow(current, timed.X + 65, timed.Y + 9)) return timed;
+        // When the source card scrolls out of view, the same timer follows the
+        // list as a floating badge next to Back, above the inline timer ROI.
+        var floating = Find(remaining, new(269, 18, 161, 43), .89);
+        return floating is { } top && Yellow(current, top.X + 65, top.Y + 9) &&
+            Yellow(current, top.X - 187, top.Y + 5)
+            ? new(top.X - 126, top.Y) : null;
     }
 
     internal bool AllSlotsVacant(int centerY, params int[] centers) => centers.All(x =>

@@ -12,12 +12,14 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, teamInviteButtons: true);
     private readonly FamilyWarScreen war = new(assets);
     private readonly Lazy<AbyssVision> teamVision = new(() => new(new BountyBattleReader(assets)));
-    private readonly Lazy<AbyssDungeonCombat> teamCombat = new();
+    private readonly Lazy<AbyssDungeonCombat> teamCombat = new(() => new(assets));
     private readonly Mat rgba = new(), bgra = new(), evidence = new(), listPreview = new(), lastScrolled = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private FrameStamp? request;
     private const int TeamDungeonCount = 6;
     private long generation, nextTap, progressAt, submittedAt, nextRoom, nextListRead, headClearAt, fieldLoadUntil;
+    private long teamLoadDeadline;
+    private bool confirmedTeamLoading;
     private int courtyardMoves, chestCount, expectedSlots, teamRuns;
     private bool returning, inList, seenWar, watchingRoom, fillSent, groupInProgress, groupVisited, teamCoinDungeon,
         participationClaimed, endClaimed, settled, revisitAbove, returnFromAbyss, triedHomeShortcut, fieldBattle;
@@ -57,8 +59,11 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             if (teamCombat.IsValueCreated) teamCombat.Value.ResetObstacle();
         }
         if (now < nextTap) return;
-        if (now >= fieldLoadUntil && now - progressAt >= Qpc.Milliseconds(45_000))
+        bool teamLoading = groupInProgress && teamLoadDeadline != 0 && FamilyWarScreen.IsTeamLoadingScreen(rgba);
+        confirmedTeamLoading |= teamLoading;
+        if (PhaseTimedOut(now, progressAt, fieldLoadUntil, teamLoadDeadline, confirmedTeamLoading))
             throw new TimeoutException("未确认家族战入口或当前阶段，稍后重新检查，不记录为已完成。");
+        if (teamLoading) return;
 
         if (navigation.DeclineTeamInvitation(rgba) is { } decline)
         {
@@ -81,6 +86,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             progressAt = now;
             fieldBattle = false;
             fieldLoadUntil = 0;
+            teamLoadDeadline = 0;
+            confirmedTeamLoading = false;
             if (groupInProgress)
             {
                 groupInProgress = false;
@@ -129,6 +136,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             teamVision.Value.Read(frame, rgba, inRound: true, allowRelay: false) is { Phase: AbyssPhase.Battle } dungeon)
         {
             teamCombat.Value.Update(dungeon, rgba, touch, now, teamCoinDungeon);
+            teamLoadDeadline = 0;
+            confirmedTeamLoading = false;
             progressAt = now;
         }
         if (inList && pendingChest is null && request is null && now < nextListRead) return;
@@ -288,6 +297,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             if (playAndCollect && teamRuns < TeamDungeonCount && YellowTap(Find("加入战斗", Footer), 950))
             {
                 StartTeamDungeon();
+                teamLoadDeadline = now + Qpc.Milliseconds(105_000);
+                confirmedTeamLoading = false;
                 status("家族战 · 已点击团队战参战入口，等待游戏确认。");
                 return true;
             }
@@ -301,6 +312,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 }
                 groupInProgress = false;
                 groupVisited = true;
+                teamLoadDeadline = 0;
+                confirmedTeamLoading = false;
                 return tap(new(53, 48), 500);
             }
             return true;
@@ -394,7 +407,11 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         var head = Find("终极头目战", new(505, 10, 268, 460));
         bool headEnded = head is { } last &&
             Find("查看战报", new(520, last.Center.Y + 123, 237, Math.Min(201, 704 - last.Center.Y - 123))) is not null;
-        bool headClear = headEnded && !revisitAbove && pendingChest is null && battleChest is null;
+        // The final card is the end of the battle list, not the settlement screen.
+        // The settlement chest lives at the top, including on re-entry at the last scroll position.
+        if (headEnded) settled = true;
+        bool headClear = CanFinishSettlement(headEnded, settled, playAndCollect, endClaimed) &&
+            !revisitAbove && pendingChest is null && battleChest is null;
         if (ConfirmHeadRewards(headClear, now, ref headClearAt))
             return Finish();
 
@@ -407,9 +424,23 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             else if (!upperBattle && lastScrollUp == true) revisitAbove = false;
             return true;
         }
+        if (settled && playAndCollect && !endClaimed && !scoreSummary)
+        {
+            if (SwipeChangedPage(frame, touch, up: true, toSettlement: true))
+                nextTap = now + Qpc.Milliseconds(500);
+            return true;
+        }
+        if (scoreSummary && CanFinishSettlement(false, settled, playAndCollect, endClaimed) && battleChest is null)
+            return Finish();
+
         bool nextBattle = Find("下方有战场正在进", new(795, 585, 340, 130)) is not null;
+        var report = Find("查看战报", new(506, 140, 268, 450));
+        // The winning side owns the outcome label: left for us, right for the opponent.
+        bool resolvedCard = report is { } battleReport &&
+            (Find("我方胜利|平局", OutcomeRegion(battleReport.Center, left: true)) is not null ||
+             Find("敌方胜利|对方胜利|平局", OutcomeRegion(battleReport.Center, left: false)) is not null);
         bool headOnScreen = head is { Center.Y: <= 380 };
-        if (!headEnded && !currentBattle && (nextBattle || settled && !headOnScreen) &&
+        if (!headEnded && !currentBattle && (nextBattle || resolvedCard || settled && !headOnScreen) &&
             SwipeChangedPage(frame, touch, up: false, topSummary: scoreSummary))
         {
             nextTap = now + Qpc.Milliseconds(500);
@@ -429,6 +460,16 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
 
     }
 
+    internal static Rect OutcomeRegion(ScreenPoint report, bool left)
+    {
+        // Result text is above its own report button; don't mix adjacent cards.
+        int y = Math.Max(0, report.Y - 142);
+        return new(left ? 56 : 1000, y, 224, report.Y - y - 15);
+    }
+
+    internal static bool CanFinishSettlement(bool headEnded, bool settled, bool collect, bool claimed) =>
+        collect ? settled && claimed : headEnded;
+
     internal static bool ConfirmHeadRewards(bool clear, long now, ref long clearAt)
     {
         if (!clear) { clearAt = 0; return false; }
@@ -436,7 +477,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         return now - clearAt >= Qpc.Milliseconds(1_200);
     }
 
-    private bool SwipeChangedPage(FrameStamp frame, TouchLoop touch, bool up, bool topSummary = false)
+    private bool SwipeChangedPage(FrameStamp frame, TouchLoop touch, bool up, bool topSummary = false, bool toSettlement = false)
     {
         // A countdown or red dot can change while the list is already at the bottom.
         using var cards = new Mat(rgba, new Rect(256, 15, 510, 580));
@@ -444,7 +485,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if (lastScrollUp == up && Cv2.Norm(listPreview, lastScrolled, NormTypes.L1) / (48 * 36 * 4) < 3)
             return false;
         // At the top, the hint floats over an inert gutter. Start inside the score card instead.
-        bool submitted = topSummary ? touch.Swipe(frame, new(985, 520), new(985, 165), durationMs: 480) :
+        bool submitted = toSettlement ? touch.Swipe(frame, new(985, 130), new(985, 658), durationMs: 250) :
+            topSummary ? touch.Swipe(frame, new(985, 520), new(985, 165), durationMs: 480) :
             touch.Swipe(frame, new(989, up ? 260 : 607), new(989, up ? 607 : 260), durationMs: 250);
         if (!submitted) return false;
         listPreview.CopyTo(lastScrolled);
@@ -452,6 +494,11 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         groupVisited = false;
         return true;
     }
+
+    internal static bool PhaseTimedOut(long now, long progressAt, long fieldDeadline,
+        long teamDeadline, bool confirmedTeamLoading) =>
+        now >= fieldDeadline && (!confirmedTeamLoading || now >= teamDeadline) &&
+        now - progressAt >= Qpc.Milliseconds(45_000);
 
     private void StartTeamDungeon()
     {

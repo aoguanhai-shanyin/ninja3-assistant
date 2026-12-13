@@ -51,7 +51,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
     private sealed class Work(string label, Func<Entry?> start, bool extras, Func<bool>? eligible,
         DateTimeOffset? recheckAt, bool checkDailyBeforeOpening, bool afterOtherTasks = false, bool highPriority = false,
-        int squad = 0, bool background = false)
+        int squad = 0, bool background = false, bool idleObserver = false)
     {
         public string Label { get; } = label;
         public Func<Entry?> Start { get; } = start;
@@ -60,7 +60,8 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         public bool CheckDailyBeforeOpening { get; } = checkDailyBeforeOpening;
         public bool AfterOtherTasks { get; } = afterOtherTasks;
         public bool HighPriority { get; } = highPriority;
-        public bool Background { get; } = background;
+        public bool Background { get; } = background || idleObserver;
+        public bool IdleObserver { get; } = idleObserver;
         public int Squad { get; } = squad;
         public DateOnly? LastAttemptDay { get; set; }
         public long RetryAt { get; set; }
@@ -136,19 +137,19 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
     public void Add(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
         DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false, bool highPriority = false,
-        int squad = 0, bool background = false) =>
-        entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background)
+        int squad = 0, bool background = false, bool idleObserver = false) =>
+        entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver)
             { Done = recheckAt is not null });
 
     public void AddLongRunning(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
         DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false,
-        bool highPriority = false, int squad = 0, bool background = false)
+        bool highPriority = false, int squad = 0, bool background = false, bool idleObserver = false)
     {
         Add(label, () =>
         {
             Entry? entry = start();
             return entry is null ? null : ValidateLongActivity(entry);
-        }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background);
+        }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver);
     }
 
     internal static Entry ValidateLongActivity(Entry entry)
@@ -223,7 +224,8 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     bool interrupt = (acceptsHandoff || canInterrupt || checkpointState?.CanYield == true) &&
                         (acceptsHandoff || current!.RecheckAt is null || current.RecheckAt > wall) &&
                         entries.Any(item => item != current &&
-                            (Due(item) || item.HighPriority && !current!.HighPriority) && Ready(item));
+                            (Due(item) || item.HighPriority && !current!.HighPriority ||
+                             current is { Background: true, AfterOtherTasks: true } && !item.Background && !item.IdleObserver) && Ready(item));
                     if (acceptsHandoff)
                     {
                         deferred!.RequestHandoff(interrupt || day != today && entries.Contains(current!));
@@ -384,7 +386,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         var next = equipping ?? entries.Where(item => Ready(item) || item.HighPriority && item.IdleRecruitAt <= wall && Eligible(item))
             // A failed timed entry retains its wakeup, but its retry should not jump ahead
             // of all other ready daily work again (including with zero-delay replay clocks).
-            .OrderBy(item => Due(item) && item.RetryAt == 0 ? 0 : item.HighPriority ? 1 : item.Background ? 6 :
+            .OrderBy(item => Due(item) && item.RetryAt == 0 ? 0 : item.HighPriority ? 1 : item.IdleObserver ? 7 : item.Background ? 6 :
                 item.Interrupted ? 2 : item.AfterOtherTasks ? 5 : item.RunsAsExtra ? 4 : 3)
             .ThenBy(item => item.Interrupted ? -item.LastRun : item.LastRun).FirstOrDefault()
             ?? entries.Where(item => item.IdleRecruitAt <= wall && Eligible(item)).MinBy(item => item.IdleRecruitAt);
@@ -418,8 +420,9 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             _ => TaskMenuDestination.Home
         };
         bool needsSquad = navigation?.NeedsSquad(next.Squad) == true;
+        var entryDestination = needsSquad ? TaskMenuDestination.Home : destination;
         if (navigation?.PreparingSquad != true &&
-            navigation?.ReturnToHome(stamp, touch, needsSquad ? TaskMenuDestination.Home : destination) == true)
+            navigation?.ReturnToHome(stamp, touch, entryDestination) == true)
         {
             hasSeenTaskMenu |= navigation.AtTaskMenu;
             if (!hasSeenTaskMenu) return;
@@ -432,7 +435,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             else if (stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(40_000))
             {
                 next.LastRun = ++sequence;
-                Retry(next, new TimeoutException("等待任务入口超时。"));
+                Retry(next, new TimeoutException($"等待任务入口超时（目标={entryDestination}，{navigation.EntryDiagnostic}，返回={navigation.ReturnDiagnostic}）。"));
                 navigating = null;
             }
             else if (navigation.AwaitingKnownPage && !reportedWait && stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(3000))
@@ -474,9 +477,13 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             preparing = Task.Run<Entry?>(next.Start);
 
         bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) &&
-            (!item.AfterOtherTasks || entries.All(other => other == item || other.Background || FinishedForNow(other) ||
-                item.Background && other.Extras && other.RetryAt > now));
-        bool FinishedForNow(Work item) => item.DeferredDay == day || item.RetryAt > now && item.RecheckAt.HasValue ||
+            (!item.AfterOtherTasks || !entries.Any(other => other != item &&
+                (!other.Background || item.IdleObserver && !other.IdleObserver) &&
+                !FinishedForNow(other, waitForRetry: item.IdleObserver) &&
+                !(item.Background && !item.IdleObserver && other.Extras && other.RetryAt > now)));
+        // Idle observers yield to real background jobs, including between retries.
+        bool FinishedForNow(Work item, bool waitForRetry) => item.DeferredDay == day ||
+            !waitForRetry && item.RetryAt > now && item.RecheckAt.HasValue ||
             item.Done && (item.RecheckAt is null || item.RecheckAt > wall) ||
             item.Eligible?.Invoke() == false && (!item.CheckDailyBeforeOpening || item.LastAttemptDay == day);
         // A parked activity has already used its wakeup; otherwise two due activities

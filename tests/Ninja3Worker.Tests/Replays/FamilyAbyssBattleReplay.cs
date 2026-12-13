@@ -16,7 +16,8 @@ internal static class FamilyAbyssBattleReplay
         using var paid = Load(FirstRelay);
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
-        using var combat = new FamilyAbyssBattle(assets);
+        var events = new List<string>();
+        using var combat = new FamilyAbyssBattle(assets, events.Add);
         await touch.Initialized;
         long sequence = 0;
         FrameStamp Stamp()
@@ -170,7 +171,16 @@ internal static class FamilyAbyssBattleReplay
                 await Task.Delay(110);
             }
             Check(GuardPresses() == beforeRelay, "普通 Boss 帧提前释放了保命卡");
+            int logStart = events.Count;
             Check(combat.TryRelay(Stamp(), paid, touch, 2, 1), "未识别接力页");
+            using (var obscuredPrice = paid.Clone())
+            {
+                Cv2.Rectangle(obscuredPrice, new Rect(250, 425, 780, 52), Scalar.Black, -1);
+                Check(combat.TryRelay(Stamp(), obscuredPrice, touch, 2, 1), "价格被遮时未保持接力页保护");
+                Check(combat.TryRelay(Stamp(), paid, touch, 2, 1), "价格恢复后未保持接力页保护");
+            }
+            Check(events.Skip(logStart).SequenceEqual(new[] { "未授权付费接力，等待接力页结束。" }),
+                "未授权接力不应重复识别价签或刷屏");
             await Task.Delay(80);
             Check(!device.Presses.Any(p => p.Y == 350), "未授权时已购买接力");
             using (var unknown = paid.Clone())

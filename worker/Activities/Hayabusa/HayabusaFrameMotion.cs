@@ -6,6 +6,7 @@ internal sealed class HayabusaFrameMotion
 {
     private ulong previous;
     private long changed;
+    public long ChangedAt => changed;
 
     public unsafe bool Observe(Mat image, long now)
     {

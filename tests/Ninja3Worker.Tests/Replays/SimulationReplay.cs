@@ -425,32 +425,34 @@ internal static class SimulationReplay
         return new { verified = true, kind, presses = device.DownCount, releases = device.UpCount };
     }
 
-    public static async Task<object> VerifyLimited(string tenDayImage, string anniversaryImage, string assets)
+    public static async Task<object> VerifyLimited(string claimable, string reward, string claimed, string assets)
     {
-        ScreenPoint tenDay = await VerifyClaim(tenDayImage, new(450, 413));
-        ScreenPoint anniversary = await VerifyClaim(anniversaryImage, new(402, 410));
-        return new { verified = true, tenDay, anniversary };
+        using var a = Cv2.ImRead(claimable);
+        using var b = Cv2.ImRead(reward);
+        using var c = Cv2.ImRead(claimed);
+        var device = new MockTouch();
+        byte[][] sequence = [ToCapture(a), ToCapture(b), ToCapture(c)];
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var touch = new TouchLoop(device);
+        int confirmed = 0;
+        using var policy = new PresetConfirmation(ocr, new PassiveReplayPolicy(), systemAssets: assets,
+            winterSignInConfirmed: () => confirmed++,
+            wallClock: () => new DateTimeOffset(2026, 12, 10, 6, 0, 0, TimeSpan.Zero));
+        using var loop = new FrameLoop(new StepReplay(sequence, device), policy, touch);
+        bool done = await Task.Run(() => SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) >= 3, 6500));
+        await touch.Pause();
+        Check(loop.Fault is null && done, $"new sign-in replay failed, presses={device.DownCount}, fault={loop.Fault}");
+        ScreenPoint[] points = device.Presses.ToArray();
+        Check(points is [{ X: 247, Y: 375 }, { X: >= 610 and <= 670, Y: >= 620 and <= 669 }, { X: 1186, Y: 66 }],
+            "the sign-in policy must claim, confirm the verified reward, and close the checked calendar");
+        Check(confirmed == 1 && ocr.Submissions == 0, "verified receipt is written once without OCR");
+        return new { verified = true, presses = points, ocr = ocr.Submissions };
+    }
 
-        async Task<ScreenPoint> VerifyClaim(string path, ScreenPoint expected)
-        {
-            using var pixels = Cv2.ImRead(path, ImreadModes.Color);
-            Check(pixels.Size() == new Size(FrameLoop.Width, FrameLoop.Height), "limited replay requires a 1280×720 frame");
-            var device = new MockTouch();
-            byte[] frame = ToCapture(pixels);
-            var source = new TwoFrameReplay(frame, frame, device);
-            await using var ocr = new OcrQueue(assets);
-            using var policy = new LimitedSignIn(assets, ocr);
-            using var touch = new TouchLoop(device);
-            using var loop = new FrameLoop(source, policy, touch);
-            Check(device.Entered.Wait(8000), $"limited reward was not dispatched: {path}. {loop.Fault}");
-            await Task.Delay(1050);
-            await touch.Pause();
-            Check(device.DownCount == 1 && device.UpCount == 1, "limited reward must not be repeated on unchanged frames");
-            ScreenPoint actual = device.LastPoint;
-            Check(Math.Abs(actual.X - expected.X) <= 2 && Math.Abs(actual.Y - expected.Y) <= 3,
-                $"limited reward coordinate differs from evidence: expected {expected}, actual {actual}");
-            return actual;
-        }
+    private sealed class PassiveReplayPolicy : IFramePolicy
+    {
+        public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels) { }
+        public void Decide(FrameStamp stamp, TouchLoop touch) { }
     }
 
     public static async Task<object> VerifyHouse(string collectedImage, string promptImage, string resumedImage,

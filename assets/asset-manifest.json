@@ -3,6 +3,546 @@
   "distribution": "source-only; images, model weights and game-derived metadata are supplied locally",
   "files": [
     {
+      "path": "warm-snow/boss-confirm-title.png",
+      "bytes": 6941,
+      "sha256": "f0b21c158450536b76a80381e66c8053d8b7a4e2217e13a43a628a3f054d151c",
+      "source": "2026-12-11 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/boss-confirm-enter.png",
+      "bytes": 7643,
+      "sha256": "1248bac82b475bf5b14dad1b0e48b7c27658ad58eeaf4078aa8e2ed2542df8a3",
+      "source": "2026-12-11 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/boss-confirm-prompt.png",
+      "bytes": 9337,
+      "sha256": "8fe58241fcf3bc7ed9ba75e7edcff56d7dc319f21f64098a9068df262bd26cd0",
+      "source": "2026-12-11 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/gear-current-empty.png",
+      "bytes": 6440,
+      "sha256": "4529dfb0e5a5865897047bc2659a1f5bb83a430d444778f59c0f72a418218233",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/statue-figure.png",
+      "bytes": 36000,
+      "sha256": "3030f9793f239ad434e54ed263d7cf6aa964d77592d0fd18ad809d821e531ed8",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/warning-go.png",
+      "bytes": 9001,
+      "sha256": "f395b3edf16e3a26fda7e9d26016043b0f4dbb7c6f7cb29556ced2376d430a86",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/warning-title.png",
+      "bytes": 8594,
+      "sha256": "30eb5307a6497cf9110332c607e2afc39d97614bb8aae5c8be981398896b7eb9",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/label-bat.png",
+      "bytes": 4975,
+      "sha256": "ee616b2b72231dbf081c73ec6798693e401e2aebc0e127e025b44dc7de39e20c",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/label-thunder.png",
+      "bytes": 2524,
+      "sha256": "b2e4284e1ce8cd70f2a7988811e8afcb44ff31930356bb1ded27958085480a14",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/label-guardian.png",
+      "bytes": 4404,
+      "sha256": "b0eea965dca7b9fbacd8db3ff4798aab819f32debb794620a2027df26e77286b",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/label-boss.png",
+      "bytes": 2238,
+      "sha256": "c519397c4703645051f6c138ea4be77308f7136fbaa667d437d35f08c08bac33",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/clear-guide-dialog.png",
+      "bytes": 27907,
+      "sha256": "cf6fb36e81835aa82584c41130891b46b63c8fa18c40f7505d08a18e2a624c1e",
+      "source": "tests/fixtures/warm-snow/185-clear-guide.png crop (940,254,1131,349)"
+    },
+    {
+      "path": "warm-snow/clear-guide-npc.png",
+      "bytes": 9607,
+      "sha256": "0d69a5b93cae37d333cfe931e8205f4be9895182fafee16ad2bf207c7b8ebf81",
+      "source": "tests/fixtures/warm-snow/185-clear-guide.png crop (902,405,971,477)"
+    },
+    {
+      "path": "warm-snow/clear-confirm-title.png",
+      "bytes": 5954,
+      "sha256": "0c03996011e358c452ad6eb94d2c18efff57eee92ee34775450e6348c1b47e83",
+      "source": "tests/fixtures/warm-snow/185-clear-confirm.png crop (576,235,698,267)"
+    },
+    {
+      "path": "warm-snow/clear-confirm-prompt.png",
+      "bytes": 11938,
+      "sha256": "bb3fed6c874510d68f6325d124b46a35b939249d780cb234223fff99a0bbd02d",
+      "source": "tests/fixtures/warm-snow/185-clear-confirm.png crop (397,289,648,318)"
+    },
+    {
+      "path": "warm-snow/clear-confirm-button.png",
+      "bytes": 13340,
+      "sha256": "1283840ef62ac8b8a459cd8401e1e5366d5e1bdb677c0a5c0979e8a12e5bd44e",
+      "source": "tests/fixtures/warm-snow/185-clear-confirm.png crop (540,441,741,488)"
+    },
+    {
+      "path": "warm-snow/rest-statue.png",
+      "bytes": 15368,
+      "sha256": "9b5ce2bf91b811ef55ebf4e6de9f4a2b00ca7d3e5ca3c8eb6b1730bc6595efae",
+      "source": "tests/fixtures/warm-snow/185-rest-statue.png crop (866,319,964,405)"
+    },
+    {
+      "path": "warm-snow/portal-healing.png",
+      "bytes": 7696,
+      "sha256": "ef975b4bee4049b49625bd4f229059137c42d82633a8b3affba810df2dbefb23",
+      "source": "tests/fixtures/warm-snow/185-healing-portal.png crop (263,365,375,394)"
+    },
+    {
+      "path": "warm-snow/portal-soul.png",
+      "bytes": 7694,
+      "sha256": "23d78d60d4b5a871bb2d160f2c3c907f66c63d51c6cd99e2be6face810b469d7",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/portal-book.png",
+      "bytes": 4018,
+      "sha256": "d190220ab3e0262be77023ca3053f5c377e3e6f2bf24aceb954d14f5cf99e7b1",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/portal-relic.png",
+      "bytes": 4415,
+      "sha256": "15811f24dd457b09a39a13fbb9ad73ba5a705d65a1f50511ff8195bad209a315",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/gear-empty.png",
+      "bytes": 4473,
+      "sha256": "d1d420a5df1c44a3381d5b437f5c2b9ede8ac33355a32d9547a9d2b4d9bb53c8",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/gear-pick.png",
+      "bytes": 14200,
+      "sha256": "245b14ef596e9136b5bc4d3f45a3aae1c32d95fe7881b5ec21f8ec33a367cecf",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/gear-close.png",
+      "bytes": 5565,
+      "sha256": "fb65419eb6dd336ee7d57518f7771f7f93b2bb7ef1781515f166c094a7a2348c",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/gear-menu.png",
+      "bytes": 6192,
+      "sha256": "529869c95b3155d3ae56571c45cf390923c0b320e59c509910d716b830b4bef0",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/gear-page.png",
+      "bytes": 5049,
+      "sha256": "d132e1b957c42059fef306abee15d436cca9eb1bff82459b7e72af429c64ebf4",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-frenzy.png",
+      "bytes": 23661,
+      "sha256": "edd603786d627e571702ca2eccb2409e037366f3cc8b7ec08130281a4298049a",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-fly.png",
+      "bytes": 25369,
+      "sha256": "3847af43eef80857feb71d654291b4e0c20c9b354149001793694b284d50e425",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-under.png",
+      "bytes": 22258,
+      "sha256": "d6f1dcfb8abd24fbbd153f46911cc221600ad421f1dd73641d59ea2ece0d13fa",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-vigor.png",
+      "bytes": 23904,
+      "sha256": "1644d56f412ff2420e278a1c086668170a21144894c4cb2bc457aacd5d8e13be",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-empty.png",
+      "bytes": 23365,
+      "sha256": "df3e3ad3613b6241d2bde81b4a12a4e179640b00283dc350eb55dd393dc6cc74",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-confirm.png",
+      "bytes": 4511,
+      "sha256": "39ef4f6237ab02aed06e67efbc26b039e089b4af2bd0015338750023df2ef83d",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/book-confirm-enabled.png",
+      "bytes": 8327,
+      "sha256": "35189192ac386295e110679feeb37dc924afdbafde7ae7523bfb895e4855f621",
+      "source": "2026-12-13 MuMu 185 SDK frame, enabled learn button"
+    },
+    {
+      "path": "warm-snow/book-title.png",
+      "bytes": 8571,
+      "sha256": "d55c1326829985605685cfc8c5e4081a02ffede9738e668512ea8392b8742c9d",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/loot-refine-bowl.png",
+      "bytes": 5777,
+      "sha256": "465500a7ed7046cc3924679558ff3b988a1e4016b3413039f0bcf42217a086dc",
+      "source": "2026-12-13 MuMu 185 SDK paired relic actions"
+    },
+    {
+      "path": "warm-snow/loot-refine-pickup.png",
+      "bytes": 4980,
+      "sha256": "c0209309d6d83a7f79a35e335577c04c3bc0c82bc1a00cd34de3ab2468427303",
+      "source": "2026-12-13 MuMu 185 SDK paired relic actions"
+    },
+    {
+      "path": "warm-snow/loot-relic.png",
+      "bytes": 8878,
+      "sha256": "05ce6a42b45d7bf20b66f69614e82ed14100243dbecce41283cd8157d45b9203",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/loot-book.png",
+      "bytes": 3875,
+      "sha256": "f79ad56d245a073cca31bc1e54be6f39aba727dc59e50215a3358b899b362363",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/skill-swords-cooldown-top.png",
+      "bytes": 1332,
+      "sha256": "e894f5cd8eac3ac88e86f8699ad70335b5caadba4d4a56c33530c018ac4888ad",
+      "source": "2026-12-12 MuMu 185 SDK frame, top rim outside the timer digits"
+    },
+    {
+      "path": "warm-snow/room-soul-vessel.png",
+      "bytes": 10475,
+      "sha256": "634eddd77d00ab7fb27dae9e445b0925400b6f7e884c45070992ab9c218efcc1",
+      "source": "2026-12-12 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/room-chest.png",
+      "bytes": 15330,
+      "sha256": "ed1d9c29a176b2f9f39da49e41d3c9016e08b6e65e6f1b5a473337d463f35f72",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/room-menu.png",
+      "bytes": 5258,
+      "sha256": "bd473fe0b39a5e84063f7c1a88fd91f3abe483800281d83c09bc9971b01eaf57",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/room-blue.png",
+      "bytes": 4313,
+      "sha256": "8d1b82655a81cfbf207bfb11542cb6f94887c11291eae99664e58b063b8f559f",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/room-time.png",
+      "bytes": 8174,
+      "sha256": "5e4f0912f52405dfe811a619350cc3f70b579937c05750333e4851c5c1fa7672",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/temple-gate.png",
+      "bytes": 17975,
+      "sha256": "97a3f143390927a5c0916ed502954e39497cc45518c02552afbf7ec6160f4060",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/school-confirm.png",
+      "bytes": 8711,
+      "sha256": "ed52ddcff4ca2b8cb01861dda214553f9ae44142e80a1f1d390ccdc46a3962e5",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/school-confirm-title.png",
+      "bytes": 9028,
+      "sha256": "4a3599eb6baba672a53f81099c764b5c9b184b71c461c8a7e799cd3804a7b952",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/school-close.png",
+      "bytes": 4742,
+      "sha256": "1fdadd123e6995e9bca5a1e119544a73607e92bae04c099b023fafb163da7dcf",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/school-select.png",
+      "bytes": 7246,
+      "sha256": "b88fd10e728abfea3f70e3d43aaaff175aa350b42ebf7cb9ef9f65f93a51debf",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/school-shadow.png",
+      "bytes": 10616,
+      "sha256": "a0e4587ba94fab9b0302aff603f162261462d96812282c9f87fc21d46d4aae88",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/school-title.png",
+      "bytes": 10968,
+      "sha256": "07536809092914885391024e5ef942b1e458a04002a217ad15ab5e3369b0e31c",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/statue-seven.png",
+      "bytes": 12880,
+      "sha256": "cd5603ad263f2f42b976beedbc8f02e661e2095947fdf74e9654a5f6e72844f5",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/temple.png",
+      "bytes": 7409,
+      "sha256": "f60e86511234c139bca2161f9e48d26f63f6ea16731d80a0a3928e150babe7c9",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/solo.png",
+      "bytes": 11341,
+      "sha256": "f939ae831ed2d0d666538720908277a788b8268119015af3568b6c19b0422a2e",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/exit-temporary.png",
+      "bytes": 5856,
+      "sha256": "a8206cc80e47c246117879107cb6f7767fed57e2632d64f4aa3786ca4867aa11",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/exit-title.png",
+      "bytes": 4428,
+      "sha256": "9b6f5700282470e050c7ec63042fbc8f8dcfb6b7924d3604a36deceddce953df",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/talent-return.png",
+      "bytes": 10295,
+      "sha256": "ddb57d5869fe5c27de405ab7c1cda7c4e507aff4b5e573d6c349d02b89baffa9",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/talent-life.png",
+      "bytes": 21679,
+      "sha256": "1d16af5945068faf3b5f639a63ff493a336b5cae1833e90a07c6f8e1bd0c651d",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/result-return.png",
+      "bytes": 6084,
+      "sha256": "544b831d123f215fcfd5bb9e4ffa8f18ff01c5df770d8546ede35339ef1f556c",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/result-title.png",
+      "bytes": 13201,
+      "sha256": "44b09ed630a775ccf7a7077294e33ed1e0e90c14572b191380d3ae91f4dc1e8a",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/skill-flight-dark.png",
+      "bytes": 6512,
+      "sha256": "c5bcdb5e95c1431311a151cce2ba6921b17fef122342bcd8a6a7918b5a600314",
+      "source": "2026-12-13 MuMu 185 solo Lianji SDK after verified flight tap"
+    },
+    {
+      "path": "warm-snow/skill-flight-ready.png",
+      "bytes": 8321,
+      "sha256": "aaa16c2263762849aaa705cbb2f645e7b34fa3f7b7bb022d3bca3c5381fbe55f",
+      "source": "2026-12-13 MuMu 185 solo Lianji SDK frame"
+    },
+    {
+      "path": "warm-snow/skill-swords.png",
+      "bytes": 7314,
+      "sha256": "093efb320bcb5bee47cba9192a6e551f14e63b1509aeb4714752904158a492bf",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/skill-shadow.png",
+      "bytes": 6958,
+      "sha256": "a2c8fdbdb39606370ab427c2389bf8e8522087127368a263c4d1d87cc36fb318",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/motion-up.png",
+      "bytes": 4250,
+      "sha256": "c4c31d5931f3b5739c9c61587a0487cc24b0a9c0100013a7978fc841a64494fb",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/motion-down.png",
+      "bytes": 4846,
+      "sha256": "15935305e4d455267545a4da88f17fe4668acd82fbdbf847816f938a18aab549",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/motion-jump.png",
+      "bytes": 4886,
+      "sha256": "a3a690205131a8e3dd4b0ed547ffeeccbe220b1a312f0bb8f05ed42b6ff598c9",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/motion-slide.png",
+      "bytes": 4451,
+      "sha256": "d4ee80105b32608cd4d34a5b50aa2c97b89ce5d8e57bdc2539b05159c1e57966",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/reward-confirm.png",
+      "bytes": 3367,
+      "sha256": "a235fd78bde13db8c23f59263357ded3434e56999f9e157b4872e64cb8066066",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/reward-snowflake.png",
+      "bytes": 8038,
+      "sha256": "0be852617553ff67b911377a1d6bd66aea4fd140e5ed1d76f814ccbd98789aba",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/daily-claimed.png",
+      "bytes": 3201,
+      "sha256": "f04d579258552134c90ec5fa700e3d291fd98d9f98b098f1b72406aae163834d",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/daily-claim.png",
+      "bytes": 5421,
+      "sha256": "de2b4deb05113bee5bc23563c1a4fd1e58f16e4192de44432e37c8e50b0d2ca0",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/daily-monster-row.png",
+      "bytes": 14801,
+      "sha256": "9d62f51322dd2e7bea7858f4104bab3a2ecb0b2d7d6b9cdf0a4f657a74d5a8d2",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/daily-relic-row.png",
+      "bytes": 15581,
+      "sha256": "09d071b6336f40d574942da91b0a5846ca146a41cdddb311999f9f4212a9246a",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/tasks-close.png",
+      "bytes": 6967,
+      "sha256": "1b2a127239b5e1a7b133ddacb8fc8d9318f3584da6c8ae382812103d311c3b21",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/tasks-achievements.png",
+      "bytes": 12292,
+      "sha256": "f64ab9e57bf60e9c7d779302ec0b5b7f809ced86cb38de598bb1a5dce30742c1",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/tasks-title.png",
+      "bytes": 10176,
+      "sha256": "5927b1425ed4a01dfe3c8d82475f5b35ecadec644ca7ce69249593d23811102c",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/tasks-icon.png",
+      "bytes": 9770,
+      "sha256": "2c86f4a00a0551d422c46688f24236d1eccf46e3e187654a5e9290a8826dc2a4",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/landing-title.png",
+      "bytes": 45064,
+      "sha256": "2e7db72b2f01d8e36621f62cb781bef14220b1eacacd9bd50c827a2d0bef25c9",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/hall-card.png",
+      "bytes": 34609,
+      "sha256": "8e35f3dac6fc4b998851ec9bb78227c25daa86917397424997cbb78c58fccbb4",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/hall-title.png",
+      "bytes": 12638,
+      "sha256": "45927d3524d8ef57cdbb64f808c75c3a16db94c820f8627664ca0c95821601a6",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "warm-snow/home-entry.png",
+      "bytes": 7025,
+      "sha256": "a5e6699102b519a6cb9343092be36c3e4480c49359af7ee27c7d89daafd7d424",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "daily-cleanup/winter-signin-reward-confirm.png",
+      "bytes": 3367,
+      "sha256": "a235fd78bde13db8c23f59263357ded3434e56999f9e157b4872e64cb8066066",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "daily-cleanup/winter-signin-gift.png",
+      "bytes": 9963,
+      "sha256": "16bd8c196fa95108a59ec51e48475d852526fa14af72fc36c987c301cc8cd4a7",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "daily-cleanup/winter-signin-check.png",
+      "bytes": 3326,
+      "sha256": "e29bc61c988035bb17b4a8aac910c389acae7c563fb51908f36ea833de88f525",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "daily-cleanup/winter-signin-entry.png",
+      "bytes": 12016,
+      "sha256": "8de79f855437fea8e7abcd1a98166879ee70369a253dec1c67d55579bce63d8e",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "daily-cleanup/winter-signin-title.png",
+      "bytes": 82691,
+      "sha256": "9fd2eb9def86e35de07ee8317fbff895af826711e85c33a85e47abd8ce52f76a",
+      "source": "2026-12-10 MuMu SDK frame"
+    },
+    {
+      "path": "startup-restart-button.png",
+      "bytes": 5653,
+      "sha256": "fa1f5481a1be4ec6ba7fa8c13188bcf8176000be6911b0820925ed80090ce319",
+      "source": "2026-12-10 MuMu SDK frame"
+    },
+    {
+      "path": "startup-restart-message.png",
+      "bytes": 15772,
+      "sha256": "b881bb91d5213dadc3d744e6e0f057671843dd553e53c13230ca30f3a85f2c74",
+      "source": "2026-12-10 MuMu SDK frame"
+    },
+    {
+      "path": "startup-restart-title.png",
+      "bytes": 10714,
+      "sha256": "8ff20e7067c5afff866288dd25b02b872adee2df6c90943e8804a63e8ef7ec72",
+      "source": "2026-12-10 MuMu SDK frame"
+    },
+    {
       "path": "avatar-above-1.png",
       "bytes": 2076,
       "sha256": "010ee26575967398f50e55d57201eea8174eb0bffac32b588f440adb26440ace"
@@ -293,11 +833,6 @@
       "sha256": "dc41d638de11c6a8db1bd19391a22485038e61072095b8ce606cf9d5dcbf17ad"
     },
     {
-      "path": "daily-cleanup/anniversary.png",
-      "bytes": 65939,
-      "sha256": "e27b325a86974e0fb721fa0843b21da730296e10d7fd00a263e0ca4de993e78e"
-    },
-    {
       "path": "daily-cleanup/arena-previous-coins-label.png",
       "bytes": 2449,
       "sha256": "689ff7104702fcd1b263ca56e79a926669af43be5198dcb383b2fefdd36a5965",
@@ -428,6 +963,11 @@
       "sha256": "4c47a7433d78cb922ddd94fb7a5567207224398a0a54365738cb76b313dbed14"
     },
     {
+      "path": "daily-cleanup/friend-home-label.png",
+      "bytes": 843,
+      "sha256": "ba022aa57cf01c77e43a03856cd59fc86dedd1e0d1db3ae1d28d47c42b3cce1a"
+    },
+    {
       "path": "daily-cleanup/friend-home.png",
       "bytes": 3889,
       "sha256": "03bfb4e8661c22759935ae26dda789f046ff52453f67e6c2748f089dc3f3ec68"
@@ -500,14 +1040,19 @@
       "sha256": "974750990454c26091ef480e6b9f7d40a72ec563d257a1b4f2d3af862588d579"
     },
     {
+      "path": "daily-cleanup/home-activities-caption.png",
+      "bytes": 1346,
+      "sha256": "f808c8aa32f6638ab521320497e9f29f0103866afcbc21a7ecee8b2fe05335d6"
+    },
+    {
+      "path": "daily-cleanup/home-pet-caption.png",
+      "bytes": 1117,
+      "sha256": "5aee145864e077076c3f87ff0b28f2a32bae160345f455507ac600e7adcfdef6"
+    },
+    {
       "path": "daily-cleanup/home-monthly.png",
       "bytes": 1270,
       "sha256": "25471a3c75cd7feba5bb608eef7141e8e046296fad587d3df1e115dc040a169d"
-    },
-    {
-      "path": "daily-cleanup/home-thanks.png",
-      "bytes": 3168,
-      "sha256": "a50f658195474411f125b150eb2c867d8f2f39f57b5073963eb486013a5a7346"
     },
     {
       "path": "daily-cleanup/home.png",
@@ -523,11 +1068,6 @@
       "path": "daily-cleanup/house.png",
       "bytes": 17245,
       "sha256": "25672f821c92dbede1430ebfd7f82233978d4a442fde9a9cb27969676281e3e6"
-    },
-    {
-      "path": "daily-cleanup/limited-check.png",
-      "bytes": 4153,
-      "sha256": "960ae6ba14b2fd68502dd97bd268f1c3d91a2099a6602dc692ba73e9a8f96555"
     },
     {
       "path": "daily-cleanup/limited-shop.png",
@@ -555,6 +1095,42 @@
       "sha256": "d115e4fd1babb4d9da878d8e7836f3f34fef1bb2a25fbf1907d38f85af4a469a"
     },
     {
+      "path": "daily-cleanup/nav-abyss-title.png",
+      "bytes": 10816,
+      "sha256": "6433e8c573565ae9761cee10458b1d5be9b5841b4be60fe46b5fb167a9b7aba8",
+      "source": "tests/fixtures/evidence/2026-11-27/daily-exploration/194034-abyss152-adventure.png crop (x=110, y=24, w=226, h=52)"
+    },
+    {
+      "path": "daily-cleanup/nav-abyss-back.png",
+      "bytes": 5118,
+      "sha256": "b66db54d37b354c194e4fbe7483ee8ceb519bb6897d1ef092482707cacf0205f",
+      "source": "tests/fixtures/evidence/2026-11-27/daily-exploration/194034-abyss152-adventure.png crop (x=22, y=21, w=62, h=64)"
+    },
+    {
+      "path": "daily-cleanup/nav-pet-title.png",
+      "bytes": 12059,
+      "sha256": "16bf7b543b069a53b0501dc1621c4cad5d4e38e2c961cadba35233d0cffca639",
+      "source": "tests/fixtures/runtime/daily-cleanup/runs/20261122-073457-400800-pet_feed/0002-pet-main-tap.png crop (x=133, y=15, w=169, h=57)"
+    },
+    {
+      "path": "daily-cleanup/nav-pet-back.png",
+      "bytes": 5129,
+      "sha256": "216ad3cc0efe65c1c7119008a4cf2be76ba7df2b0fb85f3c46c7dbaef242238c",
+      "source": "tests/fixtures/runtime/daily-cleanup/runs/20261122-073457-400800-pet_feed/0002-pet-main-tap.png crop (x=40, y=19, w=59, h=63)"
+    },
+    {
+      "path": "daily-cleanup/nav-quiz-title.png",
+      "bytes": 20113,
+      "sha256": "b17ee64af6af44d4551be88a9016f8c7d7085742a830f430dbe811cba277c436",
+      "source": "tests/fixtures/evidence/2026-12-07/quiz-152-live/first-gift-question.png crop (x=120, y=20, w=284, h=49)"
+    },
+    {
+      "path": "daily-cleanup/nav-quiz-back.png",
+      "bytes": 5032,
+      "sha256": "fecf18e7a754aa4c4a5fc3eb8c0b6d36488ebf85508cef6efeaa8d3c335d23d6",
+      "source": "tests/fixtures/evidence/2026-12-07/quiz-152-live/first-gift-question.png crop (x=31, y=17, w=58, h=59)"
+    },
+    {
       "path": "daily-cleanup/pet-exp-reward.png",
       "bytes": 1654,
       "sha256": "03b5ec0c0163d0a1814b56519bb41f059216121bef9a20e19191d834193d2866",
@@ -575,6 +1151,39 @@
       "path": "daily-cleanup/purchase-label.png",
       "bytes": 3912,
       "sha256": "01d7623d7ca3eed432cdf722b4a52213487fdac3ee355b5d30ba0e9ccbd24eb0"
+    },
+    {
+      "path": "daily-cleanup/rank-daily-heading.png",
+      "bytes": 1361,
+      "sha256": "b430d6dbd9a239f3a5e280d85f7dc5e9fb845957ab79c264129c5c2059e30fc1"
+    },
+    {
+      "path": "daily-cleanup/rank-story-heading.png",
+      "bytes": 1612,
+      "sha256": "283a85fb460aaf4b3e6c549077619d4814e00b751e724a6d71d9a62a7ce9c7e2"
+    },
+    {
+      "path": "daily-cleanup/rank-current-tier.png",
+      "bytes": 3860,
+      "sha256": "ff4888a435a0ba027ee05e26587f0fecc35fd5336798623c5df9de54951eb09a"
+    },
+    {
+      "path": "daily-cleanup/rank-current-preview-corner.png",
+      "bytes": 21500,
+      "sha256": "4fa4e3a406f001af67a73d5b81a01ebce72e3c51faae7d66ee716fd5fd668913",
+      "source": "tests/fixtures/evidence/2026-12-10/rank-weekly-152/current-tier-settled.png crop (x=973, y=10, w=253, h=72)"
+    },
+    {
+      "path": "daily-cleanup/rank-current-preview-paper.png",
+      "bytes": 5467,
+      "sha256": "91e849c874df0207c11b98263c37c8cff3c2c1b893feaec12b2439b1452c5f8d",
+      "source": "tests/fixtures/evidence/2026-12-10/rank-weekly-152/current-tier-settled.png crop (x=1058, y=172, w=128, h=65)"
+    },
+    {
+      "path": "daily-cleanup/rank-preview-next.png",
+      "bytes": 7312,
+      "sha256": "91a1b8109a1eb463bc6bdc73f98d3fe459be42e9e1b4c7b9fc5742ab941e5849",
+      "source": "tests/fixtures/evidence/2026-12-10/rank-weekly-152/current-tier-settled.png crop (x=1065, y=672, w=173, h=36)"
     },
     {
       "path": "daily-cleanup/rank-preview.png",
@@ -625,16 +1234,6 @@
       "path": "daily-cleanup/summon.png",
       "bytes": 8893,
       "sha256": "f03aadea9f3ede4c346c93fde26844e184f0f86a26023ae13e09e70a08d5e827"
-    },
-    {
-      "path": "daily-cleanup/ten-signin-entry.png",
-      "bytes": 3344,
-      "sha256": "448e51b6ab81f1b1c57c86a2cacb46f7af44953dc75d1161e1f596cb28d26e35"
-    },
-    {
-      "path": "daily-cleanup/ten-signin.png",
-      "bytes": 87371,
-      "sha256": "c82fcb7912a44acabc98d4403ec5a337e62ccde2daa859b3c07c917003e41579"
     },
     {
       "path": "daily-cleanup/trial-hall-title.png",
@@ -939,6 +1538,18 @@
       "path": "hayabusa-training-relay-free.png",
       "bytes": 8171,
       "sha256": "c05dce3547c4d80ae17e627ed85d9a40337b383925749b9c01765f32ea6c6aa1"
+    },
+    {
+      "path": "hayabusa-training-win-stamp.png",
+      "bytes": 29280,
+      "sha256": "4d26c8de0b489286ba4d630f5d8ef67cce290bb963bf4be766de026cd203c7ea",
+      "source": "2026-12-10 MuMu 185 SDK frame"
+    },
+    {
+      "path": "hayabusa-training-win-title.png",
+      "bytes": 16368,
+      "sha256": "efce85c90820f31babf63bdb8817bca49abf837ddeeee28122197ba20a946508",
+      "source": "2026-12-10 MuMu 185 SDK frame"
     },
     {
       "path": "hayabusa-victory.png",
@@ -1580,6 +2191,11 @@
       "path": "ninjutsu-icon.png",
       "bytes": 5463,
       "sha256": "3fc040ba2fd177e7f110acb3faea8eb83081289f85501f8d8ddf79fcf782e5f7"
+    },
+    {
+      "path": "ninjutsu-owl-expanded.png",
+      "bytes": 2197,
+      "sha256": "7e7c52ce2df4ce478821ae21cfae1ec41daf84e6e7e6fa46a3c8e29b84ca43a4"
     },
     {
       "path": "prepared.png",
@@ -2426,6 +3042,12 @@
       "source": "tests/fixtures/evidence/2026-11-29/ocr-static/08-workshop-tasks.png crop (941, 477, 1027, 511)"
     },
     {
+      "path": "workshop/challenge-ended.png",
+      "bytes": 2161,
+      "sha256": "f100ffae61620500a0adb6c30e4dee567669a5f9102d02d426b76b386230970a",
+      "source": "tests/fixtures/evidence/2026-12-12/workshop/challenge-ended.png crop (385, 649, 446, 670)"
+    },
+    {
       "path": "workshop/detail.png",
       "bytes": 4351,
       "sha256": "8f5c47f645e08738fa3caaf68f1b4f02d20543027f7f689f13b30a4e6130f5af",
@@ -2808,6 +3430,132 @@
       "bytes": 965,
       "sha256": "4077be32ffd7dcd6dfb2c339a345802b46aeb89ddf329f2439ecd0ddebdd56ce",
       "source": "tests/fixtures/evidence/2026-12-03/client-update/resource-download.png crop (376, 230, 407, 249)"
+    },
+    {
+      "path": "weekend-race/opening-label.png",
+      "bytes": 4164,
+      "sha256": "1ee0a7a51cc279bd47a554f9c37485ff12b058e41e0c94ce3fef8790caf4e76d",
+      "source": "Local same-screen match 11 live opening crop; not distributed with private evidence"
+    },
+    {
+      "path": "weekend-race/opening-go.png",
+      "bytes": 15203,
+      "sha256": "665289183bfbb084f8508eac19e5adeb48774e709cc733aea4ae8744c8f834ce",
+      "source": "Local same-screen match 11 live opening crop; not distributed with private evidence"
+    },
+    {
+      "path": "warm-snow/guanri-flight.png",
+      "bytes": 2751,
+      "sha256": "62d0d9e0bda850bcfb541fb97343d841f73a934d51f562153aa666bf6cdde64a",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/guanri-infinity.png",
+      "bytes": 2293,
+      "sha256": "c64673b3fc0292d41a1687f56035cbca269ca0c033e8ebd8247d375b3711759e",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/wuxiang-ready.png",
+      "bytes": 8091,
+      "sha256": "0cd1769e9726baf64d620f05acb224c53a6544fc329fbb26f9988f3530b738aa",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/statue-unlimited.png",
+      "bytes": 23904,
+      "sha256": "173378f9478a54e53908d1e8e77b2d10e1fd8fd54a1adf1afdf40a3249da97d5",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/school-unlimited-title.png",
+      "bytes": 8375,
+      "sha256": "695155cb5899c354f6071f24fb544f93bd1d5c3ceb82a2d3f60614d6b9721dd2",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/school-guanri.png",
+      "bytes": 14330,
+      "sha256": "eb35ca37aa3c7f006ff43cf120a4369fb2367ed9fe4f8b6d76468fdf2ecbe4c7",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/statue-unlimited-figure.png",
+      "bytes": 15467,
+      "sha256": "7e911323300a87740a1d0a43643a4e5bd8bde1034862107bb027b5bccea58569",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/talent-wallet.png",
+      "bytes": 4336,
+      "sha256": "e46fed24d9b6ba7fb11e18fafec72d7eb99afd96ad5cdb9b84ce46ff81c9af90",
+      "source": "2026-12-13 MuMu 185 Snow talent panel"
+    },
+    {
+      "path": "warm-snow/talent-upgrade.png",
+      "bytes": 4656,
+      "sha256": "2fa60cbc226e9754904b3202cf716e39fe0291183e531d76fd3696de552bbd0b",
+      "source": "2026-12-13 MuMu 185 Snow talent panel"
+    },
+    {
+      "path": "warm-snow/talent-cost-soul.png",
+      "bytes": 1696,
+      "sha256": "c8cfd20e875e25d5efd14cbcc0caba7d6022836a975319031aa997fbcfc06243",
+      "source": "2026-12-13 MuMu 185 Snow talent panel"
+    },
+    {
+      "path": "warm-snow/talent-zero.png",
+      "bytes": 867,
+      "sha256": "32fa998deb37560f43349d8ea371b3a3093a553643a7ed72ec256e4766e532f4",
+      "source": "2026-12-13 MuMu 185 Snow talent panel"
+    },
+    {
+      "path": "warm-snow/book-defense.png",
+      "bytes": 8968,
+      "sha256": "50e03d800b714b0de59e0e0978e535bcfd13fd6d95ac0ee5432af0cd3e1ba677",
+      "source": "2026-12-13 MuMu 185 fixed book title"
+    },
+    {
+      "path": "warm-snow/book-rage.png",
+      "bytes": 5080,
+      "sha256": "ee06e6276827de85f44a09069217f1f8d31cd6bca50a339f3c400100e946b384",
+      "source": "2026-12-13 MuMu 185 SDK Guanri frames"
+    },
+    {
+      "path": "warm-snow/gear-replace.png",
+      "bytes": 14102,
+      "sha256": "247495049b6f832abc023a948b72787c8b2526d620479475ce27548e159e09f9",
+      "source": "2026-12-12 MuMu SDK relic replacement preview"
+    },
+    {
+      "path": "warm-snow/loot-relic-right.png",
+      "bytes": 2506,
+      "sha256": "72144084f3470e3f88007cd693cd8c3430e297cb84447b4f1c74ece305d0fc0d",
+      "source": "Existing MuMu SDK hand-icon crop; right edge remains exposed under player"
+    },
+    {
+      "path": "warm-snow/chapter-guide.png",
+      "bytes": 9076,
+      "sha256": "5455d50fd6636358068835f8333d4351cd31d3e8c69d475664ac798b3b3c8a2b",
+      "source": "2026-12-13 MuMu 185 real chapter transition"
+    },
+    {
+      "path": "warm-snow/chapter-title.png",
+      "bytes": 5393,
+      "sha256": "f7f10f351f4e078fbc857d5f47f77abca613bce237376596814e7aa469161021",
+      "source": "2026-12-13 MuMu 185 real chapter transition"
+    },
+    {
+      "path": "warm-snow/chapter-enter.png",
+      "bytes": 11370,
+      "sha256": "4e87c25fd3d9ca85f4e7d8354275381c9610edc56779c097575ac5a49186e23e",
+      "source": "2026-12-13 MuMu 185 real chapter transition"
+    },
+    {
+      "path": "warm-snow/chapter-guide-dialog.png",
+      "bytes": 21409,
+      "sha256": "23310bdf8c0306352fa72079a435dc5a7c0568bc87d6606e25ca2c27d194488d",
+      "source": "2026-12-13 MuMu 185 chapter guide edge-of-frame dialogue"
     }
   ]
 }

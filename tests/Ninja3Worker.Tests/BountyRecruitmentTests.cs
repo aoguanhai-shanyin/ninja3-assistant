@@ -64,6 +64,107 @@ public sealed class BountyRecruitmentTests
         bool Tap(ScreenPoint point) { taps.Add(point); return true; }
     }
 
+    [Fact]
+    public void OwnedOrdersExhaustFriendsThenClanBeforeUsingRegion()
+    {
+        Assert.Equal(BountyRecruitTab.Friends, RoomRecruitmentOrder.NextSource(BountySocialGoal.Both, BountySocialGoal.None));
+        Assert.Equal(BountyRecruitTab.Family, RoomRecruitmentOrder.NextSource(BountySocialGoal.Both, BountySocialGoal.Friend));
+        Assert.Equal(BountyRecruitTab.Friends, RoomRecruitmentOrder.NextSource(BountySocialGoal.Both, BountySocialGoal.Family));
+        Assert.Null(RoomRecruitmentOrder.NextSource(BountySocialGoal.Both, BountySocialGoal.Both));
+        Assert.False(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.None, canDepart: false, hasVacancy: true));
+        Assert.False(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Friend, canDepart: false, hasVacancy: true));
+        Assert.False(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Both, canDepart: true, hasVacancy: true));
+        Assert.False(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Both, canDepart: false, hasVacancy: false));
+        Assert.True(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Both, canDepart: false, hasVacancy: true));
+    }
+
+    [Fact]
+    public void KnownChatDrawerDoesNotClickTheTabAgain()
+    {
+        var recruitment = new RegionRecruitment();
+        var now = Qpc.Now;
+        Assert.True(recruitment.BeginVisible(now));
+        Assert.False(recruitment.BeginVisible(now));
+        var taps = new List<ScreenPoint>();
+        Present(recruitment, now, "地区频道", 1, at => { taps.Add(at); return true; }, () => true, _ => { });
+        Assert.Equal(new ScreenPoint(1045, 601), Assert.Single(taps));
+    }
+
+    [Fact]
+    public async Task FamilyBossReopensItsMemberListFromTheRememberedChatTab()
+    {
+        using var rgba = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Cv2.Rectangle(rgba, new Rect(990, 76, 18, 6), new Scalar(75, 90, 120, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(1220, 704, 30, 7), new Scalar(75, 90, 120, 255), -1);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        Assert.True(touch.TryStamp(1, out var stamp));
+        var drawer = BountyRosterPage.Read(stamp, rgba, hasFamilyTab: false, familyOnly: true);
+        Assert.Equal(BountyRecruitTab.Chat, drawer?.Tab);
+        Assert.True(drawer!.Value.SelectSource(BountyRecruitTab.Family, touch));
+        await Task.Run(() => Assert.True(device.Entered.Wait(TimeSpan.FromSeconds(2))));
+        Assert.Equal(new ScreenPoint(885, 60), Assert.Single(device.Presses));
+    }
+
+    [LocalRoster]
+    public async Task LiveRosterRejectsStaleInputAndRetriesTheSameAvailablePlayer()
+    {
+        var repository = FindRepository()!;
+        string assets = Path.Combine(repository, "assets");
+        using var image = Cv2.ImRead(Path.Combine(repository, RosterFile));
+        using var rgba = image.CvtColor(ColorConversionCodes.BGR2RGBA);
+        using var bgra = image.CvtColor(ColorConversionCodes.BGR2BGRA);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        using var reader = new GameScreenReader(assets, dailyBounty: true);
+        var invitations = new BountyRoomInvitations();
+        await touch.Initialized;
+
+        reader.PrepareUprightGray(rgba);
+        Assert.True(touch.TryStamp(1, out var stale));
+        stale = stale with { CapturedAt = stale.CapturedAt - Qpc.Milliseconds(500) };
+        Assert.Equal(RoomRosterStep.Waiting, Scan(stale));
+        Assert.Empty(device.Presses);
+        Assert.False(invitations.WaitingForPress);
+
+        Assert.True(touch.TryStamp(2, out var fresh));
+        Assert.Equal(RoomRosterStep.Invited, Scan(fresh));
+        Assert.True(invitations.WaitingForPress);
+        await Task.Run(() => Assert.True(device.Entered.Wait(TimeSpan.FromSeconds(2))));
+        for (int i = 0; i < 60 && !invitations.ConfirmPress(); i++) await Task.Delay(10);
+        var button = Assert.Single(device.Presses);
+        Assert.InRange(button.X, 1180, 1240);
+        Assert.InRange(button.Y, 110, 160);
+        Assert.Equal(1, invitations.CountFrom(BountyRecruitTab.Friends));
+
+        RoomRosterStep Scan(FrameStamp frame)
+        {
+            var roster = BountyRosterPage.Read(frame, rgba);
+            Assert.NotNull(roster);
+            return RoomRosterScan.InviteVisible(roster.Value, [], bgra, bgra, reader, invitations, touch);
+        }
+    }
+
+    private const string RosterFile = "tests/fixtures/experiments/2026-11-29/bounty-alt-invite/152-roster-stable.png";
+
+    private static string? FindRepository()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "Ninja3Assistant.slnx"))) return dir.FullName;
+        return null;
+    }
+
+    private sealed class LocalRosterAttribute : FactAttribute
+    {
+        public LocalRosterAttribute()
+        {
+            if (FindRepository() is not { } repo || !File.Exists(Path.Combine(repo, RosterFile)) ||
+                !File.Exists(Path.Combine(repo, "assets/bounty-daily/recruit-invite.png")))
+                Skip = "需要本机的实拍名单与邀请模板。";
+        }
+    }
+
     private static void Present(RegionRecruitment recruitment, long now, string channel, int seconds,
         Func<ScreenPoint, bool> tap, Func<bool> close, Action<string> status, string? notice = null)
     {

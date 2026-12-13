@@ -129,6 +129,61 @@ public sealed class ResourceUpdateTests
         }
     }
 
+    [LiveRestartReplay]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RealRestartUsesVisualEvidenceAndOnlyRelaunchesIfItStays(bool stuck)
+    {
+        using var prompt = Cv2.ImRead(Path.Combine(Root!, "tests/fixtures/evidence/2026-12-10/season-update/restart-185.png"));
+        using var download = Cv2.ImRead(Path.Combine(Root!, "tests/fixtures/evidence/2026-12-10/season-update/download-185.png"));
+        byte[] restart = Capture(prompt), next = Capture(download);
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        var downstream = new BackgroundTask();
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        int relaunched = 0;
+        using var guard = new PresetConfirmation(ocr, downstream, systemAssets: Path.Combine(Root!, "assets"),
+            restartGame: () => { relaunched++; return Task.CompletedTask; }, restartGraceMs: 200);
+        await touch.Initialized;
+        long sequence = 0;
+        Frame(restart);
+        Frame(restart);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) == 1, 1500));
+        Frame(restart);
+        if (!stuck)
+        {
+            Frame(next);
+            Frame(next);
+            Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) == 2, 1500));
+        }
+        await Task.Delay(300);
+        for (int i = 0; i < 4; i++) Frame(stuck ? restart : next);
+        Assert.Equal(stuck ? 1 : 0, relaunched);
+        Assert.Equal(stuck ? 1 : 2, device.Presses.Count);
+        Assert.Equal(0, ocr.Submissions);
+        Assert.Equal(0, downstream.Decisions);
+        var button = device.Presses.First();
+        Assert.InRange(button.X, 600, 670);
+        Assert.InRange(button.Y, 505, 535);
+
+        void Frame(byte[] pixels)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            guard.Recognize(stamp, pixels);
+            guard.Decide(stamp, touch);
+        }
+    }
+
+    private sealed class LiveRestartReplayAttribute : TheoryAttribute
+    {
+        public LiveRestartReplayAttribute()
+        {
+            if (Root is not { } root || !File.Exists(Path.Combine(root, "tests/fixtures/evidence/2026-12-10/season-update/restart-185.png")) ||
+                !File.Exists(Path.Combine(root, "tests/fixtures/evidence/2026-12-10/season-update/download-185.png")))
+                Skip = "需要 185 的重启和下载实机画面。";
+        }
+    }
+
     private sealed class BackgroundTask : IFramePolicy
     {
         public int Decisions { get; private set; }

@@ -31,7 +31,7 @@ def source_hashes(root):
     sources = set()
     for pattern in ('worker/**/*.cs', 'worker/*.csproj', 'worker/*.xml', 'worker/**/*.LICENSE',
                     'Directory.Build.props', 'global.json', 'winui/*.cs', 'winui/*.xaml', 'winui/*.csproj',
-                    'winui/*.manifest', 'winui/Assets/*', 'assistant_host/*.cs', 'assistant_host/*.csproj', 'native_touch/*.cpp', 'native_touch/*.h',
+                    'winui/*.manifest', 'winui/Assets/*', 'assistant_host/*.cs', 'assistant_host/*.csproj', 'assistant_host/*.manifest', 'native_touch/*.cpp', 'native_touch/*.h',
                     'native_touch/build.cmd', 'assets/asset-manifest.json', 'assets/template-match.onnx',
                     'tools/build/build*.ps1', 'tools/build/frame_release_manifest.py',
                     'tools/build/build_intelligence_portrait_batch.py', 'src/ninja3_assistant/vision/template_match.py',
@@ -92,6 +92,9 @@ def main():
                      'worker/assets/hayabusa-boards.json', 'worker/assets/rank-s-board.onnx',
                      'worker/assets/ocr/ppocrv6-small/det.onnx', 'worker/assets/ocr/ppocrv6-small/rec.onnx',
                      'worker/assets/ocr/ppocrv6-small/characters.txt', 'worker/assets/ocr/ppocrv6-small/LICENSE',
+                     'worker/assets/daily-cleanup/friend-home-label.png',
+                     'worker/assets/daily-cleanup/home-activities-caption.png',
+                     'worker/assets/daily-cleanup/home-pet-caption.png',
                      'worker/assets/ocr/ppocrv6-small/source-manifest.json'):
         if not (stage / relative).is_file():
             raise FileNotFoundError(relative)

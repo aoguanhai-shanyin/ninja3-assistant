@@ -12,9 +12,57 @@ internal static class RegionalBossSchedulingReplay
         await YieldAfterBattle();
         await YieldToNewlyOpenExtra();
         await YieldToUnlimitedWeekend();
+        await KeepRegionalBehindBackgroundWeekendRetry();
         await StartWeekendWhileExtraWaitsForRetry();
         await ResetAtFive();
-        return new { verified = true, cases = 8, noGameInput = true };
+        await RunSnowBeforeRegionalWatch();
+        return new { verified = true, cases = 10, noGameInput = true };
+    }
+
+    private static async Task RunSnowBeforeRegionalWatch()
+    {
+        var events = new ConcurrentQueue<string>();
+        var snow = new Probe("snow", events);
+        using var daily = new DailySequence(_ => { });
+        daily.Add("region", () => new Probe("region", events, complete: true, extra: true).Entry,
+            extras: true, afterOtherTasks: true, idleObserver: true);
+        daily.Add("snow", () => snow.Entry, afterOtherTasks: true, background: true);
+        daily.Add("ordinary", () => new Probe("ordinary", events, complete: true).Entry);
+        using var replay = new Replay(daily);
+        await replay.Until(() => snow.Decisions > 0, "snow should run after ordinary work");
+        await replay.Frames(12);
+        Check(events.SequenceEqual(["ordinary:start", "ordinary:saved", "snow:start"]),
+            "regional watch must not interrupt snow exploration");
+        snow.Complete();
+        await replay.Until(() => daily.Completion.IsCompleted, "regional watch should run when snow finishes");
+        Check(events.SequenceEqual(["ordinary:start", "ordinary:saved", "snow:start", "snow:saved", "region:start", "region:saved"]),
+            "unexpected snow / regional watch order");
+    }
+
+    private static async Task KeepRegionalBehindBackgroundWeekendRetry()
+    {
+        var events = new ConcurrentQueue<string>();
+        int attempts = 0;
+        var later = new Probe("weekend-retry", events);
+        using var daily = new DailySequence(message =>
+        {
+            if (message.Contains("保留进度，稍后重试", StringComparison.Ordinal)) events.Enqueue("retry");
+        }, retryDelay: Qpc.Milliseconds(220));
+        // Register the observer first to catch registration-order priority bugs.
+        daily.Add("region", () => new Probe("region", events, complete: true, extra: true).Entry,
+            extras: true, afterOtherTasks: true, idleObserver: true);
+        daily.Add("weekend", () => Interlocked.Increment(ref attempts) == 1 ?
+            new Probe("weekend-fail", events, complete: true, fail: true).Entry : later.Entry,
+            afterOtherTasks: true, background: true);
+        using var replay = new Replay(daily);
+        await replay.Until(() => later.Decisions > 0, "weekend should retry before starting an idle observer");
+        await replay.Frames(12);
+        Check(!events.Contains("region:start") && later.Returns == 0,
+            "regional listener should not interrupt a ready or retrying weekend activity");
+        later.Complete();
+        await replay.Until(() => daily.Completion.IsCompleted, "regional listener did not start after weekend completion");
+        Check(events.SequenceEqual(["weekend-fail:start", "retry", "weekend-retry:start",
+            "weekend-retry:saved", "region:start", "region:saved"]), "unexpected weekend/retry/region order");
     }
 
     private static async Task StartWeekendWhileExtraWaitsForRetry()
@@ -38,7 +86,7 @@ internal static class RegionalBossSchedulingReplay
         var regional = new Probe("region", events, extra: true);
         daily.Add("weekend", () => new Probe("weekend", events, complete: true) { InBattle = true }.Entry,
             eligible: () => Volatile.Read(ref open) != 0, afterOtherTasks: true, background: true);
-        daily.Add("region", () => regional.Entry, extras: true, afterOtherTasks: true, background: true);
+        daily.Add("region", () => regional.Entry, extras: true, afterOtherTasks: true, idleObserver: true);
         daily.Add("ordinary", () => new Probe("ordinary", events, complete: true).Entry);
         using var replay = new Replay(daily);
         await replay.Until(() => regional.Decisions > 0, "regional watch should start while the weekend is closed");

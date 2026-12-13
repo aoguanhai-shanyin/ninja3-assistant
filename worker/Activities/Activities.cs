@@ -37,8 +37,8 @@ internal static class Activities
         Register<Func<string, IActivityStatus>>(Ninja3Worker.MailboxRewards.Create, "mail");
     internal static readonly Slot<Func<string, OcrQueue, IActivity<SignInDecision>>> MonthlySignIn =
         Register<Func<string, OcrQueue, IActivity<SignInDecision>>>(Ninja3Worker.MonthlySignIn.Create, "monthly");
-    internal static readonly Slot<Func<string, OcrQueue, IActivity<LimitedOutcome>>> LimitedSignIn =
-        Register<Func<string, OcrQueue, IActivity<LimitedOutcome>>>(Ninja3Worker.LimitedSignIn.Create, "limited");
+    internal static readonly Slot<Func<string, Func<bool>, IActivity>> LimitedSignIn =
+        Register<Func<string, Func<bool>, IActivity>>(Ninja3Worker.LimitedSignIn.Create, "limited");
     internal static readonly Slot<Func<string, OcrQueue, FreeDailyKind, IActivity>> FreeDailyAttempt =
         Register<Func<string, OcrQueue, FreeDailyKind, IActivity>>(Ninja3Worker.FreeDailyAttempt.Create, "blessing", "weapon", "curse");
     internal static readonly Slot<Func<string, OcrQueue, bool, IActivity>> CoinShop =

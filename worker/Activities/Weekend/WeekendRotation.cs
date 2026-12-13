@@ -111,7 +111,7 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             return;
         }
         bool hall = navigation.ReadHall(rgba);
-        if (navigation.ReadBrawlRecoveryExit(rgba) is { } recovered)
+        if ((WeekendVision.ReadRaceRecoveryExit(rgba) ?? navigation.ReadBrawlRecoveryExit(rgba)) is { } recovered)
         {
             request = null;
             Tap(recovered);

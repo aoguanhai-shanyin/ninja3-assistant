@@ -2,18 +2,20 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum WeekendPhase { Unknown, Hall, Introduction, Lobby, Tasks, Ranking, Spectator, Summary, Ready, Race, Respawn, Relay, Finish, Result, Standings, Reward }
+internal enum WeekendPhase { Unknown, Hall, Introduction, Lobby, Tasks, Ranking, Spectator, Summary, Ready, Race, Respawn, Relay, Finish, Result, Reward, ResultProfile }
 
 internal readonly record struct WeekendScreen(FrameStamp Frame, WeekendPhase Phase, WeekendScores Scores,
-    bool CurrentLayout = false, bool ControlsVisible = false, bool Obscured = false, bool LastStampVisible = false)
+    bool CurrentLayout = false, bool ControlsVisible = false, bool Obscured = false, bool LastStampVisible = false, bool LegacyStartVisible = false,
+    bool GroundSlideVisible = false)
 {
+    public bool HasMatchButton => CurrentLayout ? Scores.Has("start-current") : LegacyStartVisible || Scores.Has("match");
     public bool DailyClaimed => Scores.Count(CurrentLayout ? "claimed-current" : "claimed") + (LastStampVisible ? 1 : 0) >= 5;
     public bool CanClaim => CurrentLayout ? Scores.Has("claim-all-current") : Scores.Count("claim") > Scores.Count("claimed");
     public ScreenPoint? ContinueAfterRace => Phase switch
     {
         WeekendPhase.Finish => new(640, 680),
         WeekendPhase.Result => new(1145, 681),
-        WeekendPhase.Standings => new(1245, 173),
+        WeekendPhase.ResultProfile => new(1166, 88),
         WeekendPhase.Summary => new(640, 667),
         WeekendPhase.Spectator => new(540, 570),
         WeekendPhase.Ranking => new(860, 668),
@@ -30,30 +32,37 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
 {
     private readonly GameScreenReader controls = new(assets);
     private readonly Mat stampMatches = new();
-    private int hiddenFrames;
+    private long controlsMissingSince;
 
     public WeekendScreen Read(FrameStamp stamp, Mat rgba)
     {
         WeekendScores scores = model.Read(stamp, rgba, rgba: true);
-        WeekendPhase phase = scores.Has("finish") ? WeekendPhase.Finish :
-            scores.Has("result") ? WeekendPhase.Result :
-            scores.Has("standings") ? WeekendPhase.Standings :
+        WeekendPhase phase = HasRaceResultProfile(rgba) ? WeekendPhase.ResultProfile :
+            scores.Has("finish") ? WeekendPhase.Finish :
+            HasResultConfirm(scores, rgba) ? WeekendPhase.Result :
             scores.Has("spectate-back") ? WeekendPhase.Spectator :
             scores.Has("summary-return") ? WeekendPhase.Summary : WeekendPhase.Unknown;
         if (phase != WeekendPhase.Unknown)
             return new(stamp, phase, scores);
+        if (HasOldRaceLobby(rgba))
+            return new(stamp, WeekendPhase.Lobby, scores, LegacyStartVisible: true);
         if (XumiVision.RelayVisible(rgba) || GreenRelay(rgba))
             return new(stamp, WeekendPhase.Relay, scores);
         if (scores.Has("race-marker-current") || scores.Has("race-distance") || scores.Has("race-effect"))
         {
-            GameScreen scene = controls.ReadUpright(stamp, rgba);
+            controls.PrepareUprightGray(rgba);
             bool obscured = Smoke(rgba);
-            bool visible = scene.Jump is not null || HasJumpGlyph(rgba);
-            hiddenFrames = !visible && !obscured ? hiddenFrames + 1 : 0;
-            return new(stamp, hiddenFrames >= 2 ? WeekendPhase.Respawn : WeekendPhase.Race, scores,
-                ControlsVisible: visible, Obscured: obscured);
+            bool grounded = controls.Match("battle-slide") is not null;
+            bool visible = grounded || HasJumpGlyph(rgba) || controls.Match("battle-jump") is not null ||
+                controls.Match("battle-down") is not null;
+            if (visible || obscured) controlsMissingSince = 0;
+            else if (controlsMissingSince == 0) controlsMissingSince = stamp.CapturedAt;
+            bool respawning = controlsMissingSince != 0 &&
+                stamp.CapturedAt - controlsMissingSince >= Qpc.Milliseconds(350);
+            return new(stamp, respawning ? WeekendPhase.Respawn : WeekendPhase.Race, scores,
+                ControlsVisible: visible, Obscured: obscured, GroundSlideVisible: grounded);
         }
-        hiddenFrames = 0;
+        controlsMissingSince = 0;
         (phase, bool current) = scores.Has("reward") ? (WeekendPhase.Reward, false) :
             scores.Has("ranking-spectate") ? (WeekendPhase.Ranking, true) :
             scores.Has("intro-go") ? (WeekendPhase.Introduction, true) :
@@ -66,6 +75,69 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
         return new(stamp, phase, scores, current, LastStampVisible:
             phase == WeekendPhase.Tasks && current && HasClippedFifthStamp(rgba, scores));
     }
+
+    internal static bool HasRaceAdmission(Mat rgba)
+    {
+        // "匹配成功" leaves the lobby button underneath the dialog. The white frame,
+        // black sides and bright heading distinguish it without reading a countdown.
+        return Share(rgba, new(40, 185, 380, 6), static p => Minimum(p) >= 212, step: 2) >= .27 &&
+            Share(rgba, new(40, 532, 380, 8), static p => Minimum(p) >= 212, step: 2) >= .27 &&
+            Share(rgba, new(80, 218, 370, 245), static p => Maximum(p) <= 22, step: 12) >= .97 &&
+            Share(rgba, new(855, 218, 330, 245), static p => Maximum(p) <= 22, step: 12) >= .92 &&
+            Share(rgba, new(573, 204, 132, 34), static p => Minimum(p) >= 190, step: 2) >= .14;
+    }
+
+    // Match admission is visible even when the HUD has not arrived yet. Six
+    // portrait columns between black bars distinguish it from a loading spinner.
+    internal static bool IsRaceLoadingGrid(Mat rgba)
+    {
+        if (Share(rgba, new(220, 9, 850, 68), static p => Maximum(p) < 24, step: 10) < .97 ||
+            Share(rgba, new(228, 585, 810, 105), static p => Maximum(p) < 24, step: 10) < .96)
+            return false;
+        for (int i = 0; i < 6; i++)
+            if (Share(rgba, new(44 + 210 * i, 219, 128, 262), static p => Maximum(p) > 45, step: 9) < .26)
+                return false;
+        return true;
+    }
+
+    // Theme/glare can drop the "竞速" title score. The info diamond,
+    // trophy and blue start button remain independent, fixed anchors.
+    internal static bool HasOldRaceLobby(Mat rgba) =>
+        Share(rgba, new(1180, 6, 88, 67), static p =>
+            p.Item0 > 175 && p.Item1 > 120 && p.Item2 < 80, step: 2) > .19 &&
+        Share(rgba, new(400, 27, 29, 32), static p => Minimum(p) > 220, step: 2) is > .17 and < .42 &&
+        Share(rgba, new(1040, 662, 205, 46), static p =>
+            p.Item2 > 120 && p.Item2 > p.Item0 + 20 && p.Item1 > p.Item0 + 15, step: 2) > .60;
+
+    internal static ScreenPoint? ReadRaceRecoveryExit(Mat rgba) =>
+        HasRaceResultProfile(rgba) ? new(1166, 88) :
+        HasRaceResultLayout(rgba) ? new(1145, 681) : null;
+
+    // Detect the roster divider and outlined confirmation independently of the
+    // animated result artwork and the per-place points shown in the roster.
+    private static bool HasRaceResultLayout(Mat rgba) =>
+        GoldShare(rgba, new(1080, 667, 130, 25)) > .60 &&
+        GoldShare(rgba, new(1080, 655, 130, 4)) > .65 &&
+        Share(rgba, new(1065, 650, 165, 3), static p => Minimum(p) > 210, step: 1) > .50 &&
+        GoldShare(rgba, new(936, 160, 6, 425)) > .40;
+
+    internal static bool HasResultConfirm(WeekendScores scores, Mat rgba) =>
+        scores.Has("result") || HasRaceResultLayout(rgba);
+
+    // Profile overlays dim the results. Require the selected profile tab, the inset panel,
+    // the white X and the dimmed confirmation button peeking out under the panel.
+    internal static bool HasRaceResultProfile(Mat rgba) =>
+        GoldShare(rgba, new(335, 70, 115, 38)) > .68 &&
+        Share(rgba, new(85, 128, 30, 58), static p =>
+            p.Item2 > p.Item0 + 12 && p.Item0 is > 42 and < 95 && p.Item1 is > 60 and < 112, step: 3) > .8 &&
+        Share(rgba, new(1138, 64, 56, 50), static p => Minimum(p) > 220, step: 2) is > .18 and < .34 &&
+        Share(rgba, new(1080, 671, 130, 23), static p =>
+            p.Item0 is > 85 and < 150 && p.Item1 is > 55 and < 125 &&
+            p.Item0 - p.Item1 > 12 && p.Item2 < 65, step: 3) > .54;
+
+    private static double GoldShare(Mat rgba, Rect bounds) =>
+        Share(rgba, bounds, static p => p.Item0 > 190 && p.Item1 > 130 &&
+            p.Item2 < 115 && p.Item0 - p.Item1 > 15, step: 2);
 
     private bool HasClippedFifthStamp(Mat rgba, WeekendScores scores)
     {

@@ -23,8 +23,13 @@ FAMILY_ABYSS_SOURCES = (
     "Activities/Hayabusa/HayabusaRelayNinjutsu.cs",
     "Combat/RopeBossAvoidance.cs",
     "Activities/Xumi/XumiCrow.cs",
+    "Combat/BattleCardBelt.cs",
 )
 FAMILY_COURTYARD_SOURCE = "Activities/Family/FamilyCourtyardNavigation.cs"
+ABYSS_DUNGEON_SOURCES = (
+    "Activities/Abyss/AbyssScreen.cs", "Activities/Abyss/AbyssDungeonCombat.cs",
+    "Activities/Weekend/RaceAvoidance.cs", "Combat/BattleCardBelt.cs",
+)
 SOURCES = {
     "family-boss": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE),
     "family-boss-invite": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE),
@@ -34,7 +39,10 @@ SOURCES = {
     "bounty-invite": ("Activities/Bounty/DailyBounty.cs",),
     "family-abyss": FAMILY_ABYSS_SOURCES,
     "family-abyss-rewards": FAMILY_ABYSS_SOURCES,
-    "family-war": ("Activities/Family/FamilyWarActivity.cs", FAMILY_COURTYARD_SOURCE),
+    "family-war": (
+        "Activities/Family/FamilyWarActivity.cs", "Activities/Family/FamilyWarScreen.cs",
+        FAMILY_COURTYARD_SOURCE, *ABYSS_DUNGEON_SOURCES,
+    ),
     "mail": ("Activities/Daily/MailboxRewards.cs",),
     "monthly": ("Activities/Daily/MonthlySignIn.cs",),
     "limited": ("Activities/Daily/LimitedSignIn.cs",),
@@ -50,13 +58,16 @@ SOURCES = {
     "pet_feed": ("Activities/Daily/PetPatrol.cs",),
     "arena_reward": ("Activities/Daily/ArenaRewards.cs",),
     "landlady_quiz": ("Activities/Daily/LandladyQuiz.cs",),
-    "abyss": ("Activities/Abyss/AbyssPreparation.cs",),
+    "abyss": ("Activities/Abyss/AbyssPreparation.cs", *ABYSS_DUNGEON_SOURCES),
     "xumi": (
         "Activities/Xumi/XumiTrials.cs", "Activities/Xumi/XumiScreen.cs", "Activities/Xumi/XumiCombat.cs",
         "Combat/RopeBossAvoidance.cs", "Activities/Xumi/XumiCrow.cs", "Activities/Xumi/XumiGhost.cs",
     ),
     "weekend-rotation": ("Activities/Weekend/WeekendRotation.cs",),
-    "brawl": ("Activities/Weekend/WeekendBrawl.cs", "Activities/Weekend/RaceAvoidance.cs", "Activities/Weekend/WeekendRopeTraversal.cs"),
+    "brawl": (
+        "Activities/Weekend/WeekendBrawl.cs", "Activities/Weekend/RaceAvoidance.cs",
+        "Activities/Weekend/WeekendRopeTraversal.cs", "Combat/BattleCardBelt.cs",
+    ),
     "oni": (
         "Activities/Weekend/WeekendOni.cs", "Activities/Weekend/WeekendOniPages.cs",
         "Activities/Weekend/WeekendOniBattle.cs", "Activities/Weekend/WeekendOniLobby.cs",

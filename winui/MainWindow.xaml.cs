@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using System.Text;
 using System.Text.Json;
@@ -20,6 +21,7 @@ public sealed partial class MainWindow : Window
     private static readonly string[] BountyGrades = ["D", "C", "B", "A"];
     private static readonly string[] DailyTasksAddedInV1 = ["pet_feed", "arena_reward", "landlady_quiz"];
     private const int DailyTasksVersion = 4;
+    private const string WarmSnowTask = "warm_snow";
     private const int DefaultWorkFps = 1, DefaultRegionalWatchFps = 20, DefaultCombatFps = 60;
     private static string WorkerExecutable => Path.Combine(AppContext.BaseDirectory, "worker", "Ninja3Worker.exe");
     private readonly string _settingsPath = Path.Combine(
@@ -41,8 +43,11 @@ public sealed partial class MainWindow : Window
     private bool AnyWorker => _sessions.Values.Any(session => session.Running);
     private bool _scanning;
     private bool _changingGameWindow;
+    private bool _gameWindowActionHide = true;
+    private string? _quickConfigKey;
     private bool _updatingInstances;
     private bool? _compactLayout;
+    private bool? _stackWindowActions;
     private int _restoredCount;
     private string? _scannedFolder;
 
@@ -68,6 +73,8 @@ public sealed partial class MainWindow : Window
         public int WeekendSquad { get; set; }
         public bool XumiEnabled { get; set; }
         public bool ReverseBountyEnabled { get; set; }
+        public bool WarmSnowExplore { get; set; }
+        public bool? WarmSnowDailyEnabled { get; set; }
         public bool FamilyEnabled { get; set; } = true;
         public bool AbyssEnabled { get; set; }
         public bool FamilyAbyssEnabled { get; set; }
@@ -142,6 +149,7 @@ public sealed partial class MainWindow : Window
         public required string Key { get; init; }
         public required int Index { get; init; }
         public required string InstanceName { get; init; }
+        public nint WindowHandle { get; set; }
         public required bool Started { get; init; }
         public required WorkerSession Session { get; init; }
         public void Refresh() => Content = $"{InstanceName}  ·  #{Index}  ·  {(Session.Running
@@ -286,6 +294,8 @@ public sealed partial class MainWindow : Window
             dailyTasks.Add("mail");
         foreach (var option in DailyOptionsPanel.Children.OfType<CheckBox>())
             option.IsChecked = dailyTasks.Contains((string)option.Tag);
+        WarmSnowExploreSwitch.IsOn = settings.WarmSnowExplore;
+        WarmSnowEnabledSwitch.IsOn = settings.WarmSnowDailyEnabled ?? dailyTasks.Contains(WarmSnowTask);
         DailyOptionsControl.IsEnabled = settings.DailyEnabled;
         BountyGradeSlider.Value = Math.Max(0, Array.IndexOf(BountyGrades, settings.BountyGrade));
         BountySquadBox.SelectedIndex = settings.BountySquad is >= 0 and <= 20 ? settings.BountySquad : 0;
@@ -392,8 +402,12 @@ public sealed partial class MainWindow : Window
         settings.AbyssPercentValue = ValidAbyssValue(AbyssPercentValueBox) ? (int)AbyssPercentValueBox.Value : prior.AbyssPercentValue;
         settings.HideGameWindow = _profiles.GetValueOrDefault(instance.Key, _defaults).HideGameWindow;
         settings.DailyEnabled = DailyEnabledSwitch.IsOn;
-        settings.DailyTasks = DailyOptionsPanel.Children.OfType<CheckBox>()
-            .Where(option => option.IsChecked == true).Select(option => (string)option.Tag).ToArray();
+        // Retain the old per-instance key so moving the switch does not reset anyone's selection.
+        var selectedTasks = DailyOptionsPanel.Children.OfType<CheckBox>()
+            .Where(option => option.IsChecked == true).Select(option => (string)option.Tag);
+        settings.WarmSnowExplore = WarmSnowExploreSwitch.IsOn;
+        settings.WarmSnowDailyEnabled = WarmSnowEnabledSwitch.IsOn;
+        settings.DailyTasks = (WarmSnowEnabledSwitch.IsOn || settings.WarmSnowExplore ? selectedTasks.Append(WarmSnowTask) : selectedTasks).ToArray();
         settings.DailyTaskOptionsVersion = DailyTasksVersion;
         settings.BountyGrade = BountyGrades[(int)Math.Round(BountyGradeSlider.Value)];
         settings.BountySquad = Math.Max(0, BountySquadBox.SelectedIndex);
@@ -455,6 +469,21 @@ public sealed partial class MainWindow : Window
 
     private async void Root_Loaded(object sender, RoutedEventArgs e)
     {
+        if (AppWindowTitleBar.IsCustomizationSupported() &&
+            !new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast)
+        {
+            var titleBar = AppWindow.TitleBar;
+            titleBar.BackgroundColor = titleBar.ButtonBackgroundColor =
+                titleBar.InactiveBackgroundColor = titleBar.ButtonInactiveBackgroundColor =
+                    Windows.UI.Color.FromArgb(255, 19, 27, 38);
+            titleBar.ForegroundColor = titleBar.ButtonForegroundColor =
+                titleBar.ButtonHoverForegroundColor = titleBar.ButtonPressedForegroundColor =
+                    Windows.UI.Color.FromArgb(255, 231, 238, 247);
+            titleBar.InactiveForegroundColor = titleBar.ButtonInactiveForegroundColor =
+                Windows.UI.Color.FromArgb(255, 161, 177, 197);
+            titleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(255, 48, 64, 85);
+            titleBar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(255, 36, 47, 63);
+        }
         if (sender is FrameworkElement root && root.XamlRoot is not null)
         {
             double scale = root.XamlRoot.RasterizationScale;
@@ -469,7 +498,17 @@ public sealed partial class MainWindow : Window
     private void Root_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         bool compact = e.NewSize.Width < 720;
-        if (_compactLayout == compact || SidebarColumn is null) return;
+        if (SidebarColumn is null || GameWindowActions is null) return;
+        bool stackActions = e.NewSize.Width < 840;
+        if (_stackWindowActions != stackActions)
+        {
+            _stackWindowActions = stackActions;
+            Grid.SetColumn(GameWindowActions, stackActions ? 0 : 1);
+            Grid.SetColumnSpan(GameWindowActions, stackActions ? 2 : 1);
+            Grid.SetRow(GameWindowActions, stackActions ? 1 : 0);
+            GameWindowActions.Margin = stackActions ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
+        }
+        if (_compactLayout == compact) return;
         _compactLayout = compact;
         SidebarColumn.Width = new GridLength(compact ? 62 : 190);
         Sidebar.Padding = compact ? new Thickness(10, 18, 10, 18) : new Thickness(20, 26, 20, 26);
@@ -482,9 +521,6 @@ public sealed partial class MainWindow : Window
             button.HorizontalContentAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
         }
         TaskToolbar.Padding = compact ? new Thickness(16, 12, 16, 12) : new Thickness(24, 14, 24, 14);
-        Grid.SetColumn(GameWindowActions, compact ? 0 : 1);
-        Grid.SetRow(GameWindowActions, compact ? 1 : 0);
-        GameWindowActions.Margin = compact ? new Thickness(0, 8, 0, 0) : new Thickness(8, 0, 0, 0);
         TaskContent.Padding = SettingsContent.Padding = compact
             ? new Thickness(16, 18, 16, 18) : new Thickness(34, 30, 34, 30);
         RefreshPanelLabels();
@@ -582,7 +618,8 @@ public sealed partial class MainWindow : Window
                     _sessions[key] = session = new WorkerSession();
                 instances.Add(new InstanceOption
                 {
-                    Folder = folder, Key = key, Index = index, InstanceName = name, Started = started, Session = session
+                    Folder = folder, Key = key, Index = index, InstanceName = name, Started = started, Session = session,
+                    WindowHandle = ReadGameWindowHandle(value)
                 });
             }
             int detectedCount = instances.Count;
@@ -648,8 +685,8 @@ public sealed partial class MainWindow : Window
 
     private async void GameWindow_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedInstance is not { } instance || sender is not Button { IsEnabled: true } button) return;
-        bool hide = button == HideGameWindowButton;
+        if (_selectedInstance is not { } instance || sender is not Button { IsEnabled: true }) return;
+        bool hide = _gameWindowActionHide;
         _changingGameWindow = true;
         UpdateControls();
         try
@@ -657,6 +694,7 @@ public sealed partial class MainWindow : Window
             var manager = new MuMuManager(instance.Folder);
             var info = await manager.GetInfoAsync(instance.Index);
             bool started = info.GetProperty("is_process_started").GetBoolean();
+            instance.WindowHandle = ReadGameWindowHandle(info);
             if (started) await manager.SetWindowHiddenAsync(instance.Index, hide);
 
             var settings = _profiles.GetValueOrDefault(instance.Key, _defaults) with
@@ -683,6 +721,121 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int IsWindow(nint handle);
+
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern int IsWindowVisible(nint handle);
+
+    private static nint ReadGameWindowHandle(JsonElement value) =>
+        value.TryGetProperty("main_wnd", out var raw) && raw.ValueKind == JsonValueKind.String &&
+        long.TryParse(raw.GetString(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out long handle)
+            ? (nint)handle : 0;
+
+    private void UpdateGameWindowAction()
+    {
+        string state = "未选择实例";
+        bool hidden = false;
+        if (_selectedInstance is { } instance)
+        {
+            bool observed = instance.WindowHandle != 0 && IsWindow(instance.WindowHandle) != 0;
+            hidden = observed ? IsWindowVisible(instance.WindowHandle) == 0 :
+                _profiles.GetValueOrDefault(instance.Key, _defaults).HideGameWindow;
+            state = _changingGameWindow ? "正在切换…" : observed ? (hidden ? "窗口已隐藏" : "窗口已显示") :
+                (hidden ? "启动时隐藏" : "启动时显示");
+        }
+        _gameWindowActionHide = !hidden;
+        string action = hidden ? "还原游戏窗口" : "隐藏游戏窗口";
+        if (!Equals(GameWindowToggleButton.Content, action)) GameWindowToggleButton.Content = action;
+        if (GameWindowState.Text != state) GameWindowState.Text = state;
+    }
+
+    private void JumpToSection_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string section }) return;
+        FrameworkElement? target = section switch
+        {
+            "limited" => LimitedSection,
+            "weekend" => WeekendSection,
+            "family" => FamilySection,
+            "daily" => DailySection,
+            "logs" => LogSection,
+            _ => null
+        };
+        if (target is null) return;
+        var position = target.TransformToVisual(TaskContent).TransformPoint(new Windows.Foundation.Point());
+        TaskScroll.ChangeView(null, Math.Max(0, position.Y - 12), null);
+    }
+
+    private async void QuickConfig_Click(object sender, RoutedEventArgs e)
+    {
+        if (_quickConfigKey is not null || _exiting || _scanning || _changingGameWindow ||
+            _selectedInstance is not { } instance || TaskPage.XamlRoot is not { } root) return;
+        _quickConfigKey = instance.Key;
+        QuickConfigInstance.Text = $"{instance.InstanceName}（#{instance.Index}）";
+        QuickConfigError.Text = "";
+        bool stack = root.Size.Width < 590;
+        QuickConfigSecondColumn.Width = new GridLength(stack ? 0 : 1, GridUnitType.Star);
+        QuickConfigColumns.ColumnSpacing = stack ? 0 : 12;
+        Grid.SetColumn(QuickFpsCard, stack ? 0 : 1);
+        Grid.SetRow(QuickFpsCard, stack ? 1 : 0);
+        QuickConfigDialog.XamlRoot = root;
+        UpdateControls();
+        try { await QuickConfigDialog.ShowAsync(); }
+        catch (InvalidOperationException) { ShowMessage("请先关闭当前弹窗，再打开通用设置。"); }
+        finally
+        {
+            _quickConfigKey = null;
+            if (_selectedInstance?.Key == instance.Key)
+            {
+                Settings saved = _profiles.GetValueOrDefault(instance.Key, _defaults);
+                JoinIntervalBox.Value = saved.JoinIntervalMs is >= 20 and <= 1000 ? saved.JoinIntervalMs : 30;
+                WorkFpsBox.Value = CaptureFpsOrDefault(saved.WorkFps, DefaultWorkFps);
+                RegionalWatchFpsBox.Value = CaptureFpsOrDefault(saved.RegionalWatchFps, DefaultRegionalWatchFps);
+                CombatFpsBox.Value = CaptureFpsOrDefault(saved.CombatFps, DefaultCombatFps);
+                BountySquadBox.SelectedIndex = saved.BountySquad is >= 0 and <= 20 ? saved.BountySquad : 0;
+            }
+        }
+    }
+
+    private void SaveQuickConfig_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        args.Cancel = true;
+        if (_selectedInstance is not { } instance || instance.Key != _quickConfigKey ||
+            instance.Session.Running || _scanning || _changingGameWindow || _exiting)
+        {
+            QuickConfigError.Text = "当前实例无法修改。请确认所选实例的任务已停止。";
+            return;
+        }
+        if (!ValidJoinInterval() || !ValidCaptureFps(WorkFpsBox.Value) ||
+            !ValidCaptureFps(RegionalWatchFpsBox.Value) || !ValidCaptureFps(CombatFpsBox.Value))
+        {
+            QuickConfigError.Text = "连点间隔请输入 20–1000 毫秒，帧率请输入 1–60 FPS，均为整数。";
+            return;
+        }
+        bool hadProfile = _profiles.TryGetValue(instance.Key, out var previous);
+        Settings settings = (previous ?? _defaults) with
+        {
+            Folder = instance.Folder,
+            Index = instance.Index,
+            InstanceName = instance.InstanceName,
+            JoinIntervalMs = (int)JoinIntervalBox.Value,
+            WorkFps = (int)WorkFpsBox.Value,
+            RegionalWatchFps = (int)RegionalWatchFpsBox.Value,
+            CombatFps = (int)CombatFpsBox.Value,
+            BountySquad = Math.Max(0, BountySquadBox.SelectedIndex)
+        };
+        if (!PersistSettings(settings))
+        {
+            if (hadProfile) _profiles[instance.Key] = previous!;
+            else _profiles.Remove(instance.Key);
+            QuickConfigError.Text = "保存失败，原配置保留。请检查设置文件权限后重试。";
+            return;
+        }
+        args.Cancel = false;
+        ShowMessage("通用设置已保存，下次启动任务时生效。", instance.Session);
+    }
+
     private async Task StartWorkerAsync(string mode)
     {
         if (_exiting || _scanning) return;
@@ -701,9 +854,9 @@ public sealed partial class MainWindow : Window
         }
         string? weekend = WeekendOptions(settings);
         bool family = settings.FamilyEnabled;
-        string[] dailyTasks = settings.DailyEnabled
-            ? settings.DailyTasks.Where(task => family || task is not ("blessing" or "family_boss")).ToArray()
-            : [];
+        // The limited activity is independent of the daily cleanup master switch.
+        string[] dailyTasks = settings.DailyTasks.Where(task => task == WarmSnowTask ||
+            settings.DailyEnabled && (family || task is not ("blessing" or "family_boss"))).ToArray();
         if (mode == "run" && !(dailyTasks.Length > 0 || settings.ActivityEnabled || settings.XumiEnabled ||
             settings.ReverseBountyEnabled || family && (settings.AbyssEnabled || settings.FamilyAbyssEnabled ||
             settings.FamilyWarEnabled || settings.FamilyWarAutoFill || settings.FamilyBossHelp) || weekend is not null))
@@ -808,6 +961,7 @@ public sealed partial class MainWindow : Window
             {
                 info.ArgumentList.Add("--daily-tasks");
                 foreach (string task in dailyTasks) info.ArgumentList.Add(task);
+                if (settings.WarmSnowExplore) info.ArgumentList.Add("--warm-snow-explore");
                 bool regularBounty = dailyTasks.Contains("bounty");
                 if (regularBounty)
                 {
@@ -1088,7 +1242,7 @@ public sealed partial class MainWindow : Window
         bool controllable = !_exiting && hostAvailable && session is { Running: true, Stopping: false, CommandPending: false };
         StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = editable && hostAvailable;
         SaveButton.IsEnabled = editable || (available && session is null);
-        BountySquadBox.IsEnabled = SquadSaveButton.IsEnabled = editable;
+        BountySquadBox.IsEnabled = editable;
         PauseButton.IsEnabled = StopButton.IsEnabled = controllable && session?.Mode == "run";
         DebugPauseButton.IsEnabled = DebugStopButton.IsEnabled = controllable && session?.Mode == "hayabusa-debug";
         FolderButton.IsEnabled = FolderBox.IsEnabled = available && !AnyWorker;
@@ -1096,17 +1250,21 @@ public sealed partial class MainWindow : Window
         RenamePanelButton.IsEnabled = !_exiting;
         RemovePanelButton.IsEnabled = InstanceBox.IsEnabled = available && session?.Running != true;
         ScanButton.IsEnabled = RefreshInstancesButton.IsEnabled = available;
-        HideGameWindowButton.IsEnabled = RestoreGameWindowButton.IsEnabled =
+        GameWindowToggleButton.IsEnabled =
             available && session is { WaitingForGameWindow: false };
+        QuickConfigButton.IsEnabled = available && _selectedInstance is not null;
+        UpdateGameWindowAction();
         JoinIntervalBox.IsEnabled = editable;
-        WorkFpsBox.IsEnabled = RegionalWatchFpsBox.IsEnabled = CombatFpsBox.IsEnabled =
-            CaptureFpsSaveButton.IsEnabled = editable;
+        WorkFpsBox.IsEnabled = RegionalWatchFpsBox.IsEnabled = CombatFpsBox.IsEnabled = editable;
+        QuickConfigDialog.IsPrimaryButtonEnabled = editable;
+        if (_quickConfigKey is not null)
+            QuickConfigHint.Text = editable ? "只保存到当前实例，下次启动任务时生效。" : "当前只能查看。停止本实例任务后可修改。";
         ActivityEnabledSwitch.IsEnabled = WeekendEnabledSwitch.IsEnabled = SameScreenEnabledSwitch.IsEnabled =
             OniEnabledSwitch.IsEnabled = BrawlEnabledSwitch.IsEnabled = BrawlGoalBox.IsEnabled =
             WeekendSquadBox.IsEnabled = editable;
         XumiEnabledSwitch.IsEnabled = FamilyEnabledSwitch.IsEnabled = DailyEnabledSwitch.IsEnabled = editable;
         FamilyTaskOptions.IsEnabled = editable && FamilyEnabledSwitch.IsOn;
-        ReverseBountyEnabledSwitch.IsEnabled = editable;
+        ReverseBountyEnabledSwitch.IsEnabled = WarmSnowEnabledSwitch.IsEnabled = WarmSnowExploreSwitch.IsEnabled = editable;
         UpdateWeekendGoalAvailability(editable);
         ActivityModeBox.IsEnabled = editable && ActivityEnabledSwitch.IsOn;
         DailyOptionsControl.IsEnabled = editable && DailyEnabledSwitch.IsOn;
@@ -1161,6 +1319,7 @@ public sealed partial class MainWindow : Window
         IntelligenceOptions.Visibility = sender.SelectedItem == IntelligenceTab ? Visibility.Visible : Visibility.Collapsed;
         XumiOptions.Visibility = sender.SelectedItem == XumiTab ? Visibility.Visible : Visibility.Collapsed;
         ReverseBountyOptions.Visibility = sender.SelectedItem == ReverseBountyTab ? Visibility.Visible : Visibility.Collapsed;
+        WarmSnowOptions.Visibility = sender.SelectedItem == WarmSnowTab ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void WeekendTabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -1308,9 +1467,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (TrySettings(out var settings, requireRunning: false) && PersistSettings(settings))
-            ShowMessage(ReferenceEquals(sender, AbyssSaveButton) ? "家族深渊设置已保存。" :
-                ReferenceEquals(sender, SquadSaveButton) ? "小队设置已保存。" :
-                ReferenceEquals(sender, CaptureFpsSaveButton) ? "采集帧率已保存。" : "设备设置已保存。");
+            ShowMessage(ReferenceEquals(sender, AbyssSaveButton) ? "家族深渊设置已保存。" : "设备设置已保存。");
     }
 
     private void AddPanel_Click(object sender, RoutedEventArgs e)

@@ -43,8 +43,9 @@ def cases(assets):
     quiz = fixtures/'evidence/2026-11-18/daily-exploration'
     current_quiz = fixtures/'evidence/2026-11-23/daily-stability'
     yield 'monthly', ['verify-monthly', '--before', daily/'084337-login-check.png', '--after', daily/'085540-activities.png']
-    yield 'limited', ['verify-limited', '--ten-day', daily/'084412-monthly-confirm.png',
-                      '--anniversary', daily/'084451-promotion.png']
+    signin = fixtures/'evidence/2026-12-10/season-update'
+    yield 'limited', ['verify-limited', '--claimable', signin/'season-landing-185.png',
+                      '--reward', signin/'signin-reward-185.png', '--claimed', signin/'signin-complete-calendar-185.png']
     for task, before, after in (
         ('blessing', '090013-family-blessing', '090104-blessing-done'),
         ('weapon', '084640-weapons-free', '084716-weapon-done'),

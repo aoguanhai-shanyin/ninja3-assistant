@@ -100,13 +100,18 @@ internal sealed class HayabusaLightning : IDisposable
         Cv2.ExtractChannel(half, blue, blueChannel);
         Cv2.GaussianBlur(blue, blurred, new Size(0, 0), 5);
         Cv2.Subtract(blurred, blue, signature);
+        bool held = false;
         if (!Matches(stance, 60, 64, .67))
         {
             Cv2.GaussianBlur(blue, blurred, new Size(19, 1), 4);
             Cv2.Subtract(blurred, blue, signature);
-            if (!Matches(feet, 11, 58, .73)) return null;
+            if (!Matches(feet, 11, 58, .73))
+            {
+                held = HasCasterEye(half, rgba, 2 * rope, halos);
+                if (!held) return null;
+            }
         }
-        return new("flash", new(0, 4 * rope - 60, FrameLoop.Width, 4 * rope + 2, .5f));
+        return new("flash", new(0, 4 * rope - 60, FrameLoop.Width, 4 * rope + 2, .5f), held);
 
         bool Matches(Mat[] templates, int footOffset, int margin, double threshold)
         {
@@ -124,6 +129,36 @@ internal sealed class HayabusaLightning : IDisposable
             }
             return false;
         }
+    }
+
+    // During the held low-sword pose the raised-sword templates miss both the torso and feet.
+    // The red eye stays inside the dark blue head, at the same height above the electric halo.
+    internal static unsafe bool HasCasterEye(Mat image, bool rgba, int rope, List<(int Left, int Right)> halos)
+    {
+        int r = rgba ? 0 : 2, b = rgba ? 2 : 0, channels = image.Channels();
+        foreach (var (left, right) in halos)
+        {
+            int start = Math.Max(10, left - 24), end = Math.Min(image.Width - 10, right + 24);
+            for (int y = rope - 38; y <= rope - 25; y++)
+                for (int x = start; x <= end; x++)
+                {
+                    byte* p = (byte*)image.Ptr(y) + x * channels;
+                    if (p[r] < 170 || p[r] - p[1] < 90 || p[r] - p[b] < 60) continue;
+                    int glint = 0, shadow = 0;
+                    for (int dy = -8; dy <= 8; dy++)
+                    {
+                        byte* q = (byte*)image.Ptr(y + dy) + (x - 9) * channels;
+                        for (int dx = -9; dx <= 9; dx++, q += channels)
+                        {
+                            if (q[r] < 100 && q[1] < 105 && q[b] < 198 && q[b] - q[1] >= 28) shadow++;
+                            if (Math.Abs(dx) <= 3 && Math.Abs(dy) <= 3 && q[r] >= 135 &&
+                                q[r] - q[1] >= 65 && q[r] - q[b] >= 40 && q[1] < 110) glint++;
+                        }
+                    }
+                    if (glint is >= 2 and <= 9 && shadow >= 100) return true;
+                }
+        }
+        return false;
     }
 
     private static double Fraction(ReadOnlySpan<int> sum, int x, int radius, int rows)

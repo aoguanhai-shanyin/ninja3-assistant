@@ -22,8 +22,12 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
 
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true, abyssResult: true);
     private readonly AbyssVision vision = new(new BountyBattleReader(assets));
-    private readonly AbyssDungeonCombat combat = new();
+    private readonly AbyssDungeonCombat combat = new(assets);
     private const int CoinDungeon = 2;
+    // In an explicit review each dungeon is entered once, even if its rewards were already claimed.
+    private readonly bool review = Environment.GetCommandLineArgs().Contains("--review-prep-three");
+    private readonly bool useCourseAvoidance = !Environment.GetCommandLineArgs().Contains("--review-prep-baseline");
+    private bool reviewAwaitingMenu;
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
     private readonly Mat evidence = new();
@@ -105,7 +109,7 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
         {
             inRound = true;
             progressAt = now;
-            combat.Update(screen, rgba, touch, now, nextDungeon == CoinDungeon);
+            combat.Update(screen, rgba, touch, now, nextDungeon == CoinDungeon, useCourseAvoidance);
             return;
         }
         if (now - progressAt > Qpc.Milliseconds(35_000))
@@ -119,7 +123,9 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
             return;
         if (leaving && common.Is(GameScene.Home))
         {
-            if (yielding)
+            if (review && nextDungeon == AbyssScreen.DungeonTabs.Length)
+                completion.TrySetException(new ActivityDeferredTodayException("备战三副本复盘结束，未写入日常完成。"));
+            else if (yielding)
                 Parked = true;
             else if (checkedAllDungeons && (zeroDungeons.Count == 0 || NeedsRetry))
                 completion.TrySetResult();
@@ -143,7 +149,12 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
         }
         if (screen.Phase == AbyssPhase.Preparation && screen.Dungeon is { } dungeon)
         {
-            bool stopForHandoff = handoffRequested && !inRound && !leaving &&
+            if (reviewAwaitingMenu)
+            {
+                reviewAwaitingMenu = false;
+                AdvanceDungeon();
+            }
+            bool stopForHandoff = !review && handoffRequested && !inRound && !leaving &&
                 nextDungeon < AbyssScreen.DungeonTabs.Length;
             inRound = false;
             if (stopForHandoff || leaving || nextDungeon == AbyssScreen.DungeonTabs.Length)
@@ -161,7 +172,7 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
                 Tap(AbyssScreen.DungeonTabs[nextDungeon]);
                 return;
             }
-            if (challenge == dungeon)
+            if (challenge == dungeon || review)
             {
                 if (Tap(screen.StartChallenge, 1200))
                 {
@@ -276,6 +287,7 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
             ProtocolOutput.Publish("status", $"深渊备战副本 {nextDungeon + 1} 第 {completedRounds} 局结算，" +
                 (contribution is { } confirmed ? $"贡献 {confirmed}。" : "贡献未识别。"));
             resultRecorded = true;
+            if (review) reviewAwaitingMenu = true;
             return;
         }
         if (continueAt is null && result is { Region: "abyss" } && Act(result.Words))

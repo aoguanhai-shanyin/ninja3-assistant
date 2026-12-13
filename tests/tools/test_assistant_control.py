@@ -87,6 +87,34 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertEqual(self.controller.stop()['state'], 'idle')
         self.assertIsNone(self.controller.process)
 
+    def test_hayabusa_start_training_is_opt_in_and_reaches_worker(self):
+        self.controller.worker = self.root/'Ninja3Worker.exe'
+        process = SimpleNamespace(pid=123, poll=lambda: 0, wait=lambda **kwargs: 0,
+                                  stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+        for mode in ('observe', 'capture', 'run'):
+            with self.assertRaisesRegex(ValueError, 'start_training'):
+                self.controller.command({'command': 'start', 'mode': mode, 'start_training': True})
+        with patch('tools.diagnostics.assistant_control.subprocess.Popen', return_value=process) as launch:
+            self.controller.command({'command': 'start', 'mode': 'hayabusa', 'start_training': True})
+            self.wait_state('stopped')
+        self.assertIn('--start-training', launch.call_args.args[0])
+        self.assertNotIn('--survival-training', launch.call_args.args[0])
+
+    def test_survival_training_requires_explicit_hayabusa_training(self):
+        self.controller.worker = self.root/'Ninja3Worker.exe'
+        for mode, start in [('hayabusa', False), ('boss-profile', True), ('run', False)]:
+            with self.assertRaisesRegex(ValueError, 'survival_training'):
+                self.controller.command({'command': 'start', 'mode': mode, 'start_training': start,
+                                         'survival_training': True})
+        process = SimpleNamespace(pid=123, poll=lambda: 0, wait=lambda **kwargs: 0,
+                                  stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+        with patch('tools.diagnostics.assistant_control.subprocess.Popen', return_value=process) as launch:
+            self.controller.command({'command': 'start', 'mode': 'hayabusa', 'start_training': True,
+                                     'survival_training': True})
+            self.wait_state('stopped')
+        self.assertIn('--survival-training', launch.call_args.args[0])
+        self.assertTrue(self.controller.status()['survival_training'])
+
     def test_activity_options_reach_worker_and_status_and_default_off_on_next_start(self):
         self.controller.worker = self.root/'Ninja3Worker.EXE'
         for enabled, mode in ((True, 'daily'), (True, 'continuous'), (False, 'daily')):

@@ -79,8 +79,6 @@ internal static class RegionalWatchReplay
         using var fullAboveNew = newer.Clone();
         Rect upperCard = new(liveCard.X, 70, liveCard.Width, liveCard.Height);
         CopyCard(full, fullAboveNew, upperCard);
-        Rect upperButton = new(JoinButton.X, JoinButton.Y + upperCard.Y - liveCard.Y,
-            JoinButton.Width, JoinButton.Height);
 
         using var shifted = positive.Clone();
         Cv2.Rectangle(shifted, liveCard, cream, -1);
@@ -367,7 +365,7 @@ internal static class RegionalWatchReplay
             var device = new TimedTouch();
             using var touch = new TouchLoop(device);
             long now = Qpc.Now, sequence = 0;
-            const int interval = 89;
+            const int interval = 500;
             long cadence = Qpc.Milliseconds(interval), oneMs = Qpc.Milliseconds(1);
             List<string> status = [];
             var progress = new DailyProgress(directory.FullName, index, directory.FullName);
@@ -382,38 +380,35 @@ internal static class RegionalWatchReplay
             if (noticeOnSwitch)
             {
                 now += cadence;
-                await ExpectNoPress(Capture(feedback), 2, "The switch frame clicked through a terminal notice.");
+                await ExpectNoPress(bothPixels, 2, "A new top card replaced an unconfirmed request.");
+                now += cadence;
+                await ExpectNoPress(Capture(feedback), 2, "Terminal feedback must apply to the outstanding request.");
                 CheckTerminalNotice();
                 await ExpectPress(bothPixels, 3, JoinButton);
                 now += cadence;
-                await ExpectNoPress(fullPixels, 3, "The terminal notice suppressed the new card instead of the previous one.");
+                await ExpectNoPress(fullPixels, 3, "The failed old card was allowed to restart.");
                 return new { noticeAsset, interval, priorCardSuppressed = true, newestCardTapped = true };
             }
 
-            now += cadence - oneMs;
-            await ExpectNoPress(bothPixels, 2, "A newer card bypassed the shared join interval.");
-            now += oneMs;
-            await ExpectPress(bothPixels, 3, JoinButton);
             now += cadence;
-            await ExpectPress(bothPixels, 4, JoinButton);
-            now += Qpc.Milliseconds(6000);
-            await ExpectPress(bothPixels, 5, JoinButton);
-            Check(policy.CanYield, "A repeatedly full team indefinitely blocked other activities.");
+            await ExpectPress(fullPixels, 3, JoinButton);
             now += cadence;
-            await ExpectNoPress(Capture(feedback), 5, "A join retried on the notice frame.");
-            now += Qpc.Milliseconds(1000);
+            await ExpectNoPress(fullPixels, 3, "The same card exceeded its retry budget.");
+            now += cadence;
+            await ExpectNoPress(bothPixels, 3, "A second card bypassed the outstanding request's budget.");
+            await ExpectNoPress(Capture(feedback), 3, "A join action was sent on the feedback frame.");
+            now += cadence;
             if (admitted)
             {
-                await ExpectNoPress(bothPixels, 5, "The successful join notice did not stop retries while waiting for the room.");
-                return new { noticeAsset, interval, switchedAtConfiguredCadence = true, waitingForRoom = true, retriesAfterNotice = 0 };
+                await ExpectNoPress(bothPixels, 3, "The successful notice did not stop retries while waiting for the room.");
+                return new { noticeAsset, interval, waitingForRoom = true, retriesAfterNotice = 0 };
             }
             CheckTerminalNotice();
-            await ExpectNoPress(Capture(movedNewer), 5, "The terminal newest card was tapped after moving.");
-            await ExpectPress(bothPixels, 6, upperButton);
+            await ExpectPress(Capture(movedNewer), 4,
+                new Rect(JoinButton.X, JoinButton.Y + 28, JoinButton.Width, JoinButton.Height));
             Check(progress.ReadRegionalBossWins(DailyProgress.GameDay(DateTimeOffset.UtcNow)) == 0,
                 "Recruitment retries recorded a win.");
-            return new { noticeAsset, interval, attemptsBeforeNotice = 5, switchedAtConfiguredCadence = true,
-                newestFullCardRetried = true, retriesAfterNotice = 0, otherCardTapped = true };
+            return new { noticeAsset, interval, attemptsBeforeNotice = 3, otherCardTapped = true };
 
             void CheckTerminalNotice() => Check(status.Any(message =>
                 message.StartsWith("地区首领招募已解散或开战", StringComparison.Ordinal)),

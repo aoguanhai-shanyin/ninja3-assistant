@@ -62,6 +62,57 @@ public sealed class WeekendBrawlTests
         Assert.Null(avoidance.Dodge(frame, [], at + Qpc.Milliseconds(68)));
     }
 
+    [Fact]
+    public void CameraTerrainKeepsSkatingOnContinuousSilhouetteRoomDeck()
+    {
+        using var room = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, new Scalar(12, 18, 29, 255));
+        Cv2.Rectangle(room, new Rect(0, 325, 1280, 209), new Scalar(241, 178, 84, 255), -1);
+        for (int y = 345; y < 534; y += 31)
+            Cv2.Rectangle(room, new Rect(0, y, 1280, 5), Scalar.All(8), -1);
+        for (int x = 183; x < 1280; x += 180)
+            Cv2.Rectangle(room, new Rect(x, 325, 26, 209), Scalar.All(8), -1);
+
+        using var avoidance = new RaceAvoidance(cameraTerrain: true);
+        long at = Qpc.Now;
+        Assert.InRange(RaceAvoidance.FindRoomFloor(room).GetValueOrDefault(), 520, 550);
+        Assert.Null(avoidance.Dodge(room, [], at));
+        Assert.Null(avoidance.Dodge(room, [], at + Qpc.Milliseconds(100)));
+        Assert.True(avoidance.ContinuousRoomFloor);
+        Assert.False(avoidance.TerrainHazardAhead);
+
+        // Light in the background does not qualify when the deck seam breaks
+        // across the forward lanes, e.g. at the room entrance or exit.
+        Cv2.Rectangle(room, new Rect(690, 450, 230, 160), new Scalar(66, 104, 158, 255), -1);
+        Assert.Null(RaceAvoidance.FindRoomFloor(room));
+        avoidance.Dodge(room, [], at + Qpc.Milliseconds(200));
+        Assert.False(avoidance.ContinuousRoomFloor);
+    }
+
+    [Fact]
+    public void CameraTerrainCoastsBeforeNearGapWithoutTrackingTheHud()
+    {
+        using var frame = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, Scalar.All(215));
+        using var avoidance = new RaceAvoidance(cameraTerrain: true);
+        long at = Qpc.Now;
+
+        Floor(875, 510);
+        Assert.Null(avoidance.Dodge(frame, [], at));
+        Assert.Null(avoidance.Dodge(frame, [], at + Qpc.Milliseconds(100)));
+        Assert.True(avoidance.TerrainHazardAhead);
+
+        Floor(730, 510);
+        Assert.NotNull(avoidance.Dodge(frame, [], at + Qpc.Milliseconds(200)));
+        Assert.Equal("pit", avoidance.LastDodge);
+        Assert.Equal(new ScreenPoint(600, 350), avoidance.ReadPlayer(frame));
+
+        void Floor(int edge, int y)
+        {
+            frame.SetTo(Scalar.All(215));
+            Cv2.Rectangle(frame, new Rect(0, y, edge, FrameLoop.Height - y), Scalar.All(15), -1);
+            Cv2.Rectangle(frame, new Rect(440, 290, 29, 7), new Scalar(199, 42, 38, 255), -1);
+        }
+    }
+
     [Theory]
     [InlineData(210, 242, 60, 42, 510)]
     [InlineData(243, 191, 57, 22, 596)]

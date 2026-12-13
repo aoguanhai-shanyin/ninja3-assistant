@@ -204,6 +204,8 @@ public sealed partial class MainWindow
         else await ExitApplicationAsync();
     }
 
+    private async void ExitAssistant_Click(object sender, RoutedEventArgs e) => await ExitApplicationAsync();
+
     private async Task ExitApplicationAsync()
     {
         if (_exiting) return;

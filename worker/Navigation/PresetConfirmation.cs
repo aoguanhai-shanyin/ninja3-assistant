@@ -4,10 +4,12 @@ namespace Ninja3Worker;
 
 internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream = null, bool networkOnly = false,
     string? systemAssets = null, Action<string>? status = null, Action? presetChanged = null,
-    Func<bool>? keepPreparedSquad = null, bool handleChannelPromotion = false)
+    Func<bool>? keepPreparedSquad = null, bool handleChannelPromotion = false,
+    Func<Task>? restartGame = null, int restartGraceMs = 18_000, Action? winterSignInConfirmed = null,
+    Func<DateTimeOffset>? wallClock = null)
     : IFramePolicy, IDisposable
 {
-    private enum Modal { None, Preset, Update, ResourceDownload, Network, Login, LoginTransition, FamilyBossInvite, ChannelPromotion }
+    private enum Modal { None, Preset, Update, ResourceDownload, Network, Login, LoginTransition, FamilyBossInvite, ChannelPromotion, WinterCalendar, WinterGift }
 
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
@@ -25,6 +27,14 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private LoginPage? loginPage;
     private ScreenPoint? declineButton;
     private ScreenPoint? downloadButton;
+    private ScreenPoint? restartButton;
+    private long restartDeadline;
+    private bool restartTried;
+    private Task? relaunch;
+    private ScreenPoint? winterChoice;
+    private ScreenPoint? winterGift;
+    private bool winterSettled;
+    private long winterClaimUntil;
     private ScreenPoint? promotionClose;
     private (Modal Dialog, Task<bool> Pressed, bool SwitchedPreset)? pendingPress;
     private bool acceptingFamilyBoss;
@@ -82,6 +92,34 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 if ((loginPage = controls.ReadLoginPage(stamp, rgba)).HasValue)
                     current = Modal.Login;
             }
+            restartButton = current == Modal.Update ? controls?.ReadRestartUpdate(rgba) : null;
+            if (restartButton is null && current != Modal.Update)
+                restartDeadline = 0;
+            winterChoice = null;
+            winterGift = null;
+            winterSettled = false;
+            if (current == Modal.None && downstream is not null && controls is not null)
+            {
+                if ((winterClaimUntil > stamp.CapturedAt || pendingPress is { Dialog: Modal.WinterCalendar, SwitchedPreset: true }) &&
+                    TenDaySignInPage.RewardMayBeVisible(raw))
+                {
+                    Cv2.Flip(raw, rgba, FlipMode.X);
+                    winterGift = controls.ReadWinterGift(rgba);
+                    if (winterGift.HasValue) current = Modal.WinterGift;
+                }
+                if (current == Modal.None && TenDaySignInPage.MayBeVisible(raw))
+                {
+                    Cv2.Flip(raw, rgba, FlipMode.X);
+                    if (controls.ReadWinterSignIn(rgba))
+                    {
+                        current = Modal.WinterCalendar;
+                        winterChoice = TenDaySignInPage.Claimable(rgba);
+                        winterSettled = winterChoice is null && TenDaySignInPage.AlreadyClaimed(controls, rgba);
+                    }
+                }
+            }
+            if (relaunch is { IsCompleted: false })
+                current = Modal.LoginTransition;
             if (current == Modal.None && pendingPress is { Dialog: Modal.ResourceDownload or Modal.Update })
                 current = Modal.LoginTransition;
             if (current == Modal.None && (waitingForGame || waitingForUpdate) && controls is not null)
@@ -95,6 +133,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                         waitingForGame = false;
                         waitingForUpdate = false;
                         loginRetryAt = 0;
+                        restartTried = false;
                         if (home) status?.Invoke("已进入游戏主页。");
                     }
                     nextMenuCheck = stamp.CapturedAt + Qpc.Milliseconds(250);
@@ -110,16 +149,24 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     public void Decide(FrameStamp stamp, TouchLoop touch)
     {
         long now = Qpc.Now;
+        if (relaunch is { IsCompleted: true } launch)
+        {
+            relaunch = null;
+            if (launch.IsFaulted)
+                status?.Invoke($"无法重新打开游戏：{launch.Exception!.GetBaseException().Message}");
+        }
         if (pendingPress is { } sentAction && sentAction.Pressed.IsCompleted)
         {
             if (sentAction.Pressed.IsCompletedSuccessfully && sentAction.Pressed.Result)
             {
-                if (sentAction.SwitchedPreset && !pressed) presetChanged?.Invoke();
+                if (sentAction.Dialog == Modal.Preset && sentAction.SwitchedPreset && !pressed) presetChanged?.Invoke();
                 pressed = true;
                 if (sentAction.Dialog is Modal.ResourceDownload or Modal.Update)
                 {
                     waitingForUpdate = true;
                     nextMenuCheck = 0;
+                    if (sentAction.Dialog == Modal.Update && current == Modal.Update && restartButton is not null)
+                        restartDeadline = now + Qpc.Milliseconds(restartGraceMs);
                     status?.Invoke(sentAction.Dialog == Modal.ResourceDownload
                         ? "已确认下载更新资源，等待进入游戏。" : "已确认重启客户端，等待游戏更新。");
                 }
@@ -140,11 +187,17 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                     }
                     else status?.Invoke("已拒绝家族BOSS组队邀请，继续当前任务。");
                 }
+                else if (sentAction.Dialog == Modal.WinterGift)
+                {
+                    winterClaimUntil = 0;
+                }
+                else if (sentAction.Dialog == Modal.WinterCalendar && sentAction.SwitchedPreset)
+                    winterClaimUntil = now + Qpc.Milliseconds(15_000);
                 else if (sentAction.Dialog == Modal.ChannelPromotion)
                     status?.Invoke("已点击关闭 4399 渠道推广弹窗。");
                 nextAction = now + Qpc.Milliseconds(sentAction.Dialog switch
                 {
-                    Modal.ResourceDownload => 0, Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
+                    Modal.ResourceDownload or Modal.WinterCalendar or Modal.WinterGift => 0, Modal.Update when restartButton is not null => 0, Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
                 });
             }
             pendingPress = null;
@@ -183,12 +236,53 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             current == Modal.Login && loginRetryAt != 0 &&
             (now < loginRetryAt || now - startedAt < Qpc.Milliseconds(1500)))
             return;
+        if (current is Modal.WinterCalendar or Modal.WinterGift)
+        {
+            bool mayClaim = winterSignInConfirmed is not null && TenDaySignInPage.IsOpen(wallClock?.Invoke() ?? DateTimeOffset.UtcNow);
+            bool claim = current == Modal.WinterCalendar && mayClaim && winterChoice.HasValue;
+            if (!pressed && current == Modal.WinterCalendar && mayClaim && winterSettled)
+                winterSignInConfirmed?.Invoke();
+            // A received tap is not a reward. If nothing changed, close the
+            // verified calendar once the receipt expires; the task can retry.
+            if (pressed)
+            {
+                if (current != Modal.WinterCalendar || winterClaimUntil == 0 || winterClaimUntil > now) return;
+                claim = false;
+                winterClaimUntil = 0;
+            }
+            else if (claim && winterClaimUntil > now) return;
+            ScreenPoint? action = current == Modal.WinterGift ? winterGift :
+                claim ? winterChoice : TenDaySignInPage.Close;
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (action is { } winterPoint && new GameScreen(stamp, GameScene.TenDaySignIn)
+                .TapAt(winterPoint, touch, holdMs: 70, pressed: receipt))
+                pendingPress = (current, receipt.Task, claim);
+            return;
+        }
         if (current == Modal.ChannelPromotion)
         {
             var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (promotionClose is { } close && new GameScreen(stamp, GameScene.Unknown)
                 .TapAt(close, touch, holdMs: 70, pressed: receipt))
                 pendingPress = (current, receipt.Task, false);
+            return;
+        }
+        if (current == Modal.Update && restartButton is { } restart)
+        {
+            if (!pressed && !restartTried)
+            {
+                var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (new GameScreen(stamp, GameScene.ClientUpdate).TapAt(restart, touch, holdMs: 70, pressed: receipt))
+                    pendingPress = (current, receipt.Task, false);
+            }
+            else if (!restartTried && restartDeadline != 0 && now >= restartDeadline && restartGame is not null)
+            {
+                restartTried = true;
+                restartDeadline = 0;
+                touch.ChangeScene(stamp);
+                status?.Invoke("重启按钮已点击，但更新提示仍在；正在重新打开当前游戏。");
+                relaunch = restartGame();
+            }
             return;
         }
         if (current == Modal.ResourceDownload)
@@ -234,6 +328,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             else acceptingFamilyBoss = false;
             return;
         }
+        if (current == Modal.Update && pressed) return;
         if (downstream is null && now - startedAt > Qpc.Milliseconds(8_000))
             throw new InvalidOperationException(current switch
             {

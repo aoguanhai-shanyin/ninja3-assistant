@@ -68,7 +68,7 @@ internal sealed class ProtocolWriter
         public readonly string Name = name;
         public readonly object Value = value;
         public long Kills = kills;
-        public bool Replaceable => Name is "metrics" or "training" or "hayabusa_hit" or "boss_profile_timing" || Name == "status" && Value is string;
+        public bool Replaceable => Name is "metrics" or "training" or "hayabusa_hit" or "hayabusa_observation" or "boss_profile_timing" || Name == "status" && Value is string;
     }
 
     private const int Capacity = 32;

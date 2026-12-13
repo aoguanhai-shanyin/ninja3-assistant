@@ -1,3 +1,4 @@
+using OpenCvSharp;
 using Xunit;
 
 namespace Ninja3Worker;
@@ -15,6 +16,7 @@ public sealed class FamilyAbyssFridayRoomTests
     [InlineData("family-abyss-kicked-rejoin")]
     [InlineData("family-abyss-team-timeout")]
     [InlineData("family-abyss-kicked-only-team")]
+    [InlineData("family-abyss-quiet-room")]
     [InlineData("family-abyss-preparation")]
     [InlineData("family-abyss-card-prestart")]
     [InlineData("family-abyss-card-attempt-drop")]
@@ -22,6 +24,24 @@ public sealed class FamilyAbyssFridayRoomTests
     [InlineData("family-abyss-card-stock-exhausted")]
     public Task FridayRoomInputsMatchRecording(string scenario) =>
         ActivitySettlementReplay.Verify(scenario, Repository!, Path.Combine(Repository!, "assets"));
+
+    [Fact]
+    public void QuietRoomFingerprintIgnoresCountdownButNotRoomChanges()
+    {
+        using var frame = new Mat(new Size(1280, 720), MatType.CV_8UC4, Scalar.All(42));
+        ulong before = FamilyAbyssChallenge.RoomWaitSignature(frame, ignoreCountdown: true);
+        using (var countdown = frame.SubMat(new Rect(1010, 649, 220, 22)))
+            countdown.SetTo(Scalar.All(150));
+        Assert.Equal(before, FamilyAbyssChallenge.RoomWaitSignature(frame, ignoreCountdown: true));
+        using (var ready = frame.SubMat(new Rect(970, 650, 260, 30)))
+            ready.SetTo(Scalar.All(151));
+        Assert.NotEqual(before, FamilyAbyssChallenge.RoomWaitSignature(frame));
+        using var notice = frame.SubMat(new Rect(430, 270, 420, 170));
+        notice.SetTo(Scalar.All(240));
+        ulong withNotice = FamilyAbyssChallenge.RoomWaitSignature(frame);
+        notice.SetTo(Scalar.All(42));
+        Assert.NotEqual(withNotice, FamilyAbyssChallenge.RoomWaitSignature(frame));
+    }
 
     [LocalGuardRelay]
     public Task VisibleGuardCardIsOnlyTappedOnceAfterRelay() =>

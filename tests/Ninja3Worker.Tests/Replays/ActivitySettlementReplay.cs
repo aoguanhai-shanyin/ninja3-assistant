@@ -1387,6 +1387,13 @@ internal static partial class ActivitySettlementReplay
                      new(frames + "team-result.png", Compose: image => image.SetTo(Scalar.Black))], false,
                     () => notes.Any(message => message.Contains("成绩提交，本轮 1/6")));
             }
+            case "family-war-152-enemy-win-scroll":
+            {
+                const string frame = "tests/fixtures/evidence/2026-12-13/family-war-152-loading/202900.jpg";
+                using var family = new FamilyWarActivity(assets, ocr, true, false, _ => { });
+                return await Run(family, family.Completion,
+                    [new(frame, 989, 607, 8, SwipeEnd: new(989, 260)), new(frame)], false);
+            }
             case "family-war-152-top-scroll":
             {
                 const string frames = "tests/fixtures/evidence/2026-12-06/family-war-152-live/";
@@ -1799,13 +1806,6 @@ internal static partial class ActivitySettlementReplay
                 return await Run(global, daily.Completion, [new(score, 640, 539),
                     new(recent + "000004-event_home-tasks.png", 50, 45),
                     new(recent + "000002-hall-hall.png", 65, 50), new(recent + "000000-home-home.png")], true);
-            }
-            case "limited-day-eight":
-            {
-                const string calendarFrames = "tests/fixtures/evidence/2026-11-24/daily-152/samples/";
-                using var limited = new LimitedSignIn(assets, ocr);
-                return await Run(limited, limited.Completion, [new(calendarFrames + "094444.878.png", 1220, 705),
-                    new(calendarFrames + "094436.876.png", 640, 602, 5), new(calendarFrames + "094436.876.png")], false);
             }
             case "quiz-152-gift":
             {
@@ -2886,14 +2886,25 @@ internal static partial class ActivitySettlementReplay
                     Cv2.Rectangle(image, new Rect(0, 451, 1280, 269), new Scalar(131, 86, 103), -1);
                 }
             }
+            case "family-abyss-quiet-room":
             case "family-abyss-preparation":
             {
                 const string family = "tests/fixtures/evidence/2026-11-27/daily-exploration/";
                 var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
+                long started = 0, initialReads = 0;
+                bool measure = activity == "family-abyss-quiet-room";
+                void Record(string message)
+                {
+                    log.Enqueue(message);
+                    if (!measure || !message.Contains("第 41 层队伍，剩余可失败 5 次，等待开战") ||
+                        Volatile.Read(ref started) != 0) return;
+                    initialReads = ocr.Submissions;
+                    Volatile.Write(ref started, Qpc.Now);
+                }
                 using var activityPolicy = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 1, "remaining", 2),
-                    false, log.Enqueue, () => 0, _ => throw new InvalidOperationException("Waiting was counted as combat."),
+                    false, Record, () => 0, _ => throw new InvalidOperationException("Waiting was counted as combat."),
                     () => new(2026, 11, 27, 19, 45, 0, TimeSpan.FromHours(8)));
-                return await Run(activityPolicy, activityPolicy.Completion, [
+                var result = await Run(activityPolicy, activityPolicy.Completion, [
                     new(family + "194027-abyss152-home.png", 140, 536),
                     new(cards + "adventure.png", 760, 70, 20),
                     new(cards + "empty.png", 1145, 370),
@@ -2905,7 +2916,15 @@ internal static partial class ActivitySettlementReplay
                     new(family + "195848-abyss152-leave-captain.png", 817, 527),
                     new(family + "195857-abyss152-teamlisting.png", 548, 665),
                     new(family + "194152-abyss152-room.png")], false, () =>
-                        log.Any(message => message.Contains("第 41 层队伍，剩余可失败 5 次，等待开战")), finalTimeoutSeconds: 6);
+                        measure
+                            ? Volatile.Read(ref started) is > 0 and var since && Qpc.Now - since >= Qpc.Milliseconds(4200)
+                            : log.Any(message => message.Contains("第 41 层队伍，剩余可失败 5 次，等待开战")),
+                    finalTimeoutSeconds: measure ? 14 : 6);
+                if (!measure) return result;
+                long repeated = ocr.Submissions - initialReads;
+                if (repeated is < 1 or > 2)
+                    throw new InvalidOperationException($"Quiet room produced {repeated} OCR reads in 4.2 seconds.");
+                return new { verified = true, repeated, windowMs = 4200, result };
             }
             case "abyss":
                 using (var preparation = new AbyssPreparation(assets, ocr))

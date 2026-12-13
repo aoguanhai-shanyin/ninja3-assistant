@@ -27,7 +27,8 @@ internal sealed class HayabusaFanCrossing
             // The verified formations come from the right. Compare the wave's leading edge,
             // even when adjacent crescents cannot be matched individually between frames.
             if (body.Right < player.X || body.Left > player.X + 560) continue;
-            if (high)
+            // A fan can pass entirely above a standing player. Only its occupied lane warrants a down-flip.
+            if (high && (player.Below || body.Bottom + 24 >= player.Y))
             {
                 upperDistance = Math.Min(upperDistance, body.Left - player.X);
                 upperCount++;

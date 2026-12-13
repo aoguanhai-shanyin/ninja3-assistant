@@ -11,11 +11,13 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         new CreativeWorkshop(assets, ocr, status, progress);
 
     private const string Title = "创[意義]工坊";
+    private const string EndedReason = "本期工坊挑战已结束，等待下期开放。";
     private const string Goal = "累计单人游玩10次本周挑战地图";
     internal const int AttemptLimit = 10;
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, workshop: true);
     private readonly WorkshopCourse course = new();
-    private readonly Mat rgba = new(), bgra = new(), evidence = new();
+    private readonly Mat rgba = new(), bgra = new(), evidence = new(), endedGray = new(), endedScores = new();
+    private readonly Mat? endedLabel = ReadEndedLabel(assets);
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private FrameStamp? request;
     private long generation, progressAt, nextTap, nextRead, roundAt;
@@ -26,7 +28,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
     private int? lastGap;
     private long nextJump, nextCourseRead;
     private bool relaySent;
-    private bool needProgress = true, claiming, returning;
+    private bool needProgress = true, claiming, returning, challengeEnded;
 
     private readonly ActivityHandoff handoff = new();
     public bool IsExtra => false;
@@ -35,7 +37,7 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
     public void Resume()
     {
         handoff.Reset();
-        returning = false;
+        returning = challengeEnded;
         hallSwipes = taskSwipes = 0;
     }
 
@@ -132,6 +134,12 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         lastGap = null;
 
         var panel = navigation.ReadWorkshop(rgba);
+        if (!challengeEnded && roundAt == 0 && !claiming && panel == WorkshopPanel.Challenges &&
+            endedLabel is { } badge && HasEndedBadges(rgba, badge, endedGray, endedScores))
+        {
+            challengeEnded = returning = true;
+            status(EndedReason);
+        }
         if (panel != WorkshopPanel.None && roundAt == 0 && !claiming && !returning && handoff.TryBegin())
             returning = true;
         Rect? progressRow = null;
@@ -167,16 +175,21 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         else if (navigation.ReadLoginHome(rgba, allowDailyVariant: true))
         {
             request = null;
-            if (returning) { if (!handoff.ConfirmHome()) completion.TrySetResult(); }
+            if (returning) FinishAtHome();
             else if (navigation.Match("workshop/home-entry") is { } shortcut) Tap(new(shortcut.X, shortcut.Y - 24));
             else Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenGatheringHall));
             return;
         }
-        else if (navigation.ReadHall(rgba) && navigation.Match("workshop/hall-card") is { } card)
+        else if (navigation.ReadHall(rgba))
         {
-            request = null;
-            Tap(returning ? new(77, 53) : new(card.X, 390));
-            return;
+            ScreenPoint? target = returning ? new(77, 53) :
+                navigation.Match("workshop/hall-card") is { } card ? new(card.X, 390) : null;
+            if (target is not null)
+            {
+                request = null;
+                Tap(target);
+                return;
+            }
         }
 
         Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
@@ -282,12 +295,20 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
             }
             if (navigation.ReadLoginHome(rgba) || WeekendRotation.IsHome(words, evidence, bgra))
             {
-                if (returning) { if (!handoff.ConfirmHome()) completion.TrySetResult(); return true; }
+                if (returning) { FinishAtHome(); return true; }
                 if (Find("工坊挑战", new(95, 155, 175, 419)) is { } shortcut)
                     return Tap(new(shortcut.Center.X, shortcut.Center.Y - 24));
                 return Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenGatheringHall));
             }
             return false;
+        }
+
+        void FinishAtHome()
+        {
+            if (challengeEnded)
+                completion.TrySetException(new ActivityDeferredTodayException(EndedReason));
+            else if (!handoff.ConfirmHome())
+                completion.TrySetResult();
         }
 
         bool ApplyProgress((int? Count, ScreenPoint? Claim, bool Claimed) row)
@@ -350,6 +371,32 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         }
     }
 
+    private static Mat? ReadEndedLabel(string assets)
+    {
+        var path = Path.Combine(assets, "workshop", "challenge-ended.png");
+        if (!File.Exists(path)) return null;
+        var label = Cv2.ImRead(path, ImreadModes.Grayscale);
+        if (!label.Empty() && label.Width <= 72 && label.Height <= 29) return label;
+        label.Dispose();
+        return null;
+    }
+
+    // Identical disabled badges on the independent map cards distinguish an ended
+    // rotation from a slow-loading or animating challenge header.
+    internal static bool HasEndedBadges(Mat upright, Mat label, Mat gray, Mat scores)
+    {
+        int confirmed = 0;
+        for (int card = 0; card < 3; card++)
+        {
+            using var crop = new Mat(upright, new Rect(375 + card * 338, 643, 78, 33));
+            Cv2.CvtColor(crop, gray, ColorConversionCodes.RGBA2GRAY);
+            Cv2.MatchTemplate(gray, label, scores, TemplateMatchModes.CCoeffNormed);
+            Cv2.MinMaxLoc(scores, out _, out double peak);
+            if (peak >= .96 && ++confirmed == 2) return true;
+        }
+        return false;
+    }
+
     internal static (int? Count, ScreenPoint? Claim, bool Claimed)? ReadProgress(OcrQueue.Word[] words, Mat evidence, Mat current)
     {
         if (FindStable(words, evidence, current, Goal, new(331, 148, 478, 437)) is not { } label) return null;
@@ -381,5 +428,8 @@ internal sealed class CreativeWorkshop(string assets, OcrQueue ocr, Action<strin
         rgba.Dispose();
         bgra.Dispose();
         evidence.Dispose();
+        endedLabel?.Dispose();
+        endedGray.Dispose();
+        endedScores.Dispose();
     }
 }

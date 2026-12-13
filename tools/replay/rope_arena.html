@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="application-name" content="rope-arena-local">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>夜航 · 绳索训练所</title>
+<style>
+* { box-sizing: border-box }
+:root {
+  --ink: #ecf4ff; --soft: #9caec7; --mint: #8cf4da; --edge: #28384f;
+  font: 15px/1.45 "Inter", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  color: var(--ink); background: #080f1c;
+}
+body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 50% 35%, #132745, transparent 72%) }
+main { width: min(1240px, 94vw, max(960px, (100vh - 312px) * 2.065)); margin: auto; padding-bottom: 14px }
+header, .row, .group, .toolbar, .stats, .reading, .keys, .source, .mode { display: flex; align-items: center }
+header { justify-content: space-between; min-height: 82px; gap: 14px; padding: 14px 0 }
+h1 { font-size: 20px; font-weight: 650; margin: 0; white-space: nowrap; letter-spacing: .06em }
+.mark { width: 35px; height: 35px; margin-right: 12px; position: relative; filter: drop-shadow(0 0 10px #70ffe24d) }
+.mark::before, .mark::after { content: ""; position: absolute; inset: 0; background: var(--mint); clip-path: polygon(2% 41%,100% 5%,36% 59%,27% 96%) }
+.mark::after { background: #43b8c7; clip-path: polygon(40% 65%,100% 5%,80% 88%) }
+.offline { color: var(--soft); font-size: 12px; margin-left: 16px; padding-left: 16px; border-left: 1px solid #324360 }
+.source, .mode, .speed { border: 1px solid var(--edge); border-radius: 10px; padding: 3px; gap: 2px; background: #0a1424 }
+.speed { display: flex }
+button, input { color: inherit; font: inherit; border: 1px solid transparent; background: none; border-radius: 8px }
+button { white-space: nowrap; color: #b6c6dc; cursor: pointer; padding: 9px 14px; font-size: 14px; touch-action: manipulation }
+button:hover:enabled { color: white; background: #22354d }
+button:disabled { opacity: .42; cursor: default }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px }
+.group { gap: 10px; flex-wrap: wrap }
+.source button, .mode button, .speed button { padding: 7px 13px; font-size: 13px; border-radius: 7px }
+button[aria-pressed=true] { color: var(--mint); background: #193744; border-color: #26515b }
+.arena { border-radius: 20px; overflow: hidden; background: #101c2d; border: 1px solid #2b405b; box-shadow: 0 20px 50px #030b172e }
+.stage { position: relative; isolation: isolate; background: #122654 }
+canvas { width: 100%; aspect-ratio: 1280/620; display: block }
+.hud { position: absolute; top: 0; left: 0; right: 0; padding: 2.4% 3%; display: flex; justify-content: space-between;
+       align-items: flex-start; pointer-events: none; text-shadow: 0 1px 5px #091130; background: linear-gradient(#050e2180, transparent) }
+.caption { color: #c0cde4; font-size: 13px; letter-spacing: .06em }
+.digits { font: 600 clamp(22px, 3.1vw, 42px)/1.25 "Geist", "Segoe UI", sans-serif; font-variant-numeric: tabular-nums }
+.time small { font-size: 14px; color: #b3c1da; margin-left: 7px; font-weight: 450 }
+.time { align-items: baseline }
+.bar { height: 4px; width: 100%; background: #b9cef635; border-radius: 3px; overflow: hidden }
+.bar i { display: block; width: 0; height: 100%; background: var(--mint); border-radius: inherit }
+.time + .bar { margin-top: 7px }
+.stats { gap: 26px; align-items: flex-start }
+#hits, #flashes { font-size: 26px; margin-top: 4px }
+#flashes { color: #ffe3a3 }
+#flashes.pulse { color: #fff; text-shadow: 0 0 15px #ffab39 }
+#part { font-size: 24px; margin-top: 5px }
+.legend { position: absolute; bottom: 4%; left: 3%; display: flex; align-items: center; gap: 18px;
+          padding: 9px 13px; border-radius: 9px; background: #061328ba; font-size: 13px; color: #f0f5ff }
+.legend span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap }
+.legend span::before { content: ""; width: 13px; height: 13px; background: var(--mint); clip-path: polygon(0 0,100% 50%,0 100%,26% 50%) }
+.legend .measured::before { border: 2px dashed #ffe3a3; background: transparent; border-radius: 50%; clip-path: none }
+.legend .missing { color: #a8b8cb }
+.legend .missing::before { border-color: #899cb4 }
+#run { font-weight: 550; color: #d0def6 }
+#lives { height: 30px; gap: 7px; margin: 5px 3px 0 }
+#lives i { width: 13px; height: 13px; transform: rotate(45deg); border: 1px solid #687493; border-radius: 3px; background: #172b49 }
+#lives i.filled { background: var(--mint); border-color: #d7fff2; box-shadow: 0 0 9px #5efed872 }
+.notice { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: #06102365; backdrop-filter: blur(2px); padding: 10px }
+.notice strong { font-size: clamp(20px, 2.8vw, 32px); font-weight: 600; text-shadow: 0 2px 8px #061023 }
+.notice div { color: #e3edff; font-size: 14px; margin: 8px 0; max-width: 450px; overflow-wrap: anywhere }
+.notice button { justify-self: center; margin-top: 10px }
+.notice.paused { inset: 46% auto auto 50%; transform: translate(-50%,-50%); background: #08162cdb; border-radius: 12px; padding: 10px 20px }
+.notice.paused strong { font-size: 18px }
+.notice.paused div { margin: 3px 0; font-size: 12px }
+.toolbar { justify-content: space-between; padding: 17px 22px; background: #111e31; border-top: 1px solid #34435a; gap: 12px; flex-wrap: wrap }
+.primary, button.primary:hover:enabled { display: inline-flex; align-items: center; justify-content: center; gap: 9px; font-weight: 650; color: #0b2b30; background: var(--mint); min-width: 95px }
+button.primary:hover:enabled { background: #b0ffea }
+.pause-icon { width: 11px; height: 13px; border-inline: 4px solid currentColor }
+.play-icon { border: 7px solid transparent; border-left: 11px solid currentColor; border-right: none }
+.speed button { padding-inline: 10px; font-variant-numeric: tabular-nums }
+.secondary { border-color: #334860; color: #d1deee; background: #17283d }
+.seed { padding: 0 10px; gap: 7px; border: 1px solid #34445c; border-radius: 8px; background: #0b1626; color: var(--soft); font-size: 13px }
+#seed { width: 90px; height: 39px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; padding: 0 }
+.telemetry { display: grid; grid-template-columns: 1.3fr 3fr; gap: 24px; padding: 24px 4px 10px; align-items: center }
+.description { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
+#model { font-size: 15px; font-weight: 550; overflow-wrap: anywhere }
+#action { color: var(--mint); white-space: nowrap }
+#context { width: 100%; color: var(--soft); font-size: 13px }
+.distribution { display: grid; grid-template-columns: repeat(3,1fr); gap: 24px }
+.reading { color: #b6c8df; justify-content: space-between; font-size: 13px; margin-bottom: 9px; gap: 6px }
+.reading b { color: #e4edfb; font: 500 14px "IBM Plex Mono", Consolas, monospace }
+.distribution .bar { background: #23334b; height: 6px }
+.distribution .bar i { background: #688bc2; transition: width 90ms linear }
+.distribution .chosen .bar i { background: var(--mint) }
+.keys { gap: 10px; justify-content: flex-end }
+.keys button { flex: 1; min-height: 52px; background: #162a41; color: var(--ink); border-color: #395674; touch-action: none; user-select: none }
+.keys button:active, .keys button.active { background: #225454; border-color: var(--mint) }
+.scope { color: #98acc9; font-size: 13px; margin: 10px 4px 0; line-height: 1.65 }
+#inspect { flex-wrap: wrap; gap: 8px; padding: 8px 20px; background: #0c1727; color: var(--soft); font-size: 13px }
+#inspect button { font-size: 13px; padding: 5px 12px }
+#compare { flex: 1; text-align: right; font-variant-numeric: tabular-nums }
+kbd { color: var(--mint); font: 14px Consolas, monospace; margin-right: 10px }
+[hidden] { display: none !important }
+@media (min-width: 1001px) and (max-height: 810px) {
+  main { width: min(94vw, max(960px, (100vh - 220px) * 2.065)); padding-bottom: 8px }
+  header { min-height: 66px }
+  .toolbar { padding: 12px 16px }
+  .telemetry { padding: 16px 4px 5px }
+  .scope { margin-top: 6px }
+}
+@media (max-width: 1000px) {
+  .toolbar { padding: 14px; gap: 12px }
+  .group { gap: 7px }
+  button, .source button, .mode button, .speed button { padding-inline: 9px }
+  .telemetry { gap: 18px; grid-template-columns: 1fr 2fr }
+  .distribution { gap: 14px }
+}
+@media (max-width: 760px) {
+  .offline { display: none }
+  h1 { font-size: 17px }
+  .mark { height: 27px; width: 27px; margin-right: 6px }
+  header { min-height: 64px; gap: 8px; flex-wrap: wrap }
+  .arena { border-radius: 12px }
+  .toolbar { padding: 12px; gap: 10px }
+  .group { width: 100%; justify-content: space-between }
+  .telemetry { grid-template-columns: 1fr; padding-top: 15px; gap: 14px }
+  .description { gap: 5px 10px }
+  .stats { gap: 15px }
+  .caption { font-size: 11px }
+  #lives { gap: 4px; height: 24px; margin-top: 1px }
+  #lives i { width: 9px; height: 9px; border-radius: 2px }
+  #hits, #flashes, #part { font-size: 18px; margin-top: 1px }
+  .legend { font-size: 12px; gap: 13px }
+  .time small { font-size: 11px; margin-left: 4px }
+  .time + .bar { margin-top: 3px; height: 3px }
+  .keys button, button, .source button, .mode button, .speed button { font-size: 12px; padding-inline: 7px }
+  .speed { padding: 2px; gap: 0 }
+  .primary { min-width: 70px }
+  .seed { flex: 1 }
+  #seed { flex: 1; width: 55px; min-width: 0 }
+  .reading { font-size: 12px }
+  .reading b { font-size: 12px }
+}
+@media (max-width: 520px) {
+  .source { width: 100% }
+  .source button { flex: 1 }
+  .offline { display: initial }
+  .speed { width: 100% }
+  .speed button { flex: 1 }
+  .hud { position: relative; padding: 10px 14px; background: #101e35 }
+  .stage { display: flex; flex-direction: column-reverse }
+  .stats { gap: 10px }
+  .legend { position: static; flex-wrap: wrap; gap: 5px 13px; padding: 8px 12px; border-radius: 0 }
+  .legend span { gap: 4px }
+  .notice.paused { padding: 7px 14px; top: 54% }
+  .distribution { gap: 13px }
+  .reading { flex-wrap: wrap }
+  .keys kbd { display: none }
+  .keys button { min-height: 54px; font-size: 15px }
+}
+@media (max-width: 420px) {
+  .hud.reference .time { flex-direction: column }
+  .hud.reference .time small { margin-left: 0 }
+  .hud.reference .stats { align-self: center; gap: 8px }
+  .hud.reference .caption { letter-spacing: 0 }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="row"><span class="mark"></span><h1>夜航训练所</h1><span class="offline">离线模拟</span></div>
+    <div class="source" role="group" aria-label="障碍来源">
+      <button data-source="reference" aria-pressed="false" disabled>185 单局复盘</button>
+      <button data-source="recorded" aria-pressed="false" disabled>185 重组模拟</button>
+      <button data-source="procedural" aria-pressed="false">合成练习</button>
+    </div>
+  </header>
+  <section class="arena" aria-label="绳索避障">
+    <div class="stage">
+      <div class="legend" hidden>
+        <strong id="run"></strong><span class="measured">实录定位</span><span>仿真体</span>
+      </div>
+      <canvas width="1280" height="620" aria-label="跟随绳索上下翻转，避开橙红色障碍"></canvas>
+      <div class="hud">
+        <div>
+          <div class="caption" id="clock-label">模拟生存时间</div>
+          <div class="row time"><span class="digits" id="elapsed">00:00.0</span><small id="goal"></small></div>
+          <div class="bar"><i id="progress"></i></div>
+        </div>
+        <div class="stats">
+          <div id="record-events" hidden><div class="caption">实录受击提示</div><div class="digits" id="flashes">0</div></div>
+          <div><div class="caption">模拟碰撞</div><div class="digits" id="hits">0</div></div>
+          <div><div class="caption" id="remaining">剩余机会</div><div class="row" id="lives" aria-hidden="true"></div><div class="digits" id="part" hidden></div></div>
+        </div>
+      </div>
+      <div class="notice" id="notice" role="status">
+        <strong id="message">正在准备训练场</strong>
+        <div id="detail"></div>
+        <button id="again" class="primary" hidden>同局重开</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="group">
+        <button id="toggle" class="primary" disabled aria-keyshortcuts="Space" title="空格键暂停或继续">
+          <i class="pause-icon"></i><span>暂停</span>
+        </button>
+        <div class="mode" role="group" aria-label="操作模式">
+          <button data-mode="ai" aria-pressed="true">模型观战</button>
+          <button data-mode="original" aria-pressed="false" hidden>实录按键</button>
+          <button data-mode="manual" aria-pressed="false">手动练习</button>
+        </div>
+        <div class="speed" role="group" aria-label="运行倍速">
+          <button data-speed="0.5" aria-pressed="false">0.5×</button>
+          <button data-speed="1" aria-pressed="true">1×</button>
+          <button data-speed="2" aria-pressed="false">2×</button>
+          <button data-speed="4" aria-pressed="false">4×</button>
+        </div>
+      </div>
+      <form class="group" id="restart">
+        <label class="row seed">种子<input id="seed" inputmode="numeric" required pattern="[0-9]{1,10}" maxlength="10" value="184" title="输入非负整数，回车后按此种子重开"></label>
+        <button class="secondary" type="submit" title="按当前种子重新开始 · R" aria-keyshortcuts="R">重新开始</button>
+        <button class="secondary" type="button" id="shuffle">换个种子</button>
+      </form>
+    </div>
+    <div class="row" id="inspect" hidden>
+      <button class="secondary" id="step">下一帧</button>
+      <button class="secondary" id="event">下一处碰撞或提示</button>
+      <span id="compare"></span>
+    </div>
+  </section>
+  <section class="telemetry" aria-label="当前决策">
+    <div class="description">
+      <span id="model">模型观战</span><span id="action"></span>
+      <div id="context">空格暂停 · R 重开</div>
+    </div>
+    <div class="distribution" id="distribution" aria-label="模型动作概率">
+      <div><div class="reading">等待<b>—</b></div><div class="bar"><i></i></div></div>
+      <div><div class="reading">下翻 / 下落<b>—</b></div><div class="bar"><i></i></div></div>
+      <div><div class="reading">上翻 / 跳跃<b>—</b></div><div class="bar"><i></i></div></div>
+    </div>
+    <div class="keys" hidden>
+      <button data-key="1" aria-keyshortcuts="ArrowLeft a"><kbd>← / A</kbd>下翻 / 下落</button>
+      <button data-key="2" aria-keyshortcuts="ArrowRight d"><kbd>→ / D</kbd>上翻 / 跳跃</button>
+    </div>
+  </section>
+  <p class="scope" id="scope">仅用于离线训练，模拟结果与实机成绩独立。</p>
+</main>
+<script>
+"use strict";
+const $ = selector => document.querySelector(selector);
+const canvas = $("canvas");
+const ctx = canvas.getContext("2d");
+const W = 1280, H = 620, anchorX = 300, ropeY = 410;
+const names = ["等待", "下翻 / 下落", "上翻 / 跳跃"];
+const bg = document.createElement("canvas");
+const sky = bg.getContext("2d");
+const stars = [];
+
+function polygon(c, points, fill) {
+  c.fillStyle = fill;
+  c.beginPath();
+  for (const [x,y] of points) c.lineTo(x,y);
+  c.closePath();
+  c.fill();
+}
+
+function glow(c, x, y, radius, color) {
+  const light = c.createRadialGradient(x,y,0,x,y,radius);
+  light.addColorStop(0, color);
+  light.addColorStop(1, "transparent");
+  c.fillStyle = light;
+  c.fillRect(x-radius,y-radius,radius*2,radius*2);
+}
+
+function landscape() {
+  let seed = 57;
+  const random = () => (seed = (1664525*seed+1013904223) >>> 0) / 4294967296;
+  const gradient = sky.createLinearGradient(0,0,0,H);
+  [[0,"#081532"],[.35,"#1b3464"],[.66,"#435b8f"],[.8,"#9888a9"],[1,"#273865"]]
+    .forEach(([offset,color]) => gradient.addColorStop(offset,color));
+  sky.fillStyle = gradient;
+  sky.fillRect(0,0,W,H);
+  glow(sky,855,272,410,"#758bf96e");
+  glow(sky,934,205,234,"#58cfea76");
+  for (let i=0; i<460; i++) {
+    const x=random()*W, y=random()*420, r=random()*1.1+.2;
+    sky.fillStyle = "rgba(209,235,255," + (random()*.7+.1) + ")";
+    sky.beginPath();
+    sky.arc(x,y,r,0,Math.PI*2);
+    sky.fill();
+    if (i%17===0) stars.push([x,y,random()*5]);
+  }
+  const moon = sky.createLinearGradient(0,130,0,280);
+  moon.addColorStop(0,"#faffee");
+  moon.addColorStop(1,"#94cfee");
+  sky.fillStyle = moon;
+  sky.beginPath();
+  sky.arc(934,205,72,0,Math.PI*2);
+  sky.fill();
+  sky.strokeStyle = "#acdcfd45";
+  sky.beginPath();
+  sky.ellipse(934,205,168,30,-.24,0,Math.PI*2);
+  sky.stroke();
+  for (let i=0; i<34; i++) {
+    const x=random()*W, y=225+random()*186, r=40+random()*225;
+    polygon(sky, [[x-r,y+7],[x-r*.2,y-9],[x+r,y-12],[x+r*.15,y]], "#a5d9ff0d");
+  }
+  // Jagged ridges with a lit face towards the moon.
+  function ridge(y, amplitude, width, fill, light) {
+    let a = [-80,y];
+    while (a[0]<W) {
+      const b = [a[0]+width*(.75+random()),y+random()*38];
+      const peak = [(a[0]+b[0])/2, y-amplitude*(.26+.74*random())];
+      const left = [(a[0]+peak[0])*.5, (a[1]+peak[1])*.5-15];
+      const right = [(b[0]+peak[0])*.5, (b[1]+peak[1])*.5+9];
+      polygon(sky,[a,left,peak,right,b,[b[0],H],[a[0],H]],fill);
+      const slope = peak[0]<934 ? [right,b] : [left,a];
+      polygon(sky,[peak,...slope,[peak[0]-7,y-6],[peak[0]+8,peak[1]+43]],light);
+      a=b;
+    }
+  }
+  ridge(457,174,174,"#354e7e","#496896");
+  ridge(520,185,249,"#203862","#2a4670");
+  ridge(574,148,250,"#17294c","#1c3359");
+  for (let x=-5; x<W+12; x+=4+random()*10) {
+    const base = 604-100*Math.pow(Math.abs(x/W-.5)*2,2)+Math.sin(x*.015)*12;
+    const h=15+random()*56;
+    for(let j=0; j<3; j++) {
+      const top = base-h*(1-j*.25), side=h*(.11+j*.045);
+      polygon(sky, [[x,top],[x+side,base+2],[x-side,base+2]],"#0d1d38");
+    }
+    sky.fillStyle="#0d1d38";
+    sky.fillRect(x-7,base-1,18,H-base+1);
+  }
+  sky.fillStyle="#08152a";
+  sky.fillRect(0,ropeY-2,W,7);
+  sky.fillStyle="#8caace";
+  sky.fillRect(0,ropeY-1,W,2);
+  for (let x=0; x<W; x+=12) {
+    polygon(sky,[[x,ropeY+3],[x+3,ropeY-1],[x+7,ropeY-1],[x+4,ropeY+3]],"#abc2dc66");
+  }
+}
+
+function resize() {
+  const density = Math.min(2, Math.max(1, window.devicePixelRatio * canvas.clientWidth/W));
+  bg.width = canvas.width = Math.round(W*density);
+  bg.height = canvas.height = Math.round(H*density);
+  stars.length=0;
+  sky.scale(bg.width/W,bg.height/H);
+  ctx.scale(canvas.width/W,canvas.height/H);
+  landscape();
+}
+
+function drawPlayer(y, t, protectedNow) {
+  ctx.save();
+  ctx.translate(anchorX,ropeY+y);
+  glow(ctx,0,0,57,"#52f7f994");
+  for (let j=0;j<3;j++) {
+    ctx.strokeStyle=["#78f6e1aa","#70dbff99","#f5ffff8c"][j];
+    ctx.lineWidth=2-j*.45;
+    ctx.beginPath();
+    for (let x=0;x<=105;x+=4) {
+      ctx.lineTo(-x, (j-1)*6 + Math.sin(x*.07+t*9+j)*x*.06);
+    }
+    ctx.stroke();
+  }
+  if (protectedNow) {
+    ctx.strokeStyle="#c6fff6";
+    ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.arc(0,0,29+Math.cos(t*13)*2,0,Math.PI*2);
+    ctx.stroke();
+  }
+  ctx.rotate(.1*Math.sin(5*t));
+  polygon(ctx,[[-15,-17],[20,0],[-7,0]],"#e8fffd");
+  polygon(ctx,[[-13,16],[20,0],[-7,0]],"#5dffe3");
+  polygon(ctx,[[-7,0],[-14,-5],[-12,6]],"#15a6bc");
+  polygon(ctx,[[-4,-5],[9,0],[-4,5]],"#08788d");
+  ctx.restore();
+}
+
+function drawObstacle([x,y,width,height]) {
+  const rx = width/2, ry = height/2;
+  if (rx<=0 || ry<=0 || x+anchorX+rx<0 || x+anchorX-rx>W) return;
+  ctx.save();
+  ctx.translate(anchorX+x,ropeY+y);
+  ctx.beginPath();
+  ctx.ellipse(0,0,rx,ry,0,0,Math.PI*2);
+  ctx.fillStyle="#ef4256ab";
+  ctx.shadowColor="#ff5634";
+  ctx.shadowBlur=14;
+  ctx.fill();
+  ctx.strokeStyle="#ffc091";
+  ctx.lineWidth=2;
+  ctx.stroke();
+  ctx.shadowBlur=0;
+  polygon(ctx,[[-rx*.84,0],[0,-ry*.7],[rx*.65,0],[0,ry*.7]],"#ff925d");
+  polygon(ctx,[[-rx*.76,0],[0,-ry*.37],[rx*.42,0],[0,ry*.37]],"#fff4c2");
+  ctx.restore();
+}
+
+function drawMeasured(measured, simulated) {
+  if (!Number.isFinite(measured)) return;
+  ctx.save();
+  ctx.translate(anchorX,ropeY+measured);
+  ctx.strokeStyle="#ffe3a3";
+  ctx.shadowColor="#151830";
+  ctx.shadowBlur=4;
+  ctx.lineWidth=Math.max(2,1.2*W/canvas.clientWidth);
+  if (Math.abs(measured-simulated)>2) {
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.lineTo(0,simulated-measured);
+    ctx.stroke();
+  }
+  ctx.lineWidth*=1.4;
+  ctx.setLineDash([8,5]);
+  ctx.beginPath();
+  ctx.arc(0,0,22,0,Math.PI*2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function draw(frame, phase=1) {
+  ctx.drawImage(bg,0,0,W,H);
+  const t=frame ? frame.elapsed : 0;
+  for (const [x,sy,phase] of stars) {
+    const r=2.3+Math.sin(t*2+phase);
+    ctx.fillStyle="#e0f8ff95";
+    ctx.fillRect(x-r,sy,r*2,.9);
+    ctx.fillRect(x,sy-r,.9,r*2);
+  }
+  if (!frame) return;
+  frame.obstacles.forEach(([x,oy,w,h],i)=>{
+    // A generated wave has fixed height and width. Recorded boxes have no stable identity.
+    const startX=previousX[i] ?? x;
+    drawObstacle([startX+(x-startX)*phase,oy,w,h]);
+  });
+  // Both positions in the reference view must describe the very same sample.
+  if (frame.source==="reference") {
+    drawMeasured(frame.measured_y,frame.player_y);
+    drawPlayer(frame.player_y,t,frame.invulnerable);
+  } else {
+    drawPlayer(previousY+(frame.player_y-previousY)*phase,t,frame.invulnerable);
+  }
+}
+
+const STEP=.12;
+let frame=null, paused=false, loading=false, failed=false, busy=false;
+let source="auto", mode="ai", speed=1, session=0;
+let firstReference=true, pulseTimer;
+const pending=[];
+let lastTick=performance.now(), budget=0, previousY=0, previousX=[], changedAt=0;
+const seedInput=$("#seed");
+
+function clock(seconds) {
+  const tenths=Math.floor(seconds*10+1e-5);
+  const pad=n=>String(n).padStart(2,"0");
+  return pad(Math.floor(tenths/600))+":"+pad(Math.floor(tenths/10)%60)+"."+tenths%10;
+}
+
+function selectButtons(field, active) {
+  for (const button of document.querySelectorAll("[data-"+field+"]")) {
+    button.setAttribute("aria-pressed", String(button.dataset[field]===String(active)));
+  }
+}
+
+function notice(message, detail="", repeat=false) {
+  $("#notice").hidden=!message;
+  $("#message").textContent=message;
+  $("#detail").textContent=detail;
+  $("#again").hidden=!repeat;
+}
+
+function controls() {
+  const stopped=loading || failed || !frame || frame.done;
+  $("#toggle").disabled=stopped;
+  $("#inspect").hidden=source!=="reference";
+  $("#step").disabled=$("#event").disabled=stopped || busy;
+  $("#toggle i").className=paused ? "play-icon" : "pause-icon";
+  $("#toggle span").textContent=paused ? "继续" : "暂停";
+  $(".keys").hidden=mode!=="manual";
+  $("#distribution").hidden=mode==="manual";
+  $('[data-mode="original"]').hidden=source!=="reference";
+  $("#notice").classList.toggle("paused",paused && !stopped);
+  for (const button of document.querySelectorAll("[data-key]")) button.disabled=stopped || paused;
+  selectButtons("mode",mode);
+  selectButtons("source",source);
+  selectButtons("speed",speed);
+  if (loading) notice("正在准备训练场");
+  else if (failed) return;
+  else if (frame.done && frame.source==="reference") {
+    notice("实录结束 · "+frame.run,
+      "有效片段 "+clock(frame.elapsed)+" · 实录受击提示 "+frame.flashes+" 次 · 模拟碰撞 "+frame.hits+" 次",true);
+  }
+  else if (frame.done) notice(frame.time_limit_reached ? "模拟计时已到上限" : "模拟练习结束",
+    "模拟生存 "+clock(frame.elapsed)+" · 碰撞 "+frame.hits+" 次 · 种子 "+frame.seed, true);
+  else if (paused) notice("已暂停","按空格继续");
+  else notice("");
+}
+
+function telemetry() {
+  if (!frame) return;
+  const reference=frame.source==="reference";
+  $("#elapsed").textContent=clock(frame.elapsed);
+  $("#goal").textContent=reference ? "/ "+clock(frame.duration) : "上限 "+clock(frame.duration).slice(0,-2);
+  $("#progress").style.width=100*frame.elapsed/frame.duration+"%";
+  $("#hits").textContent=frame.hits;
+  if (reference) {
+    $("#part").textContent=frame.segment+" / "+frame.segments;
+    $("#flashes").textContent=frame.flashes;
+    const visible=Number.isFinite(frame.measured_y);
+    const delta=visible ? Math.abs(frame.measured_y-frame.player_y).toFixed(1)+" px" : "无直接定位";
+    $("#compare").textContent="采样帧 "+frame.sample+" / "+frame.samples+" · 高度差 "+delta;
+    $(".measured").classList.toggle("missing",!visible);
+    $(".measured").textContent=visible ? "实录定位" : "实录定位缺失";
+  } else {
+    $("#remaining").textContent="剩余机会 "+frame.lives;
+    if ($("#lives").childElementCount!==frame.max_lives) {
+      $("#lives").replaceChildren(...Array.from({length:frame.max_lives},()=>document.createElement("i")));
+    }
+    Array.from($("#lives").children).forEach((gem,i)=>gem.classList.toggle("filled",i<frame.lives));
+  }
+  const ai=mode==="ai";
+  const original=mode==="original";
+  $("#model").textContent=ai ? frame.model : original ? "实录按键" : "手动练习";
+  $("#action").textContent=names[frame.action];
+  $("#context").textContent=ai ? (frame.probabilities ? "动作概率" : "当前动作") + " · 空格暂停 · R 重开"
+    : original ? "按原始时间复演按键 · 空格暂停" : "每次按键触发一次动作 · 空格暂停";
+  $("#distribution").setAttribute("aria-label",original ? "实录按键状态" : "模型动作概率");
+  Array.from($("#distribution").children).forEach((column,index)=>{
+    const chosen=frame.action===index;
+    const prob=ai ? frame.probabilities?.[index] : null;
+    column.querySelector("b").textContent=prob==null ? (chosen ? "当前" : "") : Math.round(prob*100)+"%";
+    column.querySelector("i").style.width=(prob ?? Number(chosen))*100+"%";
+    column.classList.toggle("chosen",chosen);
+  });
+}
+
+async function post(path, data) {
+  const response=await fetch(path,{method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(data),signal:AbortSignal.timeout(10000)});
+  const result=await response.json();
+  if (!response.ok || result.error) throw new Error(result.error || "本地服务暂时不可用");
+  return result;
+}
+
+function report(error) {
+  failed=true;
+  loading=false;
+  controls();
+  notice("训练已停止",error.message,true);
+  $("#again").textContent="重新连接";
+}
+
+async function reset(seed, nextSource=source) {
+  const request=++session;
+  paused=failed=busy=false;
+  pending.length=budget=0;
+  loading=true;
+  source=nextSource;
+  if (mode==="original" && source!=="reference") mode="ai";
+  controls();
+  try {
+    const start=await post("/reset",{seed,source});
+    if (request!==session) return;
+    frame=start;
+    loading=false;
+    source=frame.source;
+    if (source==="reference" && firstReference) {
+      mode="original";
+      firstReference=false;
+    }
+    seedInput.value=frame.seed;
+    const reference=$('[data-source="reference"]');
+    reference.disabled=!frame.reference_available;
+    reference.title=reference.disabled ? "尚未加载单局实录" : "按原局顺序复盘可控片段";
+    const recorded=$('[data-source="recorded"]');
+    recorded.disabled=!frame.recorded_available;
+    recorded.title=recorded.disabled ? "尚未加载轨迹数据" : "使用已保存的 185 轨迹重组场景";
+    $("#clock-label").textContent=source==="reference" ? "有效片段用时" : "模拟生存时间";
+    $(".hud").classList.toggle("reference",source==="reference");
+    $(".legend").hidden=source!=="reference";
+    $("#record-events").hidden=source!=="reference";
+    $("#run").textContent=frame.run ?? "";
+    clearTimeout(pulseTimer);
+    $("#flashes").classList.remove("pulse");
+    $("#remaining").textContent="实录片段";
+    $("#lives").hidden=source==="reference";
+    $("#part").hidden=source!=="reference";
+    const scope={
+      reference:"本局最长连续片段 "+frame.longest?.toFixed(2)+" 秒。每段从实录身位重新开始，缺失时段跳过。受击提示来自原局。",
+      recorded:"随机重组 185 轨迹，假设两名角色各能承受 3 次碰撞。",
+      procedural:"程序生成障碍，假设两名角色各能承受 3 次碰撞。"
+    };
+    $("#scope").textContent=scope[source]+" 碰撞判定尚未校准，离线用时不计入实机成绩。";
+    $("#again").textContent="同局重开";
+    previousY=frame.player_y;
+    previousX=[];
+    lastTick=changedAt=performance.now();
+    telemetry();
+    controls();
+    draw(frame);
+  } catch (error) {
+    if (request===session) report(error);
+  }
+}
+
+async function advance(steps, untilEvent=false) {
+  busy=true;
+  const request=session;
+  const action=mode==="ai" ? null : mode==="original" ? "original" : (pending.shift() ?? 0);
+  try {
+    const next=await post("/step",{id:frame.id,action,steps,until_event:untilEvent});
+    if (request!==session) return;
+    if (next.source==="reference" && (next.flash || next.flashes>frame.flashes)) {
+      $("#flashes").classList.add("pulse");
+      clearTimeout(pulseTimer);
+      pulseTimer=setTimeout(()=>$("#flashes").classList.remove("pulse"),420);
+    }
+    previousY=next.segment===frame.segment ? frame.player_y : next.player_y;
+    previousX=next.source==="procedural" ? next.obstacles.map(([,y,w])=>
+      frame.obstacles.find(old=>old[1]===y && old[2]===w)?.[0]) : [];
+    changedAt=performance.now();
+    frame=next;
+    telemetry();
+    if (frame.done || paused) draw(frame);
+    if (frame.done) controls();
+  } catch (error) {
+    if (request===session) report(error);
+  } finally {
+    if (request===session) {
+      busy=false;
+      if (paused) controls();
+    }
+  }
+}
+
+function tick(now) {
+  const dt=Math.min(.1,(now-lastTick)/1000);
+  lastTick=now;
+  if (!document.hidden && !loading && !failed && !paused && frame && !frame.done) {
+    budget=Math.min(10*STEP,budget+dt*speed);
+    const interval=frame.next_dt ?? STEP;
+    if (!busy && budget>=interval) {
+      const steps=source==="reference" || pending.length>1 ? 1 : Math.floor(budget/interval);
+      budget-=steps*interval;
+      advance(steps);
+    }
+    draw(frame,Math.max(0,Math.min(1,(now-changedAt)*speed/(STEP*1000))));
+  }
+  requestAnimationFrame(tick);
+}
+
+function toggle() {
+  if ($("#toggle").disabled) return;
+  paused=!paused;
+  pending.length=0;
+  if (paused) draw(frame);
+  controls();
+}
+
+function changeMode(nextMode) {
+  if (mode===nextMode) return;
+  mode=nextMode;
+  pending.length=0;
+  if (source==="reference" && mode!=="manual") {
+    reset(frame.seed,"reference");
+    return;
+  }
+  telemetry();
+  controls();
+}
+
+function move(key) {
+  if (!frame || paused || frame.done || failed || loading) return;
+  if (mode!=="manual") changeMode("manual");
+  // Preserve quick reversals without buffering a long sequence of stale inputs.
+  if (pending.length===2) pending.pop();
+  pending.push(key);
+  const button=document.querySelector('[data-key="'+key+'"]');
+  button.classList.add("active");
+  setTimeout(()=>button.classList.remove("active"),130);
+}
+
+$("#toggle").onclick=toggle;
+function inspect(untilEvent) {
+  if (loading || failed || !frame || frame.done || source!=="reference") return;
+  paused=true;
+  budget=pending.length=0;
+  if (!busy) advance(1,untilEvent);
+  controls();
+}
+$("#step").onclick=()=>inspect(false);
+$("#event").onclick=()=>inspect(true);
+$("#again").onclick=()=>reset(frame?.seed ?? Number(seedInput.value));
+$("#restart").onsubmit=event=>{
+  event.preventDefault();
+  reset(Number(seedInput.value));
+};
+$("#shuffle").onclick=()=>reset(Math.floor(Math.random()*1000000));
+for (const b of document.querySelectorAll("[data-source]")) {
+  b.onclick=()=>{ if (b.dataset.source!==source) reset(frame?.seed ?? 185,b.dataset.source); };
+}
+for (const b of document.querySelectorAll("[data-mode]")) b.onclick=()=>changeMode(b.dataset.mode);
+for (const b of document.querySelectorAll("[data-speed]")) {
+  b.onclick=()=>{
+    speed=Number(b.dataset.speed);
+    selectButtons("speed",speed);
+  };
+}
+for (const b of document.querySelectorAll("[data-key]")) {
+  b.onpointerdown=e=>{ if (e.button===0) move(Number(b.dataset.key)); };
+  b.onclick=e=>{ if (e.detail===0) move(Number(b.dataset.key)); };
+}
+window.addEventListener("keydown",event=>{
+  if (event.target===seedInput || event.altKey || event.ctrlKey || event.metaKey) return;
+  const keys={ArrowLeft:1,KeyA:1,ArrowRight:2,KeyD:2};
+  if (!(event.code in keys) && !["Space","KeyR"].includes(event.code)) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  if (event.code==="Space") toggle();
+  else if (event.code==="KeyR") reset(frame?.seed ?? 185);
+  else move(keys[event.code]);
+});
+window.addEventListener("resize",()=>{
+  resize();
+  draw(frame);
+});
+window.addEventListener("blur",()=>{ pending.length=0; });
+resize();
+draw(null);
+reset(184,"auto");
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

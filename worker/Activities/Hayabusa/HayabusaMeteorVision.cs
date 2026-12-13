@@ -19,7 +19,8 @@ internal sealed class HayabusaMeteorVision : IDisposable
     // Two consecutive measured displacements are required. No extrapolated observation is returned.
     public IReadOnlyList<HayabusaTrack> Update(FrameStamp frame, Mat image, bool rgba)
     {
-        if (last == frame) return confirmed;
+        if (last is { } seen && seen.Generation == frame.Generation && seen.CapturedAt == frame.CapturedAt)
+            return confirmed;
         double dt = last is { } prior && frame.Generation == prior.Generation
             ? Stopwatch.GetElapsedTime(prior.CapturedAt, frame.CapturedAt).TotalSeconds : 0;
         if (dt is <= 0 or > .18) previous.Clear();

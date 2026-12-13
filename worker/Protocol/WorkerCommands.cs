@@ -21,6 +21,7 @@ internal sealed class WorkerCommands : IDisposable
     }
 
     public CancellationToken Stopping => stopped.Token;
+    internal Action<JsonElement>? TrainingAction { get; set; }
 
     // Control has already paused its touch loop. Only this handoff can enable it.
     public void Activate(Action<string> handle)
@@ -104,7 +105,14 @@ internal sealed class WorkerCommands : IDisposable
             var root = json.RootElement;
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("command", out var command) &&
                 command.ValueKind == JsonValueKind.String)
+            {
+                if (command.GetString() == "hayabusa_action" && active is not null && TrainingAction is { } receive)
+                {
+                    receive(root);
+                    return null;
+                }
                 return command.GetString();
+            }
             publish("command_error", "命令需要字符串 command 字段。");
         }
         catch (JsonException) { publish("command_error", "无效的 JSON 命令。"); }

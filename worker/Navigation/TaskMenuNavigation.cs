@@ -36,11 +36,16 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private (BountyInvitation Invite, Task<bool> Pressed, long At)? accepting;
     private GameScene previous;
     private long nextTap;
+    private Task<bool>? returnPress;
+    private const string Arrived = "已确认到达";
+    private string returnOutcome = "未尝试返回";
     private readonly BountySquadMemory rememberedSquad = squadMemory ?? new();
     private BountySquadSelection? squadSelection;
     public BountyInvitation? AcceptedInvite { get; private set; }
     public bool HasIncomingInvitation => reject.HasValue || accepting is not null;
     public bool AwaitingKnownPage => back is null && screen.Scene is GameScene.Unknown or GameScene.Battle;
+    public string EntryDiagnostic => $"页面={screen.Scene}，可验证退出={(back.HasValue ? "有" : "无")}，邀请={(HasIncomingInvitation ? "有" : "无")}";
+    public string ReturnDiagnostic => returnOutcome;
     public bool HasEnteredGame => chatPanel || reject.HasValue || screen.Scene is not (GameScene.Unknown or GameScene.Login or GameScene.NetworkError);
     public bool AtTaskMenu => screen.Is(GameScene.Home) || back.HasValue &&
         screen.Scene is not (GameScene.Unknown or GameScene.Battle or GameScene.Login or GameScene.NetworkError);
@@ -111,6 +116,8 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     {
         GameScreenReader.CopyUpright(pixels, rgba);
         familyAbyss = false;
+        back = null;
+        chatPanel = false;
         bool hall = reader.ReadHall(rgba);
         reject = reader.DeclineTeamInvitation();
         if (reject is not null)
@@ -133,10 +140,25 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             back = screen.Back;
             return;
         }
+        if (WeekendVision.ReadRaceRecoveryExit(rgba) is { } raceExit)
+        {
+            screen = new(frame, GameScene.Settlement, Back: raceExit);
+            back = raceExit;
+            return;
+        }
         if (reader.ReadBrawlRecoveryExit(rgba) is { } brawlExit)
         {
             screen = new(frame, GameScene.WeekendBrawlRecovery, Back: brawlExit);
             back = brawlExit;
+            return;
+        }
+        // Matching keeps the lobby header. Require the idle start button and the back arrow.
+        if (WeekendVision.HasOldRaceLobby(rgba) &&
+            WeekendVision.Share(rgba, new(51, 43, 30, 6), static p => WeekendVision.Minimum(p) > 210) > .85 &&
+            WeekendVision.Share(rgba, new(44, 26, 45, 40), static p => WeekendVision.Minimum(p) > 210) is > .2 and < .4)
+        {
+            screen = new(frame, GameScene.WeekendRaceLobby, Back: new(65, 45));
+            back = screen.Back;
             return;
         }
         if (reader.ReadFamilyBossPage(frame) is { } boss)
@@ -201,6 +223,18 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
                 back = exit;
                 return;
             }
+        }
+        // Use the same page evidence as the task itself, before the cross-activity scan/OCR.
+        if (reader.ReadDailyMenuExit(frame) is { } dailyExit)
+        {
+            screen = dailyExit;
+            back = dailyExit.Back;
+            return;
+        }
+        if (reader.IsLoginHome(allowDailyVariant: true))
+        {
+            screen = new(frame, GameScene.Home);
+            return;
         }
         var bounty = BountyReturnPage(frame);
         var family = bounty.HasValue ? null : reader.ReadFamilyPrayer(frame) ?? reader.ReadFamilyCourtyard(frame, rgba, rgba: true);
@@ -286,7 +320,8 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         bool workshopDetail = WeekendVision.Share(rgba, new(711, 7, 28, 47),
                 static p => p.Item2 > p.Item1 + 55 && p.Item1 > p.Item0 + 30, step: 2) > .85 &&
             WeekendVision.Share(rgba, new(1154, 653, 40, 21), BattlePassPage.IsGold, step: 2) > .75;
-        if (ocr is null || !workshopDetail && (
+        bool squadPrompt = BountySquadSelection.MightBeEquipPrompt(rgba);
+        if (ocr is null || !squadPrompt && !workshopDetail && (
             WeekendVision.Share(rgba, new(44, 39, 34, 24), static p => WeekendVision.Minimum(p) > 200) < .4 ||
             WeekendVision.Share(rgba, new(27, 20, 81, 65), static p => WeekendVision.Maximum(p) < 80) < .35))
         {
@@ -294,9 +329,9 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             titleRequest = null;
             return null;
         }
-        using var crop = new Mat(rgba, new Rect(0, 0, FrameLoop.Width, workshopDetail ? FrameLoop.Height : 120));
+        using var crop = new Mat(rgba, new Rect(0, 0, FrameLoop.Width, workshopDetail ? FrameLoop.Height : squadPrompt ? 575 : 120));
         Cv2.CvtColor(crop, menuTitle, ColorConversionCodes.RGBA2BGRA);
-        if (knownTitle is { } known && OcrLabels.SameGlyphs(titleEvidence, menuTitle, known.Glyphs, 5))
+        if (!squadPrompt && knownTitle is { } known && OcrLabels.SameGlyphs(titleEvidence, menuTitle, known.Glyphs, 5))
             return new(frame, known.Scene, Back: known.Back);
         knownTitle = null;
         var result = ocr.TakeConfirmed(frame, candidate => candidate.Frame == titleRequest && candidate.Region == "navigation-menu-title");
@@ -304,21 +339,26 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         {
             titleRequest = null;
             if (result.Error is { } error) throw new InvalidOperationException("任务导航标题识别失败。", error);
+            if (squadPrompt)
+            {
+                if (OcrLabels.FindStable(result.Words, titleEvidence, menuTitle,
+                        BountySquadSelection.EquipQuestionPattern, BountySquadSelection.EquipQuestion) is not null &&
+                    OcrLabels.FindStable(result.Words, titleEvidence, menuTitle,
+                        "^取消$", BountySquadSelection.EquipCancelLabel) is not null)
+                    return new(frame, GameScene.SquadDeployment, Back: new(470, 530));
+                return null;
+            }
             Rect title = new(100, 10, 280, 85);
             if (workshopDetail && OcrLabels.FindStable(result.Words, titleEvidence, menuTitle,
                     "地图通关率", new(1025, 408, 226, 62)) is not null &&
                 OcrLabels.FindStable(result.Words, titleEvidence, menuTitle,
                     "单人挑战", new(1070, 645, 198, 74)) is not null)
                 return Page("创意工坊", title, GameScene.CreativeWorkshop, new(660, 600));
-            return Page("深[渊淵]冒[险險]", title, GameScene.AbyssAdventure, new(52, 56)) ??
-                Page("深[渊淵]挑战", title, GameScene.FamilyAbyssChallenge, new(47, 45)) ??
+            return Page("深[渊淵]挑战", title, GameScene.FamilyAbyssChallenge, new(47, 45)) ??
                 Page("创意工坊", title, GameScene.CreativeWorkshop, new(57, 45)) ??
                 (OcrLabels.Find(result.Words, "活动商店", new(1150, 62, 130, 54)).Any()
                     ? Page("讨[伐代]鬼族", new(82, 4, 361, 103), GameScene.OniActivity, new(55, 52)) : null) ??
-                Page("通[灵靈][兽獸]", title, GameScene.PetPatrol, new(65, 50)) ??
-                Page("今日已[获獲]得", new(790, 15, 165, 55), GameScene.PetPatrol, new(65, 50)) ??
-                (WeekendVision.Share(rgba, new(425, 95, 790, 14), static p => WeekendVision.Minimum(p) > 225) > .9
-                    ? Page(LandladyQuiz.PageTitle + "|[板极版]娘答", new(90, 0, 340, 105), GameScene.LandladyQuiz, new(60, 50)) : null) ??
+
                 Page(ArenaRewards.Landlady, new(990, 58, 175, 58), GameScene.DuelArena, new(60, 50));
 
             GameScreen? Page(string label, Rect area, GameScene scene, ScreenPoint button)
@@ -347,6 +387,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         AcceptedInvite = null;
         if (screen.Frame != frame)
             return true;
+        if (returnOutcome == Arrived) returnOutcome = "未尝试返回";
         long now = Qpc.Now;
         if (destination == TaskMenuDestination.FamilyAbyss && reject.HasValue) return false;
         if (HandleIncoming(frame, touch)) return AcceptedInvite is null;
@@ -374,18 +415,38 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         {
             nextTap = 0;
             previous = GameScene.Unknown;
+            returnPress = null;
+            returnOutcome = Arrived;
             return false;
+        }
+        if (returnPress is { IsCompleted: true } completed)
+        {
+            returnOutcome = completed.IsCompletedSuccessfully && completed.Result
+                ? "返回已按下，尚未确认离开" : "返回未执行";
+            returnPress = null;
         }
         if (back is not { } button)
             return true;
         if (previous != screen.Scene)
         {
             previous = screen.Scene;
+            returnPress = null;
+            returnOutcome = "已定位返回，等待新帧";
+            nextTap = 0;
             touch.ChangeScene(frame);
             return true;
         }
-        if (now >= nextTap && screen.TapAt(button, touch, holdMs: 65))
+        if (now < nextTap || returnPress is not null)
+            return true;
+        var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (screen.TapAt(button, touch, holdMs: 65, pressed: receipt))
+        {
+            returnPress = receipt.Task;
+            returnOutcome = "返回已排队";
             nextTap = now + Qpc.Milliseconds(750);
+        }
+        else
+            returnOutcome = $"返回未入队，帧龄={(Qpc.Now - frame.CapturedAt) * 1000 / System.Diagnostics.Stopwatch.Frequency}ms";
         return true;
     }
 

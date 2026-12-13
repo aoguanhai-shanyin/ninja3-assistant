@@ -14,6 +14,9 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
     BountySquadMemory? memory = null, string activity = "悬赏", bool fromHome = false) : IDisposable
 {
     private enum Stage { Open, List, Preview, Equip, Return }
+    internal static readonly Rect EquipQuestion = new(200, 330, 900, 85);
+    internal static readonly Rect EquipCancelLabel = new(350, 490, 230, 80);
+    internal const string EquipQuestionPattern = "是否将.{1,40}装备为当前方案";
     private static readonly Rect Grid = new(280, 162, 712, 347);
     private readonly BountySquadMemory remembered = memory ?? new();
     private readonly Mat current = new(), evidence = new();
@@ -24,6 +27,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
     private string? name;
     private Task<bool>? equipConfirmation;
     private int revealAttempts;
+    private bool setupVisible;
     public bool Enabled => squad != 0;
     public bool Active { get; private set; }
     public bool Confirmed => remembered.Squad == squad;
@@ -33,6 +37,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
     {
         if (!Enabled || Confirmed && !Active) return;
         frame = stamp;
+        setupVisible = IsSetup(rgba);
         Cv2.CvtColor(rgba, current, ColorConversionCodes.RGBA2BGRA);
     }
 
@@ -73,7 +78,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         }
         long now = Qpc.Now;
         if (now - started > Qpc.Milliseconds(45_000))
-            throw new InvalidOperationException($"未确认{activity}小队 {squad} 已启用，保留任务进度稍后重试。");
+            throw new InvalidOperationException($"未确认{activity}小队 {squad} 已启用（阶段 {stage}，小队页 {setupVisible}，方案列表 {ListVisible}）。");
         if (now < nextAction) return true;
         if (stage == Stage.Return)
         {
@@ -93,6 +98,13 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         if (ListVisible)
         {
             ChooseFromList();
+            return true;
+        }
+        // The setup page can omit 默认模式选择. Once the fixed controls confirm the
+        // page, use the same evidence as orphan-page recovery instead of waiting for OCR.
+        if (setupVisible && stage is Stage.Open or Stage.List)
+        {
+            if (Tap(new(360, 680))) stage = Stage.List;
             return true;
         }
         var result = ocr.TakeConfirmed(frame, item => item.Frame == request && item.Region == "bounty-squad");
@@ -124,12 +136,12 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
             if (Find("小队搭配", new(80, 0, 280, 83)) is not null &&
                 Find("当前方案[:：]?0/", new(0, 590, 280, 54)) is not null)
                 throw Missing();
-            bool page = !list && Find("默认模式选择", new(880, 10, 185, 70)) is not null &&
-                Find("方案列表", new(275, 640, 200, 80)) is not null;
+            bool page = !list && (setupVisible || Find("默认模式选择", new(880, 10, 185, 70)) is not null &&
+                Find("方案列表", new(275, 640, 200, 80)) is not null);
             if (list) return;
             // A modal takes precedence over the still-visible page behind it.
-            if (stage == Stage.Equip && Find("是否将.{1,40}装备为当前方案", new(200, 330, 900, 85)) is { } question &&
-                Find("取消", new(350, 490, 230, 80)) is not null)
+            if (stage == Stage.Equip && Find(EquipQuestionPattern, EquipQuestion) is { } question &&
+                Find("^取消$", EquipCancelLabel) is not null)
             {
                 name = question.Text[3..^7];
                 if (Find("确定", new(700, 490, 230, 80)) is not null)
@@ -225,23 +237,45 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
 
     // The dimmed setup behind an equip prompt no longer matches the setup controls.
     // While selection owns this screen, leave its prompt to the existing OCR checks.
-    internal static bool ActiveOverlay(Mat rgba) =>
-        RecoveryPoint(rgba) is not null ||
+    internal static bool ActiveOverlay(Mat rgba) => RecoveryPoint(rgba) is not null || HasPromptBorders(rgba);
+
+    private static bool HasPromptBorders(Mat rgba) =>
         WeekendVision.Share(rgba, new(250, 249, 815, 3),
             static p => WeekendVision.Minimum(p) > 225) >= .9 &&
         WeekendVision.Share(rgba, new(250, 464, 815, 3),
             static p => WeekendVision.Minimum(p) > 225) >= .9;
 
+    // This visual gate requests OCR only. Other confirmations may share the
+    // borders/buttons; recovery must verify the equip question and Cancel.
+    internal static bool MightBeEquipPrompt(Mat rgba) =>
+        Blue(rgba, 490, 512, rgba: true) && Gold(rgba, 778, 512, rgba: true) &&
+        HasPromptBorders(rgba);
+
     internal static ScreenPoint? RecoveryPoint(Mat rgba)
     {
         if (IsList(rgba, rgba: true)) return new(457, 612);
+        return IsSetup(rgba) ? new(45, 35) : null;
+    }
+
+    private static bool IsSetup(Mat rgba)
+    {
+        // Both layouts share this footer and back arrow. The old layout has a
+        // mode selector above the cards; the alternate layout has the edit
+        // button alongside the list/apply buttons, but no mode selector.
         if (!Blue(rgba, 330, 668, rgba: true) || !Gold(rgba, 1135, 662, rgba: true) ||
-            WeekendVision.Share(rgba, new(1059, 18, 165, 6),
-                static p => p.Item2 > 145 && p.Item2 > p.Item0 + 50) < .35 ||
-            WeekendVision.Share(rgba, new(24, 20, 44, 35),
-                static p => WeekendVision.Minimum(p) > 200) < .25)
-            return null;
-        return new(45, 35);
+            White(new(24, 20, 44, 35)) < .25)
+            return false;
+
+        return WeekendVision.Share(rgba, new(1059, 18, 165, 6),
+                   static p => p.Item2 > 145 && p.Item2 > p.Item0 + 50) >= .35 ||
+            White(new(103, 8, 199, 48)) is >= .12 and <= .40 &&
+            WeekendVision.Share(rgba, new(804, 656, 162, 39),
+                static p => p.Item2 > 160 && p.Item1 > p.Item0 + 30 && p.Item2 > p.Item1 + 25) >= .55 &&
+            WeekendVision.Share(rgba, new(1037, 653, 200, 39),
+                static p => p.Item0 > 222 && p.Item1 > 155 && p.Item2 < 145) >= .60;
+
+        double White(Rect area) => WeekendVision.Share(rgba, area,
+            static p => WeekendVision.Minimum(p) > 200);
     }
 
     private static bool Gold(Mat image, int x, int y, bool rgba)

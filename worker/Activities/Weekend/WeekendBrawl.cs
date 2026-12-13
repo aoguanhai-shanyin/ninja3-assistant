@@ -626,32 +626,10 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         return BattleNinjutsuReader.IsSealed(rgba, point) ? null : point;
     }
 
-    internal static ulong? CardReady(Mat frame, int slot)
-    {
-        // The current brawl uses a black charge badge below and right of a usable card.
-        // A cooldown digit is centered in the card. It has no such badge.
-        var (x, y) = CardPosition(slot);
-        int bx = x + 34, by = y + 34;
-        int border = 0;
-        foreach (var (dx, dy) in BadgeBorder)
-            if (WeekendVision.Maximum(frame.At<Vec4b>(by + dy, bx + dx)) < 75) border++;
-        if (border >= 6 && WeekendVision.Share(frame, new(x - 22, y - 25, 44, 38),
-                static p => WeekendVision.Maximum(p) >= 110 && WeekendVision.Maximum(p) - WeekendVision.Minimum(p) >= 45,
-                step: 3) >= .17)
-        {
-            ulong glyph = 0;
-            for (int i = 0; i < 64; i++)
-                if (WeekendVision.Minimum(frame.At<Vec4b>(by + i / 8 * 2 - 8, bx + i % 8 * 2 - 8)) >= 182)
-                    glyph |= 1UL << i;
-            if (BitOperations.PopCount(glyph) is >= 4 and <= 37) return glyph;
-        }
-        return null;
-    }
+    internal static ulong? CardReady(Mat frame, int slot) =>
+        BattleCardBelt.ReadCharge(frame, CardPosition(slot));
 
     private static ScreenPoint CardPosition(int slot) => new(522 + slot % 3 * 112, 568 + slot / 3 * 50);
-
-    private static readonly (int X, int Y)[] BadgeBorder =
-        [(-12, 0), (12, 0), (0, -12), (0, 12), (-8, -8), (8, -8), (-8, 8), (8, 8)];
 
     public void Dispose()
     {

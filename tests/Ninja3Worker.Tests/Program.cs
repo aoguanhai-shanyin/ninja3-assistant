@@ -96,7 +96,7 @@ internal static class TestProgram
                     Emit("verification", await SimulationReplay.VerifyFree(Required("--before"), Required("--after"), assets, kind));
                     break;
                 case "verify-limited":
-                    Emit("verification", await SimulationReplay.VerifyLimited(Required("--ten-day"), Required("--anniversary"), assets));
+                    Emit("verification", await SimulationReplay.VerifyLimited(Required("--claimable"), Required("--reward"), Required("--claimed"), assets));
                     break;
                 case "verify-house":
                     Emit("verification", await SimulationReplay.VerifyHouse(Required("--before"), Required("--prompt"), Required("--after"), assets));

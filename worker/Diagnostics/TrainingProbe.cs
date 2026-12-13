@@ -3,7 +3,8 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> report,
-    Action<object>? combatReport = null, bool stopAtSetup = false, IFramePolicy? battlePolicy = null) : ITrainingProbe
+    Action<object>? combatReport = null, bool stopAtSetup = false, IFramePolicy? battlePolicy = null)
+    : ITrainingProbe, IHighestTrainingSettings
 {
     public static ITrainingProbe Create(string assets, OcrQueue ocr, Action<string> report,
         Action<object>? combatReport, bool stopAtSetup, IFramePolicy? battlePolicy) =>
@@ -19,6 +20,7 @@ internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> 
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
     private readonly Mat evidence = new();
+    private HayabusaTrialView? priorRound;
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private GameScreen screen;
     private BountyBattleScreen combat;
@@ -31,8 +33,14 @@ internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> 
     private int acceptedGround;
     private int hallMoves;
     private bool stopped;
+    private enum SettingsStep { NeedCard, Opening, Confirming, Closing, Verified }
+    private Action<string>? settingsProof;
+    private SettingsStep settingsStep;
+    private long settingsOpened;
+    private bool? settingsPanel;
 
     public Task Completion => completion.Task;
+    public void RequireHighestSettings(Action<string> evidence) => settingsProof = evidence;
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         if (entered != 0)
@@ -47,13 +55,23 @@ internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> 
             return;
         }
         GameScreenReader.CopyUpright(pixels, rgba);
+        if (settingsProof is not null)
+        {
+            settingsPanel = ReadHighestSettings(rgba);
+            if (settingsPanel.HasValue)
+            {
+                screen = new(frame, GameScene.TrainingSetup);
+                return;
+            }
+        }
         if (reader.ReadHall(rgba))
         {
             screen = new(frame, GameScene.Hall);
             return;
         }
         screen = reader.ReadUpright(frame, rgba);
-        if (reader.LeavePracticeResult(rgba) is { } back)
+        var exit = battlePolicy is null ? reader.LeavePracticeResult(rgba) : GameScreenReader.PracticeResultExit(rgba);
+        if (exit is { } back && (battlePolicy is null || (priorRound ??= new(assets)).Settlement(rgba).HasValue))
         {
             screen = new(frame, GameScene.Settlement, Back: back);
             return;
@@ -132,6 +150,46 @@ internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> 
             }
             return;
         }
+        if (settingsProof is not null)
+        {
+            if (settingsStep is SettingsStep.Opening or SettingsStep.Confirming or SettingsStep.Closing &&
+                now - settingsOpened > Qpc.Milliseconds(10_000))
+            {
+                completion.TrySetException(new InvalidOperationException("未能打开并确认训练所关卡参数面板。"));
+                return;
+            }
+            if (settingsPanel is { } highest)
+            {
+                if (now < nextAction) return;
+                if (settingsStep is SettingsStep.NeedCard or SettingsStep.Verified)
+                {
+                    // An already-open panel has no confirmed SS+ card behind it yet.
+                    settingsStep = SettingsStep.NeedCard;
+                    Tap(new(1065, 98));
+                    return;
+                }
+                if (settingsStep == SettingsStep.Opening || !highest)
+                {
+                    using var picture = rgba.CvtColor(ColorConversionCodes.RGBA2BGR);
+                    Cv2.ImEncode(".png", picture, out byte[] png);
+                    settingsProof(Convert.ToBase64String(png));
+                    if (!highest)
+                    {
+                        completion.TrySetException(new InvalidOperationException("关卡参数不符合攻击 140%、生命 300%、双倍时间和 SS+ 六星，已终止本局。"));
+                        return;
+                    }
+                    settingsStep = SettingsStep.Confirming;
+                }
+                if (Tap(new(640, 630))) settingsStep = SettingsStep.Closing;
+                return;
+            }
+            if (settingsStep is SettingsStep.Opening or SettingsStep.Confirming) return;
+            if (settingsStep == SettingsStep.Closing)
+            {
+                settingsStep = SettingsStep.Verified;
+                request = null;
+            }
+        }
         if (previous != screen.Scene)
         {
             previous = screen.Scene;
@@ -174,14 +232,24 @@ internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> 
             if (screen.Is(GameScene.Settlement) &&
                 Find("隼白之(?:影)?", new(300, 295, 140, 51)) is not null &&
                 Find("再来一次", new(725, 653, 165, 56)) is not null &&
-                GoldButton(new(421, 653, 147, 49)) >= .7 && Tap(new(495, 679), 1400))
+                GoldButton(rgba, new(421, 653, 147, 49)) >= .7 && Tap(new(495, 679), 1400))
                 return;
             if (screen.Is(GameScene.TrainingSetup) &&
-                Find("隼白之(?:影)?", new(0, 175, 450, 63)) is { } title &&
-                TrainingStart(title.Bounds.X + 10) is { } practice && Tap(practice))
+                FindHayabusaTraining(result.Words, evidence, bgra, rgba) is { } practice)
             {
-                entered = now;
-                report("training-entered");
+                if (settingsProof is not null && settingsStep == SettingsStep.NeedCard)
+                {
+                    if (Tap(new(1205, 48)))
+                    {
+                        settingsOpened = now;
+                        settingsStep = SettingsStep.Opening;
+                    }
+                }
+                else if ((settingsProof is null || settingsStep == SettingsStep.Verified) && Tap(practice))
+                {
+                    entered = now;
+                    report("training-entered");
+                }
                 return;
             }
             if (screen.Is(GameScene.BountyOrders) &&
@@ -231,24 +299,49 @@ internal sealed class TrainingProbe(string assets, OcrQueue ocr, Action<string> 
             nextAction = now + Qpc.Milliseconds(delay);
             return true;
         }
-
-        ScreenPoint? TrainingStart(int x)
-        {
-            if (x < 75)
-                return null;
-            var button = new Rect(x - 62, 484, 124, 38);
-            double gold = GoldButton(button);
-            double dark = WeekendVision.Share(rgba, new(x - 47, 489, 94, 26), static p =>
-                p.Item0 < 158 && p.Item1 < 115 && p.Item2 < 70);
-            return gold >= .6 && dark is >= .08 and <= .4 ? new(x, 503) : null;
-        }
-
-        double GoldButton(Rect bounds) => WeekendVision.Share(rgba, bounds, static p =>
-            p.Item0 >= 215 && p.Item1 >= 145 && p.Item2 <= 175 && p.Item0 - p.Item2 >= 60);
     }
+
+    internal static ScreenPoint? FindHayabusaTraining(OcrQueue.Word[] words, Mat evidence, Mat current, Mat rgba)
+    {
+        var titles = OcrLabels.Find(words, @"(?<![A-Z+])SS\+级隼白之影", new(0, 175, rgba.Width, 50));
+        if (titles.Length != 1)
+            return null;
+        var title = titles[0];
+        int x = title.Center.X;
+        // A fully visible card is 248 px wide. OCR can concatenate words from adjacent cards.
+        if (title.Bounds.Width > 248 || x < 62 || x + 62 > rgba.Width ||
+            !OcrLabels.SameGlyphs(evidence, current, title.Bounds, dark: true))
+            return null;
+        double gold = GoldButton(rgba, new(x - 62, 484, 124, 38));
+        double dark = WeekendVision.Share(rgba, new(x - 47, 489, 94, 26), static p =>
+            p.Item0 < 158 && p.Item1 < 115 && p.Item2 < 70);
+        return gold >= .6 && dark is >= .08 and <= .4 ? new(x, 503) : null;
+    }
+
+    internal static bool? ReadHighestSettings(Mat rgba)
+    {
+        // Fixed header ink, both upper strokes of its white X, and the gold confirmation button.
+        if (WeekendVision.Share(rgba, new(560, 119, 164, 30), static p =>
+                p.Item0 is > 85 and < 150 && p.Item1 < 88 && p.Item2 < 55, 2) < .20 ||
+            GoldButton(rgba, new(595, 610, 90, 40)) < .60 ||
+            !White(new(1041, 76, 10, 10)) || !White(new(1077, 79, 10, 10)))
+            return null;
+        return Selected(588, 283) && Selected(588, 443) && Selected(367, 552) && Selected(584, 552);
+
+        bool White(Rect area) => WeekendVision.Share(rgba, area, static p =>
+            p.Item0 > 235 && p.Item1 > 235 && p.Item2 > 235) >= .55;
+        bool Selected(int x, int y) =>
+            WeekendVision.Share(rgba, new(x - 2, y - 2, 5, 5), static p =>
+                p.Item0 is > 160 and < 210 && p.Item1 < 112 && p.Item2 < 45) >= .75 &&
+            GoldButton(rgba, new(x + 20, y - 15, 126, 30)) >= .6;
+    }
+
+    private static double GoldButton(Mat rgba, Rect bounds) => WeekendVision.Share(rgba, bounds, static p =>
+        p.Item0 >= 215 && p.Item1 >= 145 && p.Item2 <= 175 && p.Item0 - p.Item2 >= 60);
 
     public void Dispose()
     {
+        priorRound?.Dispose();
         evidence.Dispose();
         bgra.Dispose();
         rgba.Dispose();

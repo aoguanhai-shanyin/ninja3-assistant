@@ -15,12 +15,14 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
     private readonly HayabusaBoards boards = new(assets);
     private readonly HayabusaBoardDodge dodge = new();
     private readonly HayabusaFanCrossing fanCrossing = new();
+    private readonly HayabusaAimedShuriken aimedShuriken = new();
     private readonly HayabusaMeteorVision meteor = new();
     private readonly HayabusaFrameMotion motion = new();
     private int confirmedFrames;
     private readonly HayabusaTracks tracker = new();
     private long generation;
-    private FrameStamp? previous;
+    private long? lastPlayerImage;
+    private double playerInterval;
     private (double X, double Y)? lastPlayer;
     private double vx;
     private double vy;
@@ -31,7 +33,12 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
     private long lastJump;
     private long ropeMismatchSince, lastRopeRecovery;
     private (int Height, long SeenAt)? lastRope;
-    private readonly HayabusaWeapons weapons = new();
+    private readonly HayabusaWeapons weapons = new(readTrainingCountdown: true);
+    internal bool RetryUnspentWeapons { set => weapons.RetryUnspent = value; }
+    internal bool IsWeaponRetry(ScreenPoint point) => weapons.RetryOffer == point;
+    private long lastThreat;
+    private Task<bool>? emergencyPress;
+    internal ScreenPoint? EmergencyWeapon { get; private set; }
     public HayabusaBoard? Formation { get; private set; }
     public RopePosition? PlayerPosition { get; private set; }
     public double? PlayerVerticalVelocity { get; private set; }
@@ -39,8 +46,9 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
     public int? RopeHeight(FrameStamp frame) => lastRope is { } seen && seen.SeenAt == frame.CapturedAt ? seen.Height : null;
 
     public HayabusaAdvice Evaluate(GameScreen screen, Mat image, bool rgba, bool bossHud,
-        ScreenPoint? firstWeapon = null, bool rightUp = false)
+        ScreenPoint? firstWeapon = null, bool rightUp = false, bool reserveWeapons = false, Mat? learnedPolicyGray = null)
     {
+        EmergencyWeapon = null;
         PlayerPosition = null;
         PlayerVerticalVelocity = null;
         FlashResponse = null;
@@ -59,16 +67,17 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
             Formation = null;
             return default;
         }
-        var fallingFire = meteor.Update(stamp, image, rgba);
-        ScreenPoint? weapon = bossHud ? weapons.Observe(image, firstWeapon, stamp.CapturedAt) : null;
         bool moving = motion.Observe(image, stamp.CapturedAt);
+        var fallingFire = learnedPolicyGray is null ? meteor.Update(stamp with { CapturedAt = motion.ChangedAt }, image, rgba) : null;
+        ScreenPoint? weapon = bossHud ? weapons.Observe(image, firstWeapon, stamp.CapturedAt) : null;
         confirmedFrames = moving && bossHud ? Math.Min(3, confirmedFrames + 1) : 0;
-        Cv2.CvtColor(image, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
-        int? ropeHeight = FindRope(gray);
+        if (learnedPolicyGray is null) Cv2.CvtColor(image, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
+        var frameGray = learnedPolicyGray ?? gray;
+        int? ropeHeight = FindRope(frameGray);
         if (!ropeHeight.HasValue && lastRope is { } seen &&
             stamp.CapturedAt > seen.SeenAt &&
             stamp.CapturedAt - seen.SeenAt <= Qpc.Milliseconds(180))
-            ropeHeight = FindDimRopeNear(gray, seen.Height);
+            ropeHeight = FindDimRopeNear(frameGray, seen.Height);
         if (ropeHeight is not { } rope)
         {
             dodge.Suspend(stamp.CapturedAt);
@@ -85,37 +94,37 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
         Formation = boards.Read(stamp, rope, visible);
         // Attack tracks have their own timestamps. A missing player or touch HUD
         // must not make previously measured projectiles look stationary again.
-        var tracks = tracker.Update(visible, stamp.CapturedAt);
+        var tracks = tracker.Update(visible, stamp.CapturedAt, motion.ChangedAt);
         if (!bossHud || screen.Player is not { } body)
         {
-            if (lastPlayer is { } recent)
+            if (learnedPolicyGray is null && lastPlayer is { } recent)
                 fanCrossing.Read(new(recent.X, rope, rope, false, false), visible, stamp.CapturedAt);
             dodge.Suspend(stamp.CapturedAt);
             ResetPlayerMotion();
             return default;
         }
-        double dt = previous is { } reference && reference.Generation == stamp.Generation
-            ? Stopwatch.GetElapsedTime(reference.CapturedAt, stamp.CapturedAt).TotalSeconds : 0;
-        if (dt is <= 0 or > .35)
-        {
-            ResetPlayerMotion();
-            dt = 0;
-        }
         double x = (body.Left + body.Right) / 2, y = (body.Top + body.Bottom) / 2;
         double height = y - rope;
-        if (lastPlayer is { } position)
+        if (lastPlayerImage != motion.ChangedAt)
         {
-            vx = Math.Clamp((x - position.X) / dt, -250, 250);
-            // Arena camera movement shifts both the sprite and the rope.
-            vy = Math.Clamp((height - position.Y) / dt, -1000, 1000);
+            playerInterval = lastPlayerImage is { } prior
+                ? Stopwatch.GetElapsedTime(prior, motion.ChangedAt).TotalSeconds : 0;
+            if (playerInterval is <= 0 or > .35) ResetPlayerMotion();
+            if (lastPlayer is { } position)
+            {
+                vx = Math.Clamp((x - position.X) / playerInterval, -250, 250);
+                // Arena camera movement shifts both the sprite and the rope.
+                vy = Math.Clamp((height - position.Y) / playerInterval, -1000, 1000);
+            }
+            lastPlayer = (x, height);
+            lastPlayerImage = motion.ChangedAt;
         }
-        lastPlayer = (x, height);
-        previous = stamp;
         bool below = y > rope;
         // The button changes before the sprite crosses the rope. Wait for agreement
         // so a proposed Jump cannot send the same physical button as an early FlipUp.
         if (confirmedFrames < 3 || Math.Abs(y - rope) < 10 || rightUp != below)
         {
+            if (learnedPolicyGray is not null) return default;
             fanCrossing.Read(new(x, y, rope, false, false), visible, stamp.CapturedAt);
             dodge.Suspend(stamp.CapturedAt);
             groundedSince = 0;
@@ -130,25 +139,38 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
             return default;
         }
         ropeMismatchSince = 0;
-        bool airborne = !below && (rope - y > 85 || dt <= .2 && Math.Abs(vy * dt) >= 5 && Math.Abs(vy) > 120);
-        bool grounded = !airborne && rope - y is >= 10 and <= 55;
+        bool airborne = !below && (rope - y > 85 || playerInterval <= .2 && Math.Abs(vy * playerInterval) >= 5 && Math.Abs(vy) > 120);
+        bool grounded = !airborne && StandingOnRope(body, rope);
         long now = stamp.CapturedAt;
         if (!grounded) groundedSince = 0;
         else if (groundedSince == 0) groundedSince = now;
         if (below || groundedSince != 0 && now - groundedSince >= Qpc.Milliseconds(60) && now - lastJump > Qpc.Milliseconds(220))
             jumps = 0;
-        var usable = tracks.Where(track => track.Hits >= 2 && Math.Abs(track.Vx) <= 6000 && Math.Abs(track.Vy) <= 6000).ToArray();
+        var usable = tracks.Where(track => track.Hits >= 2 && Math.Abs(track.Vx) <= 6000 && Math.Abs(track.Vy) <= 6000 &&
+            !IsSpriteUnderFan(track, body, vx, vy, visible)).ToArray();
         var positionOnRope = new RopePosition(x, y, rope, airborne, grounded);
+        if (reserveWeapons && usable.Length != 0 &&
+            EstimateMotion(positionOnRope, vx, vy, usable, HayabusaMove.Wait, .18).Clearance < .9)
+        {
+            // One press per continuous threat. A canceled touch can be retried while it is still urgent.
+            if (now - lastThreat > Qpc.Milliseconds(350)) emergencyPress = null;
+            lastThreat = now;
+            if (emergencyPress is null || emergencyPress.IsCompleted && emergencyPress is not { IsCompletedSuccessfully: true, Result: true })
+                EmergencyWeapon = weapon;
+        }
         PlayerPosition = positionOnRope;
         PlayerVerticalVelocity = vy;
         FlashResponse = AssessFlash(positionOnRope, vx, vy, usable);
+        if (learnedPolicyGray is not null) return default;
+        var aimedMove = aimedShuriken.Read(stamp with { CapturedAt = motion.ChangedAt }, image, rgba, positionOnRope,
+            screen.Attacks, usable, vx, vy);
         var fan = fanCrossing.Read(positionOnRope, visible, now);
         var proposal = dodge.Observe(Formation, positionOnRope, usable, now, jumps);
         bool canFlipUp = true;
         if (below)
         {
             // The measured meteor heads supplement the crossing check, without changing board recognition.
-            var crossing = fallingFire.Count == 0 ? usable : usable.Where(track => track.Object.Kind != "blackfire" ||
+            var crossing = fallingFire is null || fallingFire.Count == 0 ? usable : usable.Where(track => track.Object.Kind != "blackfire" ||
                 !fallingFire.Any(head => Math.Abs(head.X - track.X) < 60 && Math.Abs(head.Y - track.Y) < 35))
                 .Concat(fallingFire).ToArray();
             canFlipUp = fan != HayabusaCrossing.StayBelow && HayabusaBoardDodge.CanFlipUp(positionOnRope, crossing);
@@ -159,6 +181,16 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
         pendingBelow = null;
         if (now - lastMove < Qpc.Milliseconds(160))
             return default;
+        if ((grounded || below) && visible.Any(attack => attack.HeldLightning))
+        {
+            var response = below ? HayabusaMove.Wait : HayabusaMove.FlipDown;
+            var others = tracks.Where(track => !track.Object.HeldLightning).ToArray();
+            if (EstimateMotion(positionOnRope, vx, vy, others, response, .42).Clearance >= 1.15)
+                return below ? default : Advise(response);
+        }
+        if (grounded && jumps == 0 && !dodge.Active && ShouldJumpFirePair(positionOnRope, vx, vy, usable))
+            return Advise(HayabusaMove.Jump);
+        if (aimedMove is { } escape && (escape != HayabusaMove.Jump || jumps < 4)) return Advise(escape);
         if (fan == HayabusaCrossing.FlipUp && canFlipUp) return Advise(HayabusaMove.FlipUp);
         if (fan == HayabusaCrossing.FlipDown && Estimate(HayabusaMove.FlipDown, .32).Clearance >= 1.15)
             return Advise(HayabusaMove.FlipDown);
@@ -189,7 +221,7 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
             if (safest.Score.Value > baseline.Value + .02)
                 return Advise(safest.Move);
         }
-        else if (baseline.Clearance >= 1.5 && weapon is { } strike &&
+        else if (!reserveWeapons && baseline.Clearance >= 1.5 && weapon is { } strike &&
             Formation?.Id.EndsWith("_transition", StringComparison.Ordinal) != true &&
             stamp.CapturedAt - lastMove >= Qpc.Milliseconds(350))
             return new(HayabusaMove.Weapon, strike);
@@ -201,6 +233,55 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
 
         (double Clearance, double Value, double Exposure) Estimate(HayabusaMove move, double horizon = .6) =>
             EstimateMotion(positionOnRope, vx, vy, usable, move, horizon);
+    }
+
+    internal static bool StandingOnRope(PlayerBody body, int rope)
+    {
+        double centerHeight = rope - (body.Top + body.Bottom) / 2;
+        // A tall sprite can touch the rope with its feet while its center is 60 px above it.
+        return centerHeight is >= 10 and <= 55 ||
+            centerHeight is > 55 and <= 85 && Math.Abs(rope - body.Bottom) <= 12;
+    }
+
+    internal static bool IsSpriteUnderFan(HayabusaTrack track, PlayerBody player, double vx, double vy, HayabusaObject[] visible)
+    {
+        if (track.Object.Kind != "shuriken" || track.Object.Body.Overlap(player) < .40 ||
+            Math.Abs(track.Vx - vx) >= 180 || Math.Abs(track.Vy - vy) >= 180) return false;
+        // During an overhead fan the detector can also box the player as a shuriken.
+        // Only discard a body-sized, co-moving box when three blades are grouped above the player.
+        double clearAbove = (player.Top + player.Bottom) / 2 - 24;
+        var high = visible.Where(item => item.Kind == "slash" && item.Body.Bottom < clearAbove)
+            .Select(item => (item.Body.Left + item.Body.Right) / 2).Order().ToArray();
+        for (int i = 2; i < high.Length; i++)
+            if (high[i] - high[i - 2] <= 65) return true;
+        return false;
+    }
+
+    internal static bool ShouldJumpFirePair(RopePosition player, double vx, double vy, HayabusaTrack[] tracks)
+    {
+        // The two fire bolts spread on launch, then converge. Their initial vertical speeds
+        // can predict a clear middle lane even though the upper bolt will reach the standing player.
+        foreach (var upper in tracks)
+        {
+            if (!Closing(upper) || upper.Y > player.Y || player.Y - upper.Y > upper.Object.Body.Height / 2 + 24)
+                continue;
+            foreach (var lower in tracks)
+            {
+                if (!Closing(lower) || upper.Vx * lower.Vx <= 0 || lower.Y <= player.Rope ||
+                    Math.Abs(lower.Y - player.Rope - 34) > lower.Object.Body.Height / 2 + 24 ||
+                    Math.Abs(lower.X - upper.X) > 65)
+                    continue;
+                var lanes = tracks.Select(t => t.Id == upper.Id || t.Id == lower.Id ? t with { Vy = 0 } : t).ToArray();
+                var jump = EstimateMotion(player, vx, vy, lanes, HayabusaMove.Jump, .6);
+                var wait = EstimateMotion(player, vx, vy, lanes, HayabusaMove.Wait, .6);
+                if (wait.Clearance < 1.2 && jump.Clearance >= 1.2) return true;
+            }
+        }
+        return false;
+
+        bool Closing(HayabusaTrack t) => t.Object.Kind == "fire" && t.Hits >= 2 &&
+            t.Object.Body.Width >= 1.5 * t.Object.Body.Height && Math.Abs(t.Vx) >= 500 &&
+            (player.X - t.X) / t.Vx - (t.Object.Body.Width / 2 + 18) / Math.Abs(t.Vx) is >= .14 and <= .60;
     }
 
     internal static HayabusaFlashResponse? AssessFlash(RopePosition player, double vx, double vy,
@@ -263,7 +344,11 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
     {
         if (advice.Move == HayabusaMove.Weapon)
         {
-            if (advice.Point is { } point) weapons.Accepted(point, pressed);
+            if (advice.Point is { } point)
+            {
+                weapons.Accepted(point, pressed);
+                if (EmergencyWeapon == point) emergencyPress = pressed ?? Task.FromResult(true);
+            }
             return;
         }
         lastMove = frame.CapturedAt;
@@ -296,6 +381,9 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
         Formation = null;
         lastMove = jumps = 0;
         lastJump = 0;
+        lastThreat = 0;
+        EmergencyWeapon = null;
+        emergencyPress = null;
         ropeMismatchSince = lastRopeRecovery = 0;
         weapons.Reset();
     }
@@ -311,7 +399,8 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
 
     private void ResetPlayerMotion()
     {
-        previous = null;
+        lastPlayerImage = null;
+        playerInterval = 0;
         ropeMismatchSince = 0;
         lastPlayer = null;
         vx = vy = 0;

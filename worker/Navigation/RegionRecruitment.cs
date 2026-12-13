@@ -20,6 +20,14 @@ internal sealed class RegionRecruitment(bool teamChannel = false)
     internal bool Begin(long now, Func<ScreenPoint, bool> tap, ScreenPoint chat)
     {
         if (!Available(now) || !tap(chat)) return false;
+        return BeginVisible(now);
+    }
+
+    // The game can remember the last drawer tab. Do not close a verified chat
+    // drawer just to reopen the same tab, or click its selector blindly.
+    internal bool BeginVisible(long now)
+    {
+        if (!Available(now)) return false;
         opened = true;
         openedAt = now;
         return true;

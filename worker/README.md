@@ -84,7 +84,25 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 
 `HayabusaVisionSession.LoadAsync` 为当前隼白任务或回放加载并预热角色和攻击模型。退出任务时，控制循环先撤回触控，等采集和识别线程结束后释放该会话。暂停保留会话，便于沿用原进度。其他 Boss 可以用同样的会话边界接入共用帧循环和触控。
 
-隼白砸地板一、二式和手里剑四式的教学时序来自原片的按键反馈。确认板型和起手后，`HayabusaTimedDodge` 按 QPC 时间推进，只提交即将执行的单次按键。用测试程序的 `--mode verify-hayabusa --timed-touch` 检查作用于触控循环的完整时序和撤回。
+单局训练使用 `--mode hayabusa --start-training`。Worker 在训练所核对同一卡片的「SS+级 隼白之影」和开始按钮，沿用游戏当前的攻击力、生命值、时限和六星特性设置。比较不同策略前，请记录这些设置。将每局 Worker 的标准输出分别保存为 JSONL，然后运行 `python -m tools.replay.evaluate_hayabusa_run <本局.jsonl>` 查看胜负、受伤日志条数、按键回执和延迟。胜负来自结算页识别，动作次数来自实际按下回执。
+
+十分钟生存实测追加 `--survival-training`。请在训练设置页确认攻击力 140%、生命值 300%、双倍时间和 SS+ 六星特性，并保存参数截图。生存模式保留武器应对临近碰撞。每局单独保存 `worker.jsonl` 和带采集秒数的 `frame-*.png`。运行 `python -m tools.replay.verify_hayabusa_survival --parameters <参数截图.png> --required 3 <第一局目录> <第二局目录> <第三局目录>` 按游戏倒计时逐局核验。读不到最后的零秒时，保留倒计时结束画面供人工复核。武器判断只检查图标中央是否显示冷却数字。
+
+学习策略使用同一训练入口。先在独立 Python 环境安装 `requirements-hayabusa-policy.txt`，在项目根目录运行以下命令。示范观测、攻击轨迹及参数截图均使用本地素材。首个模型从示范按键学起，再在可交互的回放环境中用 PPO 练习躲避。回放按整局留出，用于比较受击和短片段存活时间。
+
+```powershell
+python -m tools.models.train_hayabusa_policy clone --demonstrations <示范.npz> --holdout-board <留出板型> --output <初始模型目录>
+python -m tools.models.train_hayabusa_policy train --episodes <轨迹目录> --holdout-run <留出局名> --initial <初始模型目录>/bc.zip --demonstrations <示范.npz> --output <模型目录>
+python -m tools.diagnostics.train_hayabusa_live --folder <MuMu目录> --index <实例> --worker <Worker.exe> --assets assets --parameters <最高参数截图.png> --checkpoint <模型目录>/policy.zip --output <实验目录> --require-highest-training --shaped-generations 3 --eval-action sample
+```
+
+实机按当前模型的动作概率采集两场，依据游戏倒计时、结算和按键回执更新 PPO，然后冻结新权重另开一局验收。首局打满后继续复测，累计三场独立的倒计时归零才结束。每代保留权重、采集轨迹、验收截图与 `progress.json`。在实验目录创建空文件 `pause-after-round` 可在本局结束后暂停，移走该文件并用相同命令重启即可续跑。玩家位置、弹道和绳高来自 Worker，模型在每次决策中选择等待、左键或右键。新忍者上场后继续使用同一策略。
+
+追加 `--evaluate-initial` 可先实测输入的冻结模型。需要复盘漏检时，追加 `--record-policy-frames`，每次决策会同步保存一张 320×130 战场图。原图区域为 `x=0, y=60, w=1280, h=520`。日志里同一帧的序号将图片、识别框、模型动作和实际按下时间对应起来。
+
+上例每局开战前都会打开关卡参数面板，并将当局最高难度存入 `parameters.png`。前三代采集的奖励包含躲避受击反馈，之后只计游戏时间。冻结评估使用预先固定的种子按模型概率出招，若要始终选最高概率动作，可用 `--eval-action greedy`。采集局与验收局分别存档，进度里列出每次验收的游戏秒数和证据。
+
+隼白砸地板一、二式和手里剑三、四式的教学时序来自原片的按键反馈。三式通过首列自下而上的布镖顺序和首镖位移确认起手，再按弹道速度对齐首跳。在绳位和板型得到确认后，`HayabusaTimedDodge` 按 QPC 时间推进，每次只提交即将执行的按键。用测试程序的 `--mode verify-hayabusa --timed-touch` 检查触控时序和撤回。
 
 隼白受伤日志默认关闭。仅调试时给 Worker 的 `hayabusa` 或 `hayabusa-debug` 加 `--debug-hit-log`；`hayabusa-debug` 仍只观察，不发送战斗动作。检测在低优先级线程执行，只复制玩家附近的像素；检测线程或输出繁忙时舍弃调试数据，日志不保证逐帧完整。`hayabusa_hit` 包含角色、板型、绳位、近期实际按下的躲避键、画面坐标、采集帧号、QPC 与频率。用测试程序的 `--mode verify-hayabusa --debug-hit-log` 检查离线日志。
 

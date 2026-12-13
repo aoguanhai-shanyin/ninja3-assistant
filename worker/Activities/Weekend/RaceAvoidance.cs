@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = null) : IDisposable
+internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = null, bool cameraTerrain = false) : IDisposable
 {
     private const int Columns = FrameLoop.Width / 4;
     private const int GroundRows = 140;
@@ -35,7 +35,10 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
     private bool brawlHazardObserved;
     private long brawlHazardUntil;
     public string? LastDodge { get; private set; }
-    public bool BrawlHazardAhead { get; private set; }
+    public bool TerrainHazardAhead { get; private set; }
+    internal bool RaceGapAhead { get; private set; }
+    public bool BrawlHazardAhead => TerrainHazardAhead;
+    internal bool ContinuousRoomFloor { get; private set; }
 
     internal ScreenPoint ReadPlayer(Mat frame)
     {
@@ -43,7 +46,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         return new(playerX, playerY);
     }
 
-    public ScreenPoint? Dodge(Mat frame, WeekendPeak[] peaks, long at, Mat? uprightGray = null)
+    public ScreenPoint? Dodge(Mat frame, WeekendPeak[] peaks, long at, Mat? uprightGray = null, ScreenPoint? cameraRunner = null)
     {
         LastDodge = null;
         bool brawlHazard = false;
@@ -51,9 +54,11 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         int? pitDistance = null;
         if (uprightGray is null) Cv2.CvtColor(frame, ownedGray, ColorConversionCodes.RGBA2GRAY);
         Mat gray = uprightGray ?? ownedGray;
-        TrackPlayer(frame);
+        if (cameraRunner is { } runner) (playerX, playerY) = (runner.X, runner.Y);
+        else TrackPlayer(frame);
         int before = Math.Max(38, (playerX - 240) / 4), end = Math.Max(before + 12, (playerX - 70) / 4);
-        int groundRows = brawl ? BrawlGroundRows : GroundRows;
+        bool useApproach = brawl || cameraTerrain || cameraRunner.HasValue;
+        int groundRows = useApproach ? BrawlGroundRows : GroundRows;
         float best = -1, close = -1;
         int row = 0, closeRow = 0;
         MakeContrast(gray, before, end, 0, groundRows);
@@ -62,7 +67,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             int y = FirstGroundY + 2 * i - 15;
             if (y < playerY + 45)
                 continue;
-            float value = Median(i, before, end);
+            float value = GroundContrast(i, before, end);
             if (value > best)
             {
                 best = value;
@@ -81,22 +86,32 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             floor = ground is null || Math.Abs(candidate - floor) <= 90 ? candidate :
                 close > Math.Max(12, best * .5) ? 285 + closeRow * 2 : floor;
         }
+        int? roomFloor = cameraTerrain ? FindRoomFloor(frame) : null;
+        ContinuousRoomFloor = roomFloor.HasValue;
+        if (ContinuousRoomFloor)
+        {
+            brawlHazardUntil = 0;
+            floor = roomFloor.GetValueOrDefault();
+        }
         ground = floor;
         string? hazard = null;
         bool duck = false;
         bool dropFace = false;
-        if (best > 15)
+        bool tallRoof = cameraTerrain && !brawl && !cameraRunner.HasValue && !ContinuousRoomFloor &&
+            FindTallRoof(gray, playerX) is not null;
+        if (best > 15 && !ContinuousRoomFloor)
         {
-            int missing = 0, start = Math.Min(brawl ? 980 : 1000, playerX + (brawl ? 60 : 100));
-            int span = brawl ? 300 : 240;
+            int missing = 0, start = Math.Min(useApproach ? 980 : 1000, playerX + (useApproach ? 60 : 100));
+            int span = useApproach ? 300 : 240;
             float ledge = Math.Max(15, best * .25f);
-            int firstRow = Math.Max(0, row - 35), lastRow = Math.Min(groundRows, row + 36);
+            int forwardRow = (cameraTerrain || cameraRunner.HasValue) ? (floor - 285) / 2 : row;
+            int firstRow = Math.Max(0, forwardRow - 35), lastRow = Math.Min(groundRows, forwardRow + 36);
             MakeContrast(gray, start / 4, (start + span) / 4, firstRow, lastRow);
             for (int x = start; x <= start + span - 30; x += 30)
             {
                 bool supported = false;
                 for (int i = firstRow; i < lastRow; i++)
-                    if (Median(i, x / 4, (x + 30) / 4) >= ledge)
+                    if (GroundContrast(i, x / 4, (x + 30) / 4) >= ledge)
                     {
                         supported = true;
                         break;
@@ -104,14 +119,14 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
                 missing = supported ? 0 : missing + 1;
                 if (missing >= 2)
                 {
-                    brawlHazard = brawl;
-                    if (brawl) pitDistance = x - 30 - playerX;
+                    brawlHazard = useApproach;
+                    if (useApproach) pitDistance = x - 30 - playerX;
                     else hazard = "pit";
                     break;
                 }
             }
             // A tall dark wall hides the ledge behind it.
-            if (Wall(gray, floor, start))
+            if (Wall(gray, floor, start, useApproach))
                 hazard = "wall";
             if (brawl && hazard != "pit" && FindSpike(gray, floor, playerX) is { } spike)
             {
@@ -119,7 +134,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
                 if (spike.X - playerX <= 210) hazard = "spike";
             }
         }
-        if (brawl && FindForwardDrop(gray, playerX) is { } drop)
+        if (useApproach && !ContinuousRoomFloor && FindForwardDrop(gray, playerX) is { } drop)
         {
             dropFace = brawlHazard = true;
             pitDistance = drop - playerX;
@@ -150,7 +165,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         // Only current observations below can request a jump.
         if (deepReef || dropFace || pitDistance is <= 280 || brawlHazard && brawlHazardObserved)
             brawlHazardUntil = at + Qpc.Milliseconds(350);
-        BrawlHazardAhead = at < brawlHazardUntil;
+        TerrainHazardAhead = at < brawlHazardUntil;
         brawlHazardObserved = brawlHazard;
         var obstacles = peaks.Where(peak => peak.Kind is "spike" or "spike-needle" or "gate" or "plant" or "bomb")
             .Where(peak => peak.Bounds.Right > playerX + 15 &&
@@ -181,15 +196,219 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             previous = null;
             speed = 0;
         }
+        // A tall foreground roof has a bright cap and a vertical drop much taller
+        // than the normal wall scan. Do not wait for the closer floor-based rule.
+        bool roofGap = cameraTerrain && !brawl && !cameraRunner.HasValue && !ContinuousRoomFloor &&
+            !tallRoof && FindRoofGap(frame, playerX);
+        RaceGapAhead = roofGap || hazard == "pit" || dropFace || pitDistance is <= 220;
+        if (tallRoof) hazard = "roof";
+        else if (roofGap) hazard = "roof-gap";
         bool repeated = hazard == prior;
         prior = hazard;
-        bool doubleJump = hazard == "pit" || brawl && hazard == "spike";
-        if ((!repeated && !(fastApproach && hazard == "pit")) || hazard is null ||
+        bool doubleJump = hazard is "pit" or "roof" or "roof-gap" || brawl && hazard == "spike";
+        if ((!repeated && !tallRoof && !roofGap && !(fastApproach && hazard == "pit")) || hazard is null ||
             at - lastJump < Qpc.Milliseconds(doubleJump ? 320 : 550))
             return null;
         lastJump = at;
         LastDodge = hazard;
-        return duck ? new(190, 630) : new(1090, 630);
+        return duck && !tallRoof && !roofGap ? new(190, 630) : new(1090, 630);
+        float GroundContrast(int row, int from, int to)
+        {
+            if (!cameraRunner.HasValue) return Median(row, from, to);
+            // The fixed dungeon camera needs the platform, not a player search or a full median sort.
+            float total = 0;
+            for (int x = from; x < to; x++)
+                total += Math.Clamp(contrast[row * Columns + x], -30f, 55f);
+            return total / (to - from);
+        }
+
+    }
+
+    internal static unsafe int? FindRoomFloor(Mat rgba)
+    {
+        // The silhouette rooms have lit paper behind a continuous dark deck.
+        // Demand the same warm-to-dark seam across current and forward lanes;
+        // a single column, lamp or a dark doorway must not cancel gap checks.
+        if (rgba.Rows != FrameLoop.Height || rgba.Cols != FrameLoop.Width || rgba.Type() != MatType.CV_8UC4)
+            return null;
+        if (Lit(rgba, 400, 380) + Lit(rgba, 560, 380) + Lit(rgba, 720, 380) < 13 &&
+            Lit(rgba, 400, 430) + Lit(rgba, 560, 430) + Lit(rgba, 720, 430) < 13)
+            return null;
+        for (int y = 476; y < 590; y += 3)
+        {
+            int supported = 0;
+            bool current = false, ahead = false;
+            for (int x = 400; x < 960; x += 80)
+            {
+                if (Dark(rgba, x, y + 8) < 12 || Dark(rgba, x, y + 19) < 12 ||
+                    Math.Max(Lit(rgba, x, y - 6), Lit(rgba, x, y - 13)) < 10 ||
+                    Math.Max(Lit(rgba, x, y - 65), Lit(rgba, x, y - 75)) < 10)
+                    continue;
+                supported++;
+                current |= x is 480 or 560;
+                ahead |= x is 800 or 880;
+                if (supported >= 5 && current && ahead) return y;
+            }
+        }
+        return null;
+
+        static int Lit(Mat image, int x, int y)
+        {
+            var pix = (Vec4b*)image.Ptr(y);
+            int count = 0;
+            for (int end = x + 80; x < end; x += 4)
+            {
+                Vec4b p = pix[x];
+                if (p.Item0 >= 160 && p.Item1 >= 105 &&
+                    p.Item0 >= p.Item2 + 38 && p.Item1 >= p.Item2 + 19) count++;
+            }
+            return count;
+        }
+
+        static int Dark(Mat image, int x, int y)
+        {
+            var pix = (Vec4b*)image.Ptr(y);
+            int count = 0;
+            for (int end = x + 80; x < end; x += 4)
+            {
+                Vec4b p = pix[x];
+                if (p.Item0 <= 48 && p.Item1 <= 48 && p.Item2 <= 48) count++;
+            }
+            return count;
+        }
+    }
+
+    internal bool HasSkateLanding() => ContinuousRoomFloor || HasLandingDeck(ownedGray, playerX);
+
+    internal static unsafe bool HasLandingDeck(Mat gray, int runner)
+    {
+        if (gray.Width != FrameLoop.Width || gray.Height != FrameLoop.Height || gray.Type() != MatType.CV_8UC1)
+            return false;
+        byte* data = (byte*)gray.Data;
+        long stride = gray.Step();
+        for (int y = 430; y < 646; y += 3)
+        {
+            int supports = 0;
+            for (int x = runner - 40; x < runner + 160; x += 29)
+            {
+                int peak = 0, below = 0;
+                for (int v = y - 6; v <= y + 6; v += 3)
+                for (int u = x - 5; u <= x + 5; u += 5)
+                    peak = Math.Max(peak, *(data + v * stride + u));
+                for (int v = y + 12; v < y + 32; v += 4)
+                for (int u = x - 5; u <= x + 5; u += 5)
+                    below += *(data + v * stride + u);
+                if (peak >= 92 && below <= 15 * 122 && peak * 15 - below >= 15 * 29)
+                    supports++;
+            }
+            if (supports >= 6) return true;
+        }
+        return false;
+    }
+
+    internal static unsafe int? FindTallRoof(Mat gray, int runner)
+    {
+        if (gray.Width != FrameLoop.Width || gray.Height != FrameLoop.Height || gray.Type() != MatType.CV_8UC1)
+            return null;
+        for (int x = runner + 47; x <= Math.Min(1044, runner + 300); x += 4)
+        {
+            int face = 0, bottom = 0;
+            for (int y = 417; y < 542; y += 5)
+            {
+                byte* row = (byte*)gray.Ptr(y);
+                // Bright on the approaching side, solid shadow on the other.
+                int left = row[x - 30] + row[x - 22] + row[x - 14];
+                int right = row[x + 13] + row[x + 23] + row[x + 33];
+                if (left <= 3 * 33 || right >= 3 * 20) continue;
+                face++;
+                if (y >= 477) bottom++;
+            }
+            if (face < 19 || bottom < 8) continue;
+            for (int y = 245; y < 434; y += 2)
+            {
+                int cap = 0;
+                for (int u = x + 21; u < x + 112; u += 14)
+                {
+                    int peak = 0;
+                    for (int v = y - 3; v <= y + 6; v++)
+                        peak = Math.Max(peak, ((byte*)gray.Ptr(v))[u]);
+                    int shade = ((byte*)gray.Ptr(y + 8))[u] + ((byte*)gray.Ptr(y + 11))[u] +
+                        ((byte*)gray.Ptr(y + 14))[u];
+                    if (peak >= 106 && peak * 3 >= shade + 3 * 23) cap++;
+                }
+                if (cap >= 5) return x;
+            }
+        }
+        return null;
+    }
+
+    internal static unsafe bool FindRoofGap(Mat rgba, int runner)
+    {
+        // Curved black eaves do not produce the vertical edge of a rock cliff.
+        // Require a dark near surface and a sustained, open blue drop in front.
+        if (rgba.Width != FrameLoop.Width || rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4)
+            return false;
+        byte* data = (byte*)rgba.Data;
+        long stride = rgba.Step();
+        for (int x = runner + 60; x <= Math.Min(916, runner + 310); x += 12)
+        for (int y = 460; y <= 650; y += 10)
+        {
+            int dark = 0;
+            for (int v = y; v < y + 30; v += 6)
+            {
+                var row = (Vec4b*)(data + v * stride);
+                for (int u = x - 77; u < x - 27; u += 9)
+                    if (WeekendVision.Maximum(row[u]) < 66) dark++;
+            }
+            if (dark < 19) continue;
+            if (Blue(x + 15, x + 84, y, y + 54) >= 28 &&
+                Blue(x + 27, x + 78, y + 38, Math.Min(FrameLoop.Height, y + 77)) >= 13)
+                return !ContinuousAccelerationDeck();
+        }
+        return false;
+
+        bool ContinuousAccelerationDeck()
+        {
+            // The sky may show behind a perfectly solid lower blue-arrow lane.
+            // Reject it only when the high-contrast tiles span both sides of the runner.
+            for (int y = 455; y <= 670; y += 4)
+            {
+                int lanes = 0;
+                for (int x = 390; x <= 978; x += 84)
+                {
+                    int marks = 0;
+                    for (int v = y; v < y + 20; v += 4)
+                    {
+                        var row = (Vec4b*)(data + v * stride);
+                        for (int u = x; u < x + 78; u += 4)
+                        {
+                            Vec4b p = row[u];
+                            if (p.Item2 >= 180 && p.Item1 >= 148 && p.Item0 <= 175 &&
+                                p.Item2 - p.Item0 >= 33 && p.Item1 - p.Item0 >= 23) marks++;
+                        }
+                    }
+                    if (marks >= 12) lanes++;
+                }
+                if (lanes >= 6) return true;
+            }
+            return false;
+        }
+
+        int Blue(int left, int right, int top, int bottom)
+        {
+            int count = 0;
+            for (int v = top; v < bottom; v += 8)
+            {
+                var row = (Vec4b*)(data + v * stride);
+                for (int u = left; u < right; u += 12)
+                {
+                    Vec4b p = row[u];
+                    if (p.Item2 >= 108 && p.Item1 >= 66 && p.Item0 <= 90 &&
+                        p.Item1 - p.Item0 >= 20 && p.Item2 - p.Item1 >= 10) count++;
+                }
+            }
+            return count;
+        }
     }
 
     private static unsafe int? FindForwardDrop(Mat gray, int runner)
@@ -330,6 +549,8 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
 
     private unsafe void TrackPlayer(Mat frame)
     {
+        // Same-screen camera keeps the runner near center; scenery can imitate an HUD marker.
+        if (cameraTerrain && !brawl) return;
         Rect area = brawl ? new(220, 112, 580, 438) : new(220, 160, 580, 430);
         using var roi = new Mat(frame, area);
         Cv2.InRange(roi, new Scalar(150, brawl ? 95 : 40, 0, 0), new Scalar(255, brawl ? 255 : 240, 125, 255), orange);
@@ -378,14 +599,14 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             (playerX, playerY) = (player.X, player.Y);
     }
 
-    private unsafe bool Wall(Mat gray, int floor, int ahead)
+    private unsafe bool Wall(Mat gray, int floor, int ahead, bool directionalWall)
     {
         // The line is only useful next to a 24×70 dark face. Test that exact condition before Canny/Hough.
         const int faceWidth = 24, faceHeight = 70, darkLimit = faceWidth * faceHeight * 85;
         int left = playerX + 35, top = Math.Max(150, floor - 150);
         int right = Math.Min(FrameLoop.Width, ahead + 240);
         int lastFace = ahead + 179, faceTop = floor - 65;
-        int sumLeft = brawl ? left - faceWidth : left;
+        int sumLeft = directionalWall ? left - faceWidth : left;
         Array.Clear(wallSums, sumLeft, lastFace + faceWidth + 1 - sumLeft);
         for (int y = faceTop; y < faceTop + faceHeight; y++)
         {
@@ -418,8 +639,17 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         {
             int face = wallSums[x + faceWidth] - wallSums[x];
             // A cliff can draw the same vertical line, but its dark front is behind the leading edge.
-            return face < darkLimit && (!brawl || wallSums[x] - wallSums[x - faceWidth] - face > 18 * faceWidth * faceHeight);
+            return face < darkLimit && (!directionalWall || wallSums[x] - wallSums[x - faceWidth] - face > 18 * faceWidth * faceHeight);
         }
+    }
+
+    internal void ForgetTerrainContinuity()
+    {
+        prior = null;
+        previous = null;
+        priorPit = null;
+        speed = 0;
+        LastDodge = null;
     }
 
     public void Reset()
@@ -427,13 +657,9 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         playerX = brawl ? 475 : 600;
         playerY = 350;
         ground = null;
-        prior = null;
-        previous = null;
-        priorPit = null;
+        ForgetTerrainContinuity();
         lastJump = 0;
-        speed = 0;
-        LastDodge = null;
-        BrawlHazardAhead = false;
+        TerrainHazardAhead = false;
         brawlHazardObserved = false;
         brawlHazardUntil = 0;
     }

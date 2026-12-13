@@ -5,11 +5,15 @@ namespace Ninja3Worker;
 internal sealed class BattleNinjutsuReader : IDisposable
 {
     private readonly Mat skill, redSkill;
+    private readonly Mat? expandedReadyHand, expandedOwl, cornerOwl;
     private readonly Mat upperSkill = new(), compactUpperSkill = new(), chainSkill = new();
     private readonly Mat gray = new(), scores = new();
     private readonly Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu;
 
     public BattleNinjutsuReader(string assets, Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu = null)
+        : this(assets, expandedReadyPrompt: false, alternateNinjutsu) { }
+
+    internal BattleNinjutsuReader(string assets, bool expandedReadyPrompt, Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu = null)
     {
         this.alternateNinjutsu = alternateNinjutsu;
         skill = Read("ninjutsu-icon");
@@ -17,6 +21,16 @@ internal sealed class BattleNinjutsuReader : IDisposable
         Cv2.Resize(skill, compactUpperSkill, default, .78, .78, InterpolationFlags.Area);
         Cv2.Resize(skill, chainSkill, default, 1.11, 1.11, InterpolationFlags.Linear);
         redSkill = Read("xumi/red-ninjutsu");
+        if (expandedReadyPrompt)
+        {
+            using var hand = Read("ninjutsu-hand");
+            expandedReadyHand = hand.Resize(default, 1.05, 1.05, InterpolationFlags.Linear);
+            if (File.Exists(Path.Combine(assets, "ninjutsu-owl-expanded.png")))
+            {
+                expandedOwl = Read("ninjutsu-owl-expanded");
+                cornerOwl = expandedOwl.Resize(default, .80, .80, InterpolationFlags.Area);
+            }
+        }
 
         Mat Read(string name)
         {
@@ -33,7 +47,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
         if (frameGray is null)
         {
             // All primary and follow-up templates are in the left HUD.
-            using var hud = new Mat(rgba, new Rect(0, 0, 176, 440));
+            using var hud = new Mat(rgba, new Rect(0, 0, expandedReadyHand is null ? 176 : 200, expandedReadyHand is null ? 440 : 490));
             Cv2.CvtColor(hud, gray, ColorConversionCodes.RGBA2GRAY);
             frameGray = gray;
         }
@@ -63,6 +77,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
         var primary = BlueSkill(onRope);
         if (!primary.Visible) primary = BlueSkill(!onRope);
         if (primary.Ready is not null) return (true, primary.Ready, null);
+        if (ReadExpandedReadyPrompt(rgba, gray) is { } prompted) return (true, prompted, null);
         // The first cast moves and enlarges the button. Each lit feather beside it is a remaining charge.
         using var chainArea = new Mat(gray, new Rect(6, 250, 170, 190));
         if (Match(chainArea, chainSkill) >= .74)
@@ -94,6 +109,42 @@ internal sealed class BattleNinjutsuReader : IDisposable
             // The blue glyph stays visible after casting. Its gold outer arc disappears as the cast starts.
             return (true, HasCharge(rgba, center, lower ? 54 : 48, allowWhiteCharge) ? center : null);
         }
+    }
+
+    internal ScreenPoint? ReadExpandedOwl(Mat rgba)
+    {
+        var center = new ScreenPoint(82, 338);
+        // The relocated owl has a complete ring before the intermittent hint hand.
+        if (expandedOwl is null || !HasCharge(rgba, center, 63, allowWhiteCharge: true)) return null;
+        return MatchOwl(rgba, new Rect(45, 300, 75, 76), expandedOwl, center);
+    }
+
+    internal bool OwlHasReturnedToCorner(Mat rgba) => cornerOwl is not null &&
+        MatchOwl(rgba, new Rect(30, 39, 56, 52), cornerOwl, new(63, 66)) is not null;
+
+    private ScreenPoint? MatchOwl(Mat rgba, Rect bounds, Mat template, ScreenPoint expected)
+    {
+        using var patch = new Mat(rgba, bounds);
+        Cv2.CvtColor(patch, gray, ColorConversionCodes.RGBA2GRAY);
+        if (Match(gray, template) < .91) return null;
+        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
+        var center = new ScreenPoint(bounds.X + at.X + template.Width / 2, bounds.Y + at.Y + template.Height / 2);
+        return Math.Abs(center.X - expected.X) <= 7 && Math.Abs(center.Y - expected.Y) <= 7 ? center : null;
+    }
+
+    private ScreenPoint? ReadExpandedReadyPrompt(Mat rgba, Mat gray)
+    {
+        if (expandedReadyHand is null) return null;
+        // The hand points at the enlarged gauge, independent of the character art.
+        // Both the hand and a charged arc are required; a charging icon or cast
+        // animation with a white ring alone is not a new cast.
+        var bounds = new Rect(68, 365, 129, 125);
+        using var area = new Mat(gray, bounds);
+        if (Match(area, expandedReadyHand) < .76) return null;
+        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point hand);
+        var gauge = new ScreenPoint(bounds.X + hand.X - 6, bounds.Y + hand.Y - 48);
+        return HasCharge(rgba, gauge, 58, allowWhiteCharge: true) ||
+            HasCharge(rgba, gauge, 63, allowWhiteCharge: true) ? gauge : null;
     }
 
     private static readonly Point[] FeatherCenters = [new(84, -45), new(93, -18), new(87, 16), new(69, 47)];
@@ -164,6 +215,26 @@ internal sealed class BattleNinjutsuReader : IDisposable
         return gold >= 8 && lit >= 28 || allowWhiteCharge && lit >= 31;
     }
 
+    internal static bool HasBoundedCharge(Mat rgba, ScreenPoint center, int radius, bool allowWhiteCharge)
+    {
+        if (!HasCharge(rgba, center, radius, allowWhiteCharge)) return false;
+        int outlined = 0;
+        foreach (var ray in Arc)
+            if (Dark(ray, radius - 14, radius - 5) && Dark(ray, radius + 6, radius + 13)) outlined++;
+        return outlined >= 27;
+
+        bool Dark(Point ray, int from, int to)
+        {
+            for (int r = from; r <= to; r++)
+            {
+                int x = center.X + ray.X * r / 100, y = center.Y + ray.Y * r / 100;
+                if ((uint)x < rgba.Width && (uint)y < rgba.Height && WeekendVision.Maximum(rgba.At<Vec4b>(y, x)) < 65)
+                    return true;
+            }
+            return false;
+        }
+    }
+
     private static unsafe double Fraction(Mat rgba, Rect bounds, Func<Vec4b, bool> match)
     {
         int count = 0;
@@ -185,6 +256,9 @@ internal sealed class BattleNinjutsuReader : IDisposable
 
     public void Dispose()
     {
+        expandedReadyHand?.Dispose();
+        expandedOwl?.Dispose();
+        cornerOwl?.Dispose();
         foreach (var image in new[] { skill, redSkill, upperSkill, compactUpperSkill, chainSkill, gray, scores })
             image.Dispose();
     }

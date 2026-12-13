@@ -14,6 +14,8 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         new RegionalBoss(assets, progress, status, clock, joinInterval);
 
     private const int JoinTransitionMs = 5000;
+    private const int JoinRetryMinMs = 350;
+    private const int MaxJoinTapsPerAttempt = 3;
     private const int JoinFinger = 3;
     private const int IdleWatchRate = 30;
     private const int BattleHudGraceMs = 120;
@@ -50,7 +52,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     internal bool BattleOwnsFrames => lastBattleHudAt.HasValue;
     private string? battleId;
     private DateOnly day;
-    private int wins;
+    private int wins, joinTaps;
 
     public Task Completion => completion.Task;
     public CaptureContext CaptureMode => view switch
@@ -217,9 +219,15 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
                     touch.Revoke(frame, JoinFinger);
                     awaitingRoom = true;
                 }
-                if (view == View.Chat && (awaitingRoom || recruitment?.Identity.Matches(attempted) != true) &&
-                    now - lastJoinTap >= Qpc.Milliseconds(JoinTransitionMs))
+                if (view == View.Chat && now - joinStartedAt >= Qpc.Milliseconds(JoinTransitionMs))
+                {
+                    // The first request owns the deadline, not the most recent repeated tap.
+                    // An unrecognized transient response must not keep the same card active forever.
+                    touch.Revoke(frame, JoinFinger);
+                    unavailableRecruitments.Add(attempted);
                     ClearAttempt();
+                    status?.Invoke("地区首领组队未确认，跳过该条招募并继续监听。");
+                }
             }
         }
         if (joined && view == View.Battle && !fought)
@@ -270,17 +278,14 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
             if (!regionSelected)
                 Tap(RegionalWatch.RegionTab, 900);
             else if (joinFeedback == JoinFeedback.None && !awaitingRoom && recruitment is { } card &&
-                !WasUnavailable(card.Identity) &&
-                (lastJoinTap == 0 || now - lastJoinTap >= Qpc.Milliseconds(joinInterval)) &&
+                !WasUnavailable(card.Identity) && CanSendJoin(card.Identity, now) &&
                 screen.TapAt(card.Point, touch, finger: JoinFinger, holdMs: 15))
             {
                 lastJoinTap = now;
-                if (pendingRecruitment?.Matches(card.Identity) != true)
+                joinTaps++;
+                if (pendingRecruitment is null)
                 {
-                    if (pendingRecruitment is null)
-                    {
-                        joinStartedAt = now;
-                    }
+                    joinStartedAt = now;
                     pendingRecruitment = card.Identity;
                     reportedListening = false;
                     status?.Invoke($"已点击地区首领队伍，等待房间确认（今日 {wins}/10）。");
@@ -401,10 +406,21 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         }
     }
 
+    private bool CanSendJoin(RecruitmentIdentity identity, long now)
+    {
+        if (pendingRecruitment is not { } pending)
+            return lastJoinTap == 0 || now - lastJoinTap >= Qpc.Milliseconds(joinInterval);
+        // Join feedback has no card ID. Keep one request owner until we see a room,
+        // a terminal notice or the timeout, even if the newest card changes meanwhile.
+        return pending.Matches(identity) && joinTaps < MaxJoinTapsPerAttempt &&
+            now - lastJoinTap >= Qpc.Milliseconds(Math.Max(JoinRetryMinMs, joinInterval));
+    }
+
     private void ClearAttempt()
     {
         pendingRecruitment = null;
         awaitingRoom = false;
+        joinTaps = 0;
     }
 
     private bool WasUnavailable(RecruitmentIdentity identity) => unavailableRecruitments.Any(identity.Matches);
