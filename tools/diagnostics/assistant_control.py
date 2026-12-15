@@ -27,7 +27,7 @@ from ninja3_assistant.paths import project_root, published_worker
 
 ROOT = project_root()
 BOUNTY_TASKS = {'bounty', 'bounty_s', 'bounty_order'}
-WORKER_DAILY_CHOICES = (*CHORES, 'bounty_order')
+WORKER_DAILY_CHOICES = (*CHORES, 'bounty_order', 'warm_snow', 'warm_snow_multi')
 WEEKEND_MODES = ('daily', 'silver', 'unlimited', *(str(n) for n in range(4, 26)))
 WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni', 'brawl')
 ABYSS_DEFAULTS = dict(abyss_squad=0, abyss_first_relay=0, abyss_second_relay=0,

@@ -4,46 +4,50 @@ namespace Ninja3Worker;
 
 // The activity supplies only its HUD context. Reuse the battle controller,
 // the Abyss full gauge, and the same rune/weapon readers used by Abyss and Hayabusa.
-internal sealed class WarmSnowCombat(string assets) : IDisposable
+internal sealed class WarmSnowCombat(string assets, bool multiplayer = false) : IDisposable
 {
     private readonly BattleNinjutsuReader reader = new(assets, expandedReadyPrompt: true);
-    private readonly BattleNinjutsu ninjutsu = new(NinjutsuMode.WarmSnow, assets, BloodShadowLayout.ForWorker());
+    private readonly BattleKernel kernel = new(assets, NinjutsuMode.WarmSnow);
+    private BattleNinjutsu Ninjutsu => kernel.Ninjutsu;
     private readonly HayabusaRelayNinjutsu runes = new(assets);
-    private readonly HayabusaWeapons weapons = new();
     private readonly WarmSnowSchoolSkills school = new();
     private readonly WarmSnowGuanri guanri = new();
 
-    internal (ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, WarmSnowBattleControls controls)
+    internal (ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, WarmSnowBattleControls controls,
+        bool chaining = false)
     {
+        if (chaining && Ninjutsu.UsesHudFollowUp && reader.ReadMovedBlueContinuation(rgba) is { } moved)
+            return (null, moved);
         var (ready, followUp) = reader.ReadButtons(rgba, controls.OnRope, allowWhiteCharge: true);
-        if (followUp is null && ninjutsu.UsesHudFollowUp)
+        if (followUp is null && Ninjutsu.UsesHudFollowUp)
             followUp = runes.FollowUp(rgba);
         if (followUp is not null) return (null, followUp);
-        return (ninjutsu.ReadPrimary(rgba, ready, includePortrait: false, requireGold: true), null);
+        return (Ninjutsu.ReadPrimary(rgba, ready, includePortrait: false, requireGold: true), null);
     }
 
     internal void Decide(GameScreen frame, TouchLoop touch, Mat rgba, WarmSnowBattleControls controls,
-        Action<string>? status = null)
+        Action<string>? status = null, bool holdNinjutsu = false)
     {
         long now = frame.Frame.CapturedAt;
-        ninjutsu.ObserveCharacter(rgba, now);
-        var owl = reader.ReadExpandedOwl(rgba);
-        bool normalCast;
-        if (owl.HasValue || ninjutsu.HasExpandedOwlPress)
+        Ninjutsu.ObserveCharacter(rgba, now);
+        // Ninjutsu owns finger 3; weapons and school skills arbitrate finger 4
+        // separately. A weapon press must not skip a valid ninjutsu continuation.
+        var skill = holdNinjutsu ? default : Read(rgba, controls, chaining: Ninjutsu.HadRecentHudCast(now));
+        if (!holdNinjutsu)
+            kernel.UpdateNinjutsu(frame, touch, skill.Ready, skill.FollowUp, rgba, status: status);
+        bool normalCast = skill.Ready.HasValue || skill.FollowUp.HasValue;
+        if (multiplayer)
         {
-            normalCast = owl.HasValue && !ninjutsu.HasExpandedOwlPress;
-            ninjutsu.UpdateExpandedOwl(frame, touch, owl,
-                ninjutsu.HasExpandedOwlPress && reader.OwlHasReturnedToCorner(rgba), status);
-        }
-        else
-        {
-            var skill = Read(rgba, controls);
-            ninjutsu.Update(frame, touch, skill.Ready, skill.FollowUp, rgba, status: status);
-            normalCast = skill.Ready.HasValue || skill.FollowUp.HasValue;
+            kernel.Weapons.RetryUnspent = true;
+            // Observe weapons on every valid battle frame, even while a flight
+            // receipt is pending. A ready weapon gets the next free finger-4 turn.
+            if (kernel.TryWeapon(frame, touch, rgba, innerY: 618, report: status,
+                suppressed: school.HasPendingInput || guanri.HasPendingInput, confirmCooldown: true, singleReadyFrame: true))
+                return;
         }
         var offer = controls.Guanri
-            ? guanri.Observe(controls, !normalCast && WarmSnowSchoolSkills.HasBossBar(rgba), now, status)
-            : school.Observe(rgba, controls, normalCast, now, status);
+            ? guanri.Observe(controls, !normalCast && WarmSnowSchoolSkills.HasBossBar(rgba), now, status, allowCounter: !holdNinjutsu)
+            : school.Observe(rgba, controls, normalCast, now, status, allowCounter: !holdNinjutsu);
         if (offer is { } technique &&
             BattleNinjutsu.Submit(frame, touch, technique.Point, finger: 4, hold: 35) is { } submitted)
         {
@@ -51,25 +55,27 @@ internal sealed class WarmSnowCombat(string assets) : IDisposable
             else school.Submitted(technique.Slot, now, submitted);
             return;
         }
-        if (!school.HasPendingInput && !guanri.HasPendingInput && weapons.Observe(rgba, null, now) is { } ready &&
-            BattleNinjutsu.Submit(frame, touch, ready, finger: 4, hold: 35) is { } receipt)
-            weapons.Accepted(ready, receipt);
+        if (!multiplayer && !holdNinjutsu)
+            kernel.TryWeapon(frame, touch, rgba, innerY: 618,
+                suppressed: school.HasPendingInput || guanri.HasPendingInput);
     }
 
     internal bool AwaitingVisibleBranch(long now) =>
-        ninjutsu.AwaitingVisibleBranch(now) || ninjutsu.AwaitingExpandedOwlAnimation(now);
+        Ninjutsu.AwaitingVisibleBranch(now) || Ninjutsu.HadRecentHudCast(now);
 
     internal void ContinueVisibleBranch(GameScreen frame, TouchLoop touch, Mat rgba, Action<string>? status)
     {
-        if (ninjutsu.AwaitingVisibleBranch(frame.Frame.CapturedAt))
-            ninjutsu.Update(frame, touch, null, null, rgba, status: status);
+        long now = frame.Frame.CapturedAt;
+        var followUp = Ninjutsu.HadRecentHudCast(now) && Ninjutsu.UsesHudFollowUp
+            ? reader.ReadMovedBlueContinuation(rgba) ?? reader.ReadExpandedButton(rgba).FollowUp : null;
+        if (followUp.HasValue || Ninjutsu.AwaitingVisibleBranch(now))
+            kernel.UpdateNinjutsu(frame, touch, null, followUp, rgba, status: status);
     }
 
     internal void Stop(FrameStamp frame, TouchLoop touch)
     {
-        ninjutsu.Stop(frame, touch);
-        touch.Revoke(frame, 4);
-        weapons.Reset();
+        kernel.Stop(frame, touch);
+        if (school.HasPendingInput || guanri.HasPendingInput) touch.Revoke(frame, 4);
         school.Reset();
         guanri.Reset();
     }
@@ -78,6 +84,6 @@ internal sealed class WarmSnowCombat(string assets) : IDisposable
     {
         reader.Dispose();
         runes.Dispose();
-        ninjutsu.Dispose();
+        kernel.Dispose();
     }
 }

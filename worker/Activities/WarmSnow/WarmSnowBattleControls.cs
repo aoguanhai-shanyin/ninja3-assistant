@@ -4,6 +4,23 @@ internal readonly record struct WarmSnowBattleControls(bool OnRope, ScreenPoint 
     ScreenPoint SchoolButton, bool BelowRope = false, bool SchoolReady = false, bool SchoolCooling = false,
     ScreenPoint? FlightReady = null, bool FlightDark = false, bool Guanri = false, bool FreeFlight = false)
 {
+    public static WarmSnowBattleControls? ReadMultiplayer(GameScreenReader reader, OpenCvSharp.Mat rgba)
+    {
+        // A multiplayer school icon may be covered or use a different cosmetic.
+        // The caller already identified the multiplayer HUD; still require both motion controls.
+        if (Read(reader, rgba) is { } full) return full;
+        if (reader.Match("warm-snow/motion-down") is { } down)
+        {
+            var up = reader.Match("warm-snow/motion-up");
+            var right = up ?? reader.Match("warm-snow/motion-jump");
+            if (right is { } r) return new(true, down, r, default, up.HasValue);
+        }
+        if (reader.Match("warm-snow/motion-slide") is { } slide &&
+            reader.Match("warm-snow/motion-jump") is { } jump)
+            return new(false, slide, jump, default);
+        return null;
+    }
+
     public static WarmSnowBattleControls? Read(GameScreenReader reader, OpenCvSharp.Mat rgba)
     {
         // Require the event-specific school icon plus a matched pair of

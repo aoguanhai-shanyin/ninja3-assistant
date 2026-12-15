@@ -35,58 +35,58 @@ public sealed class WarmSnowSharedNinjutsuTests
     }
 
     [Fact]
-    public async Task RelocatedOwlDoesNotWaitForHandAndRearmerIgnoresFlickerDuringCast()
+    public async Task SharedControllerCastsExpandedButtonFromItsOwnVisualState()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName, "worker", "Ninja3Worker.csproj")))
             root = root.Parent ?? throw new DirectoryNotFoundException();
         var evidence = Path.Combine(root.FullName, "tests/fixtures/evidence/2026-12-13/snow-owl-hud");
-        if (!Directory.Exists(evidence)) return;
-        using var reader = new BattleNinjutsuReader(Path.Combine(root.FullName, "assets"), expandedReadyPrompt: true);
-        using var battle = new BattleNinjutsu(NinjutsuMode.WarmSnow);
-        using var charging = Read("charging");
-        using var fresh = Read("fresh");
-        using var delayed = Read("delayed");
-        using var casting = Read("casting");
-        using var spent = Read("spent");
-        Assert.Null(reader.ReadExpandedOwl(charging));
-        Assert.True(reader.OwlHasReturnedToCorner(charging));
-        Assert.Null(reader.ReadExpandedOwl(spent));
-        Assert.Null(reader.ReadButtons(fresh, false, allowWhiteCharge: true).Ready);
-        Assert.Equal(new ScreenPoint(82, 338), reader.ReadExpandedOwl(fresh));
-        Assert.Equal(new ScreenPoint(82, 338), reader.ReadExpandedOwl(delayed));
-        Assert.False(reader.OwlHasReturnedToCorner(casting));
+        var livePath = Path.Combine(root.FullName,
+            "tests/fixtures/evidence/2026-12-14/snow-owl-chain/four-feathers.png");
+        if (!Directory.Exists(evidence) || !File.Exists(livePath)) return;
+        using var reader = new BattleNinjutsuReader(Path.Combine(root.FullName, "assets"));
+        using var battle = new BattleNinjutsu(NinjutsuMode.Bounty);
+        using var fresh = Read(Path.Combine(evidence, "fresh.png"));
+        using var charging = Read(Path.Combine(evidence, "charging.png"));
+        using var dark = Read(Path.Combine(evidence, "casting.png"));
+        using var spent = Read(Path.Combine(evidence, "spent.png"));
+        using var live = Read(livePath);
+        using var noFeathers = live.Clone();
+        using (var outsideButton = new Mat(noFeathers, new Rect(155, 250, 60, 195)))
+            outsideButton.SetTo(Scalar.Black);
+        Assert.Equal((new ScreenPoint(82, 338), (ScreenPoint?)null), reader.ReadButtons(fresh, true, true));
+        Assert.Equal((null, null), reader.ReadButtons(charging, true, true));
+        Assert.Equal((null, null), reader.ReadButtons(dark, true, true));
+        Assert.Equal((null, null), reader.ReadButtons(spent, true, true));
+        Assert.Equal(((ScreenPoint?)null, new ScreenPoint(82, 338)), reader.ReadButtons(live, true, true));
+        Assert.Equal(reader.ReadButtons(live, true, true), reader.ReadButtons(noFeathers, true, true));
+
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         Apply(1, fresh);
-        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) >= 1, 1000));
-        await Task.Delay(1000);
-        Apply(2, casting); // A single sampled cinematic frame is not a recharge.
-        await Task.Delay(1000);
-        Apply(3, delayed);
-        Assert.Single(device.Presses);
-        await Task.Delay(1000);
-        Apply(4, charging); // One sampled return to the corner is enough.
-        await Task.Delay(1000);
-        Apply(5, fresh);
-        Assert.True(SpinWait.SpinUntil(() => device.Presses.Count == 2, 1000));
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) == 1, 1000));
+        Apply(2, dark);
+        Apply(3, noFeathers);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) == 2, 1000));
+        Apply(4, spent);
+        Assert.Equal(2, device.Presses.Count);
 
-        Mat Read(string name)
+        void Apply(int sequence, Mat frame)
         {
-            using var part = Cv2.ImRead(Path.Combine(evidence, name + ".png"));
+            Assert.True(touch.TryStamp(sequence, out var stamp));
+            var skill = reader.ReadButtons(frame, true, true);
+            battle.Update(new GameScreen(stamp, GameScene.Battle), touch, skill.Ready, skill.FollowUp, frame);
+        }
+
+        static Mat Read(string path)
+        {
+            using var part = Cv2.ImRead(path);
             Assert.False(part.Empty());
             var full = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
             using var hud = new Mat(full, new Rect(0, 0, part.Width, part.Height));
             Cv2.CvtColor(part, hud, ColorConversionCodes.BGR2RGBA);
             return full;
-        }
-
-        void Apply(int seq, Mat frame)
-        {
-            Assert.True(touch.TryStamp(seq, out var stamp));
-            battle.UpdateExpandedOwl(new GameScreen(stamp, GameScene.Battle), touch,
-                reader.ReadExpandedOwl(frame), reader.OwlHasReturnedToCorner(frame));
         }
     }
 }

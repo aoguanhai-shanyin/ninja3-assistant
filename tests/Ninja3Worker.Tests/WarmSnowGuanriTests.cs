@@ -36,6 +36,18 @@ public sealed class WarmSnowGuanriTests
     }
 
     [Fact]
+    public void FlightOnlyStillFiresAgainWhenRightIsReady()
+    {
+        var skill = new WarmSnowGuanri();
+        var flight = WarmSnowSchoolSkills.SlotId.Flight;
+        Assert.Equal(flight, skill.Observe(Ready, true, At(0), null, allowCounter: false)?.Slot);
+        skill.Submitted(flight, At(0), Task.FromResult(true));
+        Assert.Null(skill.Observe(Ready, true, At(210), null, allowCounter: false));
+        Assert.Equal(flight, skill.Observe(Ready, true, At(420), null, allowCounter: false)?.Slot);
+        Assert.Equal(WarmSnowSchoolSkills.SlotId.Counter, skill.Observe(Ready, true, At(500), null)?.Slot);
+    }
+
+    [Fact]
     public void FailedOrEmptyFlightCannotSpendRightFirst()
     {
         var skill = new WarmSnowGuanri();

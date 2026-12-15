@@ -250,6 +250,43 @@ internal sealed class GameScreenReader : IDisposable
                 Add("warm-snow/landing-title", new(115, 15, 310, 105), .93, 28);
                 Add("warm-snow/solo", new(365, 248, 97, 198), .90, 30);
                 Add("warm-snow/temple", new(150, 70, 194, 47), .85, 18);
+                Add("warm-snow/difficulty-open", new(0, 165, 1280, 106), .90, 30);
+                Add("warm-snow/difficulty-banner", new(465, 66, 129, 96), .90, 32);
+                Add("warm-snow/difficulty-close", new(1145, 67, 87, 81), .89, 33);
+                Add("warm-snow/difficulty-fine", new(578, 77, 125, 86), .91, 30);
+                Add("warm-snow/difficulty-keep", new(530, 579, 222, 51), .90, 30);
+                Add("warm-snow/difficulty-select", new(540, 579, 199, 51), .90, 30);
+                Add("warm-snow/difficulty-left", new(25, 351, 58, 83), .85, 38);
+                AddFixedExitTemplate("warm-snow/multi-entry", new(824, 258, 81, 184), .89);
+                AddFixedExitTemplate("warm-snow/multi-title", new(82, 10, 204, 91), .91);
+                AddFixedExitTemplate("warm-snow/multi-daily-damage", new(494, 144, 150, 70), .93);
+                AddFixedExitTemplate("warm-snow/multi-tier-400", new(1043, 217, 82, 32), .91);
+                if (File.Exists(Path.Combine(assets, "warm-snow/multi-reward-claimed.png")))
+                    Add("warm-snow/multi-reward-claimed", new(652, 163, 61, 45), .93, 10);
+                AddFixedExitTemplate("warm-snow/multi-join", new(1023, 302, 88, 299), .88);
+                AddFixedExitTemplate("warm-snow/multi-refresh", new(960, 251, 138, 49), .89);
+                AddFixedExitTemplate("warm-snow/multi-join-full", new(448, 237, 390, 42), .93);
+                AddFixedExitTemplate("warm-snow/multi-join-failed", new(509, 237, 264, 42), .93);
+                AddFixedExitTemplate("warm-snow/multi-refresh-cooldown", new(975, 258, 87, 39), .92);
+                AddFixedExitTemplate("warm-snow/multi-room-three", new(935, 307, 78, 264), .92);
+                AddFixedExitTemplate("warm-snow/multi-room-four", new(935, 307, 78, 264), .92);
+                AddFixedExitTemplate("warm-snow/multi-buff-title", new(540, 65, 210, 48), .93);
+                AddFixedExitTemplate("warm-snow/multi-buff-select", new(177, 530, 930, 82), .91);
+                AddFixedExitTemplate("warm-snow/multi-buff-rage", new(160, 376, 956, 60), .94);
+                AddFixedExitTemplate("warm-snow/multi-buff-shuriken", new(160, 376, 956, 60), .94);
+                AddFixedExitTemplate("warm-snow/multi-he-luo-portrait", new(370, 21, 83, 62), .92);
+                AddFixedExitTemplate("warm-snow/multi-room", new(106, 18, 205, 68), .91);
+                AddFixedExitTemplate("warm-snow/multi-ready", new(1054, 630, 120, 66), .93);
+                AddFixedExitTemplate("warm-snow/multi-readied", new(1016, 626, 195, 77), .91);
+                AddFixedExitTemplate("warm-snow/multi-result", new(454, 4, 397, 129), .89);
+                AddFixedExitTemplate("warm-snow/multi-result-personal", new(323, 392, 249, 66), .91);
+                AddFixedExitTemplate("warm-snow/multi-result-return", new(531, 642, 217, 57), .88);
+                AddFixedExitTemplate("warm-snow/multi-spectator", new(805, 252, 60, 306), .87);
+                AddFixedExitTemplate("warm-snow/multi-battle-emote", new(1178, 388, 102, 115), .85);
+                if (File.Exists(Path.Combine(assets, "weekend-brawl/relay-title.png")))
+                    Add("weekend-brawl/relay-title", new(482, 36, 305, 70), .90, alias: "warm-snow/multi-relay-title");
+                // The reward hint follows its tier slot, including the already-claimed left tiers.
+                AddFixedExitTemplate("warm-snow/multi-tooltip", new(232, 137, 631, 72), .90);
                 Add("warm-snow/statue-figure", new(0, 142, 1280, 252), .90, 27);
                 Add("warm-snow/statue-unlimited-figure", new(0, 80, 1280, 115), .86, 30);
                 Add("warm-snow/statue-unlimited", new(80, 165, 1120, 102), .91, 30);
@@ -1369,20 +1406,27 @@ internal sealed class GameScreenReader : IDisposable
     }
 
     internal (WarmSnowDailyPage Page, WarmSnowBattleControls? Controls, WarmSnowRunPage Run) ReadWarmSnowFrame(
-        Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool preferCombat, bool explore = false, bool skipRoomRelic = false, bool skipBlankPortal = false)
+        Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool preferCombat, bool explore = false, bool skipRoomRelic = false, bool skipBlankPortal = false, bool? difficultyVerified = null)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
         if (preferCombat && WarmSnowBattleControls.Read(this, upright) is { } battle) return (default, battle, default);
         var page = WarmSnowDailyPage.Read(this, upright);
         if (page.Panel != WarmSnowPanel.Unknown) return (page, null, default);
         if (!preferCombat && WarmSnowBattleControls.Read(this, upright) is { } opened) return (default, opened, default);
-        return (default, null, WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore, skipRoomRelic, skipBlankPortal));
+        return (default, null, WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore, skipRoomRelic, skipBlankPortal, difficultyVerified));
     }
 
-    internal WarmSnowRunPage ReadWarmSnowRun(Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool explore = false)
+    internal (WarmSnowMultiScreen, WarmSnowBattleControls?) ReadWarmSnowMultiplayer(Mat upright,
+        bool mayChooseBook = false, bool readFinalBoss = true, bool confirmedFinalBoss = false)
     {
         Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
-        return WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore);
+        return WarmSnowMultiplayer.Read(this, upright, mayChooseBook, readFinalBoss, confirmedFinalBoss);
+    }
+
+    internal WarmSnowRunPage ReadWarmSnowRun(Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool explore = false, bool? difficultyVerified = null)
+    {
+        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        return WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore, difficultyVerified: difficultyVerified);
     }
 
     internal WarmSnowBattleControls? ReadWarmSnowBattle(Mat upright)
@@ -1742,6 +1786,11 @@ internal sealed class GameScreenReader : IDisposable
     public bool IntelligenceRewardClaimed(Rect row) => Match("intelligence-tasks/claimed-label", row) is not null;
 
     internal ScreenPoint? MatchOptional(string name) => templates.ContainsKey(name) ? Match(name) : null;
+    internal ScreenPoint? MatchOptional(string name, Rect area) =>
+        templates.ContainsKey(name) ? Match(name, area) : null;
+
+    internal ScreenPoint? MatchWhenDimmed(string name) =>
+        templates.ContainsKey(name) ? Match(name, dimmed: true) : null;
 
     internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false)
     {

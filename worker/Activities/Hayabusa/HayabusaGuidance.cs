@@ -33,7 +33,7 @@ internal sealed class HayabusaGuidance(string assets) : IDisposable
     private long lastJump;
     private long ropeMismatchSince, lastRopeRecovery;
     private (int Height, long SeenAt)? lastRope;
-    private readonly HayabusaWeapons weapons = new(readTrainingCountdown: true);
+    private readonly HayabusaWeapons weapons = new(readTrainingCountdown: true, allowSecondStage: true);
     internal bool RetryUnspentWeapons { set => weapons.RetryUnspent = value; }
     internal bool IsWeaponRetry(ScreenPoint point) => weapons.RetryOffer == point;
     private long lastThreat;

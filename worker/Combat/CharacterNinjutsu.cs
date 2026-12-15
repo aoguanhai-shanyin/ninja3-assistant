@@ -110,7 +110,8 @@ internal sealed class CharacterNinjutsu : IDisposable
 
     // A true result reserves only the ninjutsu button. Weapons, links and cards still run this frame.
     public bool Update(GameScreen screen, Mat rgba, TouchLoop touch, ScreenPoint? ready, Action<string>? status = null,
-        NinjutsuMode mode = NinjutsuMode.Abyss, int finger = 3, int hold = 20, bool relocatedReady = false)
+        NinjutsuMode mode = NinjutsuMode.Abyss, int finger = 3, int hold = 20, bool relocatedReady = false,
+        Action<Task<bool>>? submitted = null)
     {
         long now = screen.Frame.CapturedAt;
         if (press is { IsCompleted: false }) return true;
@@ -164,7 +165,7 @@ internal sealed class CharacterNinjutsu : IDisposable
             else if (ninja == Ninja.Pepper && taps == 3)
             {
                 // The same art is visible while the second choice is still on-screen. Wait for it to spend.
-                if (branch is { } upperButton && (!UpperBright(rgba, upperButton) || !At(rgba, upperButton, upper)))
+                if (branch is { } upperButton && LocateReadyPepperUpper(rgba, upperButton) is null)
                     target = PepperPrimary(rgba, ready, mode);
             }
             else
@@ -173,9 +174,13 @@ internal sealed class CharacterNinjutsu : IDisposable
                 branch ??= Find(rgba, icon);
                 if (branch is { } cached)
                 {
-                    if (ninja == Ninja.Pepper && !UpperBright(rgba, cached)) upperWentDark |= taps == 2;
-                    else if ((ninja != Ninja.Pepper || taps != 2 || upperWentDark) && At(rgba, cached, icon))
-                        target = cached;
+                    if (ninja == Ninja.Pepper)
+                    {
+                        var lit = LocateReadyPepperUpper(rgba, cached);
+                        if (lit is null) upperWentDark |= taps == 2;
+                        else if (taps != 2 || upperWentDark) target = lit;
+                    }
+                    else if (At(rgba, cached, icon)) target = cached;
                 }
             }
         }
@@ -188,6 +193,7 @@ internal sealed class CharacterNinjutsu : IDisposable
         if (BattleNinjutsu.Submit(screen, touch, point, finger, hold) is { } receipt)
         {
             press = receipt;
+            submitted?.Invoke(receipt);
             bloodPrimaryPress = ninja == Ninja.Blood && taps == 0;
             if (bloodPrimaryPress) bloodCastAt = now;
             nextAction = now + Qpc.Milliseconds(165);
@@ -228,14 +234,22 @@ internal sealed class CharacterNinjutsu : IDisposable
         }
     }
 
-    private bool UpperBright(Mat rgba, ScreenPoint point)
+    internal ScreenPoint? LocateReadyPepperUpper(Mat rgba, ScreenPoint previous)
     {
-        // Pepper's cooling tiger can still match its artwork at .94. Wait for its illumination to return.
+        if (upper.Length == 0) return null;
+        // During the first animation the upper choice can move a few pixels.
+        // Confirm the artwork locally, then measure brightness at its matched center.
         var icon = upper[0];
-        using var artwork = new Mat(rgba, new Rect(point.X - icon.Width / 2, point.Y - icon.Height / 2,
+        var box = Around(previous, Math.Max(icon.Width, icon.Height) / 2 + 12);
+        using var patch = new Mat(rgba, box);
+        using var local = patch.CvtColor(ColorConversionCodes.RGBA2GRAY);
+        if (Best(local, upper, out var center) < .86) return null;
+        var match = new ScreenPoint(box.X + center.X, box.Y + center.Y);
+        if (Math.Abs(match.X - previous.X) > 12 || Math.Abs(match.Y - previous.Y) > 12) return null;
+        using var artwork = new Mat(local, new Rect(center.X - icon.Width / 2, center.Y - icon.Height / 2,
             icon.Width, icon.Height));
-        var mean = Cv2.Mean(artwork);
-        return .299 * mean.Val0 + .587 * mean.Val1 + .114 * mean.Val2 >= upperReadyBrightness;
+        // Cooling artwork can still match the shape, so do not rearm on shape alone.
+        return Cv2.Mean(artwork).Val0 >= upperReadyBrightness ? match : null;
     }
 
     private ScreenPoint? BloodBranch(Mat rgba)

@@ -27,7 +27,7 @@ internal sealed class WarmSnowSchoolSkills
     private long lastSchoolTap = -1, lastFlightTap = -1;
     internal bool HasPendingInput => flight.Pressed is { IsCompleted: false } || counter.Pressed is { IsCompleted: false };
 
-    internal Offer? Observe(Mat rgba, WarmSnowBattleControls controls, bool ninjutsuReady, long now, Action<string>? status)
+    internal Offer? Observe(Mat rgba, WarmSnowBattleControls controls, bool ninjutsuReady, long now, Action<string>? status, bool allowCounter = true)
     {
         bool possible = controls.FlightReady.HasValue || controls.FlightDark || controls.SchoolReady || controls.SchoolCooling;
         bool boss = possible && HasBossBar(rgba);
@@ -42,7 +42,7 @@ internal sealed class WarmSnowSchoolSkills
         if (controls.FlightReady is { } left && Eligible(flight) &&
             (lastFlightTap < 0 || now - lastFlightTap >= Qpc.Milliseconds(420)))
             return new(SlotId.Flight, left);
-        if (controls.SchoolReady && Eligible(counter)) return new(SlotId.Counter, controls.SchoolButton);
+        if (allowCounter && controls.SchoolReady && Eligible(counter)) return new(SlotId.Counter, controls.SchoolButton);
         return null;
 
         bool Eligible(Slot slot) => slot.Attempts == 0 ||

@@ -216,11 +216,8 @@ internal sealed class BountyBattleReader : IDisposable
 // Shared team combat. Oni advances on its own; bounty and boss routes skate to collect coins.
 internal sealed class BountyBattle(bool autoRuns = false, string? assets = null) : IDisposable
 {
-    private readonly BattleMovement movement = new();
-    private readonly BattleNinjutsu ninjutsu = new(autoRuns ? NinjutsuMode.Oni : NinjutsuMode.Bounty, assets);
-    private long lowCoinsUntil;
+    private readonly BattleKernel kernel = new(assets, autoRuns ? NinjutsuMode.Oni : NinjutsuMode.Bounty);
     private long generation;
-    private long lastWeapon;
     private long nextHudScan;
     private long lastHudAction;
     private readonly long[] lastSlot = new long[TeamBattleHud.Slots];
@@ -240,17 +237,8 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
             Reset(frame, touch);
             return;
         }
-        if (!autoRuns && screen.Terrain == BountyTerrain.Ground)
-        {
-            if (screen.LowCoinBand)
-                lowCoinsUntil = frame.CapturedAt + Qpc.Milliseconds(300);
-            movement.GroundSkate(frame, touch, stayLow: frame.CapturedAt < lowCoinsUntil);
-        }
-        else
-        {
-            lowCoinsUntil = 0;
-            movement.Stop(frame, touch);
-        }
+        kernel.DriveGround(frame, touch,
+            !autoRuns && screen.Terrain == BountyTerrain.Ground && !screen.OnRope, screen.LowCoinBand);
 
         bool useSkills = autoRuns || screen.Terrain == BountyTerrain.Boss;
         if (!useSkills)
@@ -265,7 +253,7 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
             nextHudScan = now + Qpc.Milliseconds(110);
             // Open only slots with a ready border or a picked-up card. Use a separate finger so
             // these taps don't replace the weapon sequence or a ninjutsu cast.
-            for (int slot = 0; slot < (autoRuns ? TeamBattleHud.Slots : 2); slot++)
+            for (int slot = 0; slot < (autoRuns ? 6 : 2); slot++)
             {
                 if (now - lastSlot[slot] < Qpc.Milliseconds(650) ||
                     TeamBattleHud.Ready(hud, autoRuns, slot) is not { } point ||
@@ -277,34 +265,20 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
         if (!useSkills) return;
 
         var pixels = skillHud ?? hud;
+        if (pixels is not null) kernel.Ninjutsu.ObserveCharacter(pixels, frame.CapturedAt);
         var ready = screen.FollowUpNinjutsu is null && pixels is not null
-            ? ninjutsu.ReadPrimary(pixels, screen.Ninjutsu, includePortrait: autoRuns, requireGold: !autoRuns)
+            ? kernel.Ninjutsu.ReadPrimary(pixels, screen.Ninjutsu, includePortrait: autoRuns, requireGold: !autoRuns)
             : screen.Ninjutsu;
-        ninjutsu.Update(current, touch, ready, screen.FollowUpNinjutsu, pixels, rewardQuotaExhausted);
-        if (!autoRuns && now - lastWeapon >= Qpc.Milliseconds(400))
-        {
-            long expires = frame.CapturedAt + Qpc.Milliseconds(200);
-            long delay = now + Qpc.Milliseconds(65);
-            long last = delay + Qpc.Milliseconds(65);
-            if (delay + Qpc.Milliseconds(35) > expires)
-                return;
-            System.Collections.Immutable.ImmutableArray<TouchStep> weapons =
-                screen.AdditionalWeapon is { } extra && last + Qpc.Milliseconds(35) <= expires
-                ? [Weapon(new(380, 630), now, true), Weapon(new(900, 630), delay, false), Weapon(extra, last, false)]
-                : [Weapon(new(380, 630), now, true), Weapon(new(900, 630), delay, false)];
-            if (touch.Submit(new(frame, now, expires, 4, false, weapons)))
-                lastWeapon = now;
-        }
-
-        static TouchStep Weapon(ScreenPoint point, long when, bool immediate) =>
-            new(point.X, point.Y, when, when + Qpc.Milliseconds(15), when + Qpc.Milliseconds(35), immediate, 20);
+        kernel.UpdateNinjutsu(current, touch, ready, screen.FollowUpNinjutsu, pixels, rewardQuotaExhausted);
+        // Inner slots are handled as activity actions above; only the outer two are weapons.
+        bool castWeapon = pixels is not null && kernel.TryWeapon(current, touch, pixels, innerY: null);
+        if (!castWeapon && !autoRuns)
+            kernel.TrySceneSkill(current, touch, screen.AdditionalWeapon);
     }
 
     public void Reset(FrameStamp frame, TouchLoop touch)
     {
-        movement.Stop(frame, touch);
-        lowCoinsUntil = 0;
-        ResetSkills(frame, touch);
+        kernel.Stop(frame, touch);
         nextHudScan = 0;
         if (lastHudAction == 0) return;
         touch.Revoke(frame, 5);
@@ -314,10 +288,9 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
 
     private void ResetSkills(FrameStamp frame, TouchLoop touch)
     {
-        ninjutsu.Stop(frame, touch);
-        if (lastWeapon != 0) touch.Revoke(frame, 4);
-        lastWeapon = 0;
+        kernel.Ninjutsu.Stop(frame, touch);
+        kernel.ResetWeapons(frame, touch);
     }
 
-    public void Dispose() => ninjutsu.Dispose();
+    public void Dispose() => kernel.Dispose();
 }

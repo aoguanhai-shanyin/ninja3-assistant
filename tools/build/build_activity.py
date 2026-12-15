@@ -18,7 +18,6 @@ FAMILY_ABYSS_SOURCES = (
     "Activities/Abyss/FamilyAbyssCards.cs",
     "Activities/Abyss/FamilyAbyssCardVision.cs",
     "Activities/Abyss/FamilyAbyssBattle.cs",
-    "Activities/Hayabusa/HayabusaWeapons.cs",
     "Activities/Abyss/AbyssScreen.cs",
     "Activities/Hayabusa/HayabusaRelayNinjutsu.cs",
     "Combat/RopeBossAvoidance.cs",
@@ -29,6 +28,10 @@ FAMILY_COURTYARD_SOURCE = "Activities/Family/FamilyCourtyardNavigation.cs"
 ABYSS_DUNGEON_SOURCES = (
     "Activities/Abyss/AbyssScreen.cs", "Activities/Abyss/AbyssDungeonCombat.cs",
     "Activities/Weekend/RaceAvoidance.cs", "Combat/BattleCardBelt.cs",
+)
+WARM_SNOW_COMBAT_SOURCES = (
+    "Activities/WarmSnow/WarmSnowCombat.cs", "Activities/WarmSnow/WarmSnowRopeDodge.cs",
+    "Activities/WarmSnow/WarmSnowSchoolSkills.cs", "Activities/WarmSnow/WarmSnowGuanri.cs",
 )
 SOURCES = {
     "family-boss": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE),
@@ -89,6 +92,13 @@ SOURCES = {
     ),
     "reverse-bounty": ("Activities/Bounty/ReverseBounty.cs",),
     "training-probe": ("Diagnostics/TrainingProbe.cs",),
+    "training-combat": ("Diagnostics/TrainingCombatRules.cs",),
+    "warm_snow": (
+        "Activities/WarmSnow/WarmSnowDaily.cs", "Activities/WarmSnow/WarmSnowClaimFlow.cs",
+        "Activities/WarmSnow/WarmSnowTalentFlow.cs", "Activities/WarmSnow/WarmSnowReturnFlow.cs",
+        *WARM_SNOW_COMBAT_SOURCES,
+    ),
+    "warm_snow_multi": ("Activities/WarmSnow/WarmSnowMultiplayer.cs", *WARM_SNOW_COMBAT_SOURCES),
 }
 
 

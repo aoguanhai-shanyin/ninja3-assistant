@@ -79,6 +79,14 @@ internal static class Program
             int bountySquad = 0;
             if (mode == "run" && (!int.TryParse(Option("--bounty-squad") ?? "0", out bountySquad) || bountySquad is < 0 or > 20))
                 throw new ArgumentException("悬赏小队编号必须在 0 到 20 之间，0 表示沿用当前小队。");
+            int? snowMultiplayerSquad = null;
+            if (args.Contains("--warm-snow-multi-squad"))
+            {
+                if (mode != "run" || !int.TryParse(Required("--warm-snow-multi-squad"), out int selectedSnowSquad) ||
+                    selectedSnowSquad is < 0 or > 20)
+                    throw new ArgumentException("雪落多人小队需要 --mode run，编号 0 到 20，0 表示沿用当前小队。");
+                snowMultiplayerSquad = selectedSnowSquad;
+            }
             if (mode != "run" && args.Contains("--weekend-squad"))
                 throw new ArgumentException("周末小队需要 --mode run。");
             if (mode is "run" or "hayabusa" or "hayabusa-debug" or "boss-profile" or "simulate")
@@ -97,6 +105,18 @@ internal static class Program
                     var (bossStrategy, strategyVersion) = BossDodgeStrategy.Resolve(Option("--boss-strategy-version"), Option("--activity-directory"));
                     Emit("verification", await new BossDodgeReplay(bossStrategy).Verify(Option("--boss-profile"), strategyVersion));
                     break;
+                case "training-probe" when args.Contains("--shared-combat"):
+                    {
+                        string trainingFolder = Required("--folder");
+                        int trainingIndex = RequiredIndex();
+                        using var practice = new BattleKernelProbe(assets, action => Emit("training", action),
+                            args.Contains("--cast-when-ready") ? SkillStart.AsSoonAsReady : SkillStart.AfterBossAppears,
+                            Option("--combat-scene-mod"));
+                        using var source = await new MuMuStartup(trainingFolder, trainingIndex).OpenCapture();
+                        await Control(practice, source, new NativeTouchDevice(source), completion: practice.Completion,
+                            periodicMetrics: true, captureRates: new CaptureRates(1, 20, 10));
+                        break;
+                    }
                 case "training-probe":
                     string folder = Required("--folder");
                     int index = RequiredIndex();
@@ -236,7 +256,7 @@ internal static class Program
                     string[] tasks = taskOption < 0 ? [] :
                         args.Skip(taskOption + 1).TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal))
                         .Distinct(StringComparer.Ordinal).ToArray();
-                    if (tasks.Any(task => task is not ("monthly" or "limited" or "blessing" or "weapon" or "curse" or "house" or "friend_rice" or "pet_feed" or "rank" or "village" or "bounty_shop" or "daily_shop" or "arena_reward" or "landlady_quiz" or "bounty" or "bounty_s" or "bounty_order" or "battle_pass" or "workshop" or "regional_boss" or "mail" or "family_boss" or "warm_snow")))
+                    if (tasks.Any(task => task is not ("monthly" or "limited" or "blessing" or "weapon" or "curse" or "house" or "friend_rice" or "pet_feed" or "rank" or "village" or "bounty_shop" or "daily_shop" or "arena_reward" or "landlady_quiz" or "bounty" or "bounty_s" or "bounty_order" or "battle_pass" or "workshop" or "regional_boss" or "mail" or "family_boss" or "warm_snow" or "warm_snow_multi")))
                         throw new ArgumentException("每日任务名称无效。");
                     bool snowExplore = args.Contains("--warm-snow-explore");
                     if (snowExplore && !tasks.Contains("warm_snow", StringComparer.Ordinal))
@@ -269,7 +289,7 @@ internal static class Program
                             abyss, familyAbyss, familyWar, familyWarFill, familyBossHelp, xumi,
                             weekend && rotation is null ? Option("--weekend-mode") ?? "daily" : null,
                             Option("--weekend-activity") ?? "multiplayer", rotation, weekendSquad, hidden, startup!, bountySquad,
-                            Option("--bounty-alt-name"), joinInterval, captureRates, reverseBounty, snowExplore);
+                            Option("--bounty-alt-name"), joinInterval, captureRates, reverseBounty, snowExplore, snowMultiplayerSquad);
                     else
                         throw new ArgumentException("未开启任何任务。");
                     break;
@@ -577,7 +597,8 @@ internal static class Program
         bool abyssEnabled, FamilyAbyssOptions? familyAbyss, bool familyWar, bool familyWarFill, bool familyBossHelp, bool xumiEnabled,
         string? weekendMode, string weekendActivity,
         IReadOnlyDictionary<string, string>? weekendRotation, int weekendSquad, bool hidden, WorkerCommands commands,
-        int bountySquad, string? bountyAltName, int joinInterval, CaptureRates captureRates, bool reverseBounty, bool snowExplore)
+        int bountySquad, string? bountyAltName, int joinInterval, CaptureRates captureRates, bool reverseBounty, bool snowExplore,
+        int? snowMultiplayerSquad = null)
     {
         if (bountyGrade is not ("A" or "B" or "C" or "D"))
             throw new ArgumentException("每日普通悬赏等级必须为 A、B、C 或 D。");
@@ -987,11 +1008,20 @@ internal static class Program
                     RecheckAt: () => CreativeWorkshop.NextWeek(DateTimeOffset.UtcNow));
             }, eligible: () => CreativeWorkshop.IsOpen(DateTimeOffset.UtcNow));
         }
+        if (tasks.Contains("warm_snow_multi", StringComparer.Ordinal))
+        {
+            daily.AddLongRunning("雪落忍界多人日常", () =>
+            {
+                var multi = Activities.WarmSnowMulti.Factory(assets, ocr, message => Emit("status", message));
+                return new(multi, multi, multi.Completion, () => Emit("status", multi.CompletionStatus));
+            }, eligible: () => WarmSnowDailyPage.IsOpen(DateTimeOffset.UtcNow),
+                checkDailyBeforeOpening: true, squad: snowMultiplayerSquad ?? bountySquad);
+        }
         if (tasks.Contains("warm_snow", StringComparer.Ordinal))
         {
             daily.AddLongRunning(snowExplore ? "雪落忍界单人探索" : "雪落忍界单人日常", () =>
             {
-                var snow = new WarmSnowDaily(assets, message => Emit("status", message), exploreAfterDaily: snowExplore);
+                var snow = Activities.WarmSnow.Factory(assets, message => Emit("status", message), snowExplore);
                 return new(snow, snow, snow.Completion, () => Emit("status", snowExplore ? "雪落忍界本轮探索已安全收尾。" : "雪落忍界两项日常奖励均已确认领取。"));
             }, eligible: () => WarmSnowDailyPage.IsOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: !snowExplore,
                 afterOtherTasks: snowExplore, background: snowExplore);

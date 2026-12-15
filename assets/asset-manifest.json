@@ -2193,6 +2193,12 @@
       "sha256": "3fc040ba2fd177e7f110acb3faea8eb83081289f85501f8d8ddf79fcf782e5f7"
     },
     {
+      "path": "ninjutsu-purple-chain.png",
+      "bytes": 4806,
+      "sha256": "a16b77b8741209990135fdc8868545f1d9983bc5f9410799e9418a7aecf9ab7e",
+      "source": "2026-12-14 MuMu 185 training after ghost armor entered, button interior only"
+    },
+    {
       "path": "ninjutsu-owl-expanded.png",
       "bytes": 2197,
       "sha256": "7e7c52ce2df4ce478821ae21cfae1ec41daf84e6e7e6fa46a3c8e29b84ca43a4"
@@ -3556,6 +3562,204 @@
       "bytes": 21409,
       "sha256": "23310bdf8c0306352fa72079a435dc5a7c0568bc87d6606e25ca2c27d194488d",
       "source": "2026-12-13 MuMu 185 chapter guide edge-of-frame dialogue"
+    },
+    {
+      "path": "warm-snow/difficulty-open.png",
+      "bytes": 16795,
+      "sha256": "1714af78fe465f6f5f953e317633a051ab43f621dd39025dce069ba146c82c5b",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/difficulty-close.png",
+      "bytes": 4813,
+      "sha256": "05acad5934dee55e031d4fbd854832ed67c1664ac368ec6064b579810c74ef44",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/difficulty-fine.png",
+      "bytes": 6882,
+      "sha256": "4a11f47353f0bf04a767a71d882d4426552e0a33ac98a011f58c605fe785b10f",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/difficulty-keep.png",
+      "bytes": 8904,
+      "sha256": "b5cd8c91cafbfd55aaffd512e47384e2624c1d29a2c1c18486b86a6c2c59e412",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/difficulty-select.png",
+      "bytes": 7093,
+      "sha256": "cafb16857fcd57d1a58a7b8a3ce5cfc2a90b87a32a244c53a2b4fc8098779165",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/difficulty-left.png",
+      "bytes": 2467,
+      "sha256": "f95d68477d22b152ce2f0364c70da678466647a854d5e189d2f5275847c2b0ad",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/difficulty-banner.png",
+      "bytes": 10495,
+      "sha256": "de63d504a78d41d6c9edd64bebbb6b08a7b642e070eac2719f63e8ee68d14aa2",
+      "source": "2026-12-14 MuMu Snow solo difficulty SDK frame"
+    },
+    {
+      "path": "warm-snow/multi-entry.png",
+      "bytes": 13003,
+      "sha256": "872b8e90c373dbde1be6c2ffa6f947337e4af3a3e69561c9bc79131e2346a2e5",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-title.png",
+      "bytes": 11571,
+      "sha256": "59c5d2a7b0f4736429cc5651b965d5bc37d81e27f3095dae53e6662f6b6cec6e",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-daily-damage.png",
+      "bytes": 13720,
+      "sha256": "3f02125d60886143b27d897294b9bc4061a3eb2b219a29735c763b0b47885858",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-tier-400.png",
+      "bytes": 2533,
+      "sha256": "ddc051f10dc391e68a1c70b26c0b4603c18f488587d1801bfd65c1e9a603c344",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-join.png",
+      "bytes": 5660,
+      "sha256": "cf35088d27cedff51b18a6c4b2a75b86497d778fb4f3ce6a2f9482a6a9082af4",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-refresh.png",
+      "bytes": 5899,
+      "sha256": "e87c4e852d62e08e7eee04e4adecb17b61de6a6871654cfc12e6dbc98904be2e",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-join-full.png",
+      "bytes": 20868,
+      "sha256": "ca52b6409a2078c4b1a1d79c92e7710e3efeb3d583ac4fd3390912d8a51887c1",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-join-failed.png",
+      "bytes": 13695,
+      "sha256": "b7c4b130d624eb3ab007233ba31794c5426ce453d15707757983e6bebfba7d3c",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-refresh-cooldown.png",
+      "bytes": 3251,
+      "sha256": "27a5f6832fb50e0b975cdbe129184194534fbca284532c39018112bff94489bf",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-room-three.png",
+      "bytes": 3752,
+      "sha256": "79e8c7a920ca44e860a8b368e7e176cfe348c5a4e3edbf8ffcc487a889d6bcf7",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-room-four.png",
+      "bytes": 3715,
+      "sha256": "2df05ba6d9f5b17b56bb5dcaef140a25db0d3692fa6945cc2cb14e836d084428",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-buff-title.png",
+      "bytes": 13526,
+      "sha256": "4e8302f172032ea57bbe0b0dda55861051a263ade1b8dc5e972435fbb0d1bf69",
+      "source": "MuMu Snow multiplayer buff screen; local template"
+    },
+    {
+      "path": "warm-snow/multi-buff-select.png",
+      "bytes": 5890,
+      "sha256": "d400ac05aee585a43f8a61d00a9cfef0d81a2f027150ad3297f8dc8c2bbdb59b",
+      "source": "MuMu Snow multiplayer buff screen; local template"
+    },
+    {
+      "path": "warm-snow/multi-buff-rage.png",
+      "bytes": 6308,
+      "sha256": "bf3059cf67605e1ee3524ac20e37072d97ce1cbd2776894336b6fd77886a14d3",
+      "source": "MuMu Snow multiplayer buff screen; local template"
+    },
+    {
+      "path": "warm-snow/multi-buff-shuriken.png",
+      "bytes": 8549,
+      "sha256": "a74f9172b2bb2951f3ac86f2a6e49d83eb14541d330c57aa2a61a9f41e4d0829",
+      "source": "MuMu Snow multiplayer buff screen; local template"
+    },
+    {
+      "path": "warm-snow/multi-he-luo-portrait.png",
+      "bytes": 3928,
+      "sha256": "f008793d3301aed24057f5b95ccd44d2fd3e3e4e460013643648e83d1eab87a6",
+      "source": "MuMu Snow multiplayer final boss HUD portrait, local SDK frame"
+    },
+    {
+      "path": "warm-snow/multi-room.png",
+      "bytes": 12203,
+      "sha256": "3548f0b967864220cd0340e10347eb1c17c7d9e28f0b0a2698f32dfddc0ea84b",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-ready.png",
+      "bytes": 5611,
+      "sha256": "1475f6ae4faad127bde1caf6e9a0949b93ee62131dfa101bcdb17b9fe0651a27",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-readied.png",
+      "bytes": 10393,
+      "sha256": "c7b83ba7903a1cc7ec133a4e588db0fae0be814e429c4eda60b70fe4edac932d",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-result.png",
+      "bytes": 43726,
+      "sha256": "e65db8c83cc7300e7001027b8a5e57312c26bbd1731b16f6cb8d97bd44b201f3",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-result-personal.png",
+      "bytes": 15455,
+      "sha256": "657e009e563a5a74f72f0b32944863cf3fd2ad4700f90345bb0b4aeb884fdf0e",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-result-return.png",
+      "bytes": 7244,
+      "sha256": "50da39e3af23651829388bca333ac7e7a929f6bfca2676180b0711108e2fa0f1",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-spectator.png",
+      "bytes": 871,
+      "sha256": "9e30df1b198749e04abf5bc64bd6d19ecdeff69e7f5c9410f30007ddc304ddcf",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-battle-emote.png",
+      "bytes": 7318,
+      "sha256": "792ebcd6627aa3dfdc91da4965553030647e139249e1063693f95d87796bcdfa",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
+    },
+    {
+      "path": "warm-snow/multi-reward-claimed.png",
+      "bytes": 1323,
+      "sha256": "9f2b770f7b0935818f4f0854af7faafbf0ddd346616cfc0bd87d29abce871ac9",
+      "source": "2026-12-14 MuMu 185 SDK; dimmed claimed reward icon"
+    },
+    {
+      "path": "warm-snow/multi-tooltip.png",
+      "bytes": 3394,
+      "sha256": "bd45d987341b7186101e112f234ae6cd2c55e0f9e29a81d88cd9fe27ac90be1e",
+      "source": "MuMu Snow multiplayer SDK frame; local template"
     }
   ]
 }

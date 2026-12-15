@@ -21,8 +21,8 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
     private static readonly int[] DeckSlots = [663, 769, 875], CardColumns = [672, 815, 958, 1102];
     private readonly GameScreenReader reader = new(assets, navigation: true, weekendBrawl: true, weekendModels: models);
     private readonly BattleNinjutsuReader skillReader = new(assets);
-    private readonly BattleNinjutsu ninjutsu = new(NinjutsuMode.Brawl, assets);
-    private readonly BattleMovement movement = new();
+    private readonly BattleKernel combat = new(assets, NinjutsuMode.Brawl);
+    private BattleNinjutsu Ninjutsu => combat.Ninjutsu;
     private readonly WeekendRopeTraversal rope = new(assets);
     private readonly RaceAvoidance avoidance = new(brawl: true,
         spikeImage: Path.Combine(assets, "weekend-obstacles", "spike.png"));
@@ -35,7 +35,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
     private ScreenPoint? claimChest, chestHelp;
     private Page page, previous;
     private string? deckCard, pendingCard;
-    private long generation, lastProgress, nextTap, dodgeUntil, nextDodgeReport, nextSkill, cardDeadline, nextCard;
+    private long generation, lastProgress, nextTap, dodgeUntil, nextDodgeReport, nextSkill, utilityUntil, cardDeadline, nextCard;
     private long ropeSeenAt, nextRoundWaitUntil;
     private readonly long[] cardRetryAt = new long[9];
     private (int Slot, ulong Badge, long At, Task<bool> Pressed)? cardUse;
@@ -207,13 +207,18 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         if (generation != frame.Generation)
         {
             generation = frame.Generation;
-            ninjutsu.Reset();
+            Ninjutsu.Reset();
+            combat.ResetWeapons(frame, touch);
             request = null;
             if (lastProgress == 0) lastProgress = now;
         }
         if (previous != page)
         {
-            if (previous == Page.Battle) movement.Stop(frame, touch);
+            if (previous == Page.Battle)
+            {
+                combat.Movement.Stop(frame, touch);
+                combat.ResetWeapons(frame, touch);
+            }
             if (page != Page.Unknown) lastProgress = now;
             if (page is Page.Queue or Page.MatchConfirm or Page.Prepare or Page.Deck or Page.Shop) queued = true;
             if (page == Page.Shop) status("忍界乱斗已识别卡片商店。");
@@ -235,10 +240,10 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
                 nextRoundWaitUntil = 0;
                 currentStageScored = false;
                 avoidance.Reset();
-                dodgeUntil = nextSkill = nextCard = 0;
+                dodgeUntil = nextSkill = utilityUntil = nextCard = 0;
                 Array.Clear(cardRetryAt);
                 cardUse = null;
-                ninjutsu.Reset();
+                Ninjutsu.Reset();
                 pendingCard = null;
             }
             request = null;
@@ -513,7 +518,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         if (onRope)
         {
             ropeSeenAt = now;
-            movement.Stop(frame, touch);
+            combat.Movement.Stop(frame, touch);
             if (uprightGray is { } gray && rope.Hop(frame, gray, avoidance.ReadPlayer(rgba), touch, now) && now >= nextDodgeReport)
             {
                 status("忍界乱斗识别到绳索，已停止下翻并提交向上脱困。");
@@ -521,10 +526,10 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
             }
         }
         else if (ropeSeenAt != 0 && now - ropeSeenAt < Qpc.Milliseconds(350))
-            movement.Stop(frame, touch);
+            combat.Movement.Stop(frame, touch);
         else if (now >= dodgeUntil && avoidance.Dodge(rgba, [], frame.CapturedAt, uprightGray) is { } dodge)
         {
-            movement.Stop(frame, touch);
+            combat.Movement.Stop(frame, touch);
             bool doubleJump = avoidance.LastDodge is "pit" or "spike";
             bool submitted = doubleJump ? touch.Submit(new(frame, now, now + Qpc.Milliseconds(200), 5, false,
                 [Jump(0), Jump(160)])) : screen.TapAt(dodge, touch, finger: 5, holdMs: 35);
@@ -549,29 +554,33 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         else if (now >= dodgeUntil)
         {
             // Let the character auto-run up to the obstacle without spending a jump early.
-            if (avoidance.BrawlHazardAhead) movement.Stop(frame, touch);
-            else movement.RaceSkate(frame, touch);
+            if (avoidance.BrawlHazardAhead) combat.Movement.Stop(frame, touch);
+            else combat.Movement.RaceSkate(frame, touch);
         }
+        Ninjutsu.ObserveCharacter(rgba, frame.CapturedAt);
         var (ready, followUp) = skillReader.ReadButtons(rgba, onRope, frameGray: uprightGray);
-        var stage = ninjutsu.UsesHudFollowUp ? ValidNinjutsu(rgba, followUp) : null;
+        var stage = Ninjutsu.UsesHudFollowUp ? ValidNinjutsu(rgba, followUp) : null;
         var primary = stage is null
-            ? ValidNinjutsu(rgba, ready) ?? ReadNinjutsu(rgba) ?? ValidNinjutsu(rgba, ninjutsu.ReadLowerPepper(rgba))
+            ? ValidNinjutsu(rgba, ready) ?? ReadNinjutsu(rgba) ?? ValidNinjutsu(rgba, Ninjutsu.ReadLowerPepper(rgba))
             : null;
-        ninjutsu.Update(screen, touch, primary, stage, rgba, status: status);
-        if (now >= nextSkill)
+        combat.UpdateNinjutsu(screen, touch, primary, stage, rgba, status: status);
+        bool castWeapon = combat.TryWeapon(screen, touch, rgba, innerY: null, hold: 13,
+            suppressed: now < utilityUntil);
+        if (!castWeapon && frame.CapturedAt - combat.LastWeapon >= Qpc.Milliseconds(75) && now >= nextSkill)
         {
-            var weapon = TeamBattleHud.Ready(rgba, oni: false, 6) ?? TeamBattleHud.Ready(rgba, oni: false, 7);
             bool expanded = Enumerable.Range(0, 3).Any(i => CardReady(rgba, i) is not null || CardReady(rgba, i + 6) is not null);
             int row = expanded ? 6 : 3;
             // Like the race toolbar, a valid press is ignored by the game while a skill is cooling down.
             // Charged cards have their own press/consume checks below.
-            var steps = ImmutableArray.CreateBuilder<TouchStep>(4);
+            var steps = ImmutableArray.CreateBuilder<TouchStep>(3);
             long until = frame.CapturedAt + Qpc.Milliseconds(200);
-            if (weapon is { } point) Add(point);
             for (int slot = row; slot < row + 3; slot++)
                 if (CardReady(rgba, slot) is null) Add(CardPosition(slot));
             if (steps.Count > 0 && touch.Submit(new(frame, now, until, 4, false, steps.ToImmutable())))
+            {
+                utilityUntil = now + Qpc.Milliseconds(42 * (steps.Count - 1) + 34);
                 nextSkill = now + Qpc.Milliseconds(600);
+            }
 
             bool Add(ScreenPoint button)
             {
@@ -637,7 +646,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         rope.Dispose();
         reader.Dispose();
         skillReader.Dispose();
-        ninjutsu.Dispose();
+        combat.Dispose();
         if (ownsModels) models?.Dispose();
         evidence.Dispose();
         bgra.Dispose();

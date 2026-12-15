@@ -9,10 +9,9 @@ internal sealed class AbyssDungeonCombat(string? assets = null) : IDisposable
     private AbyssCoinObstacle priorCoinObstacle;
     private RaceAvoidance? course;
     private long courseAt, nextDodgeReport;
-    private readonly BattleNinjutsu ninjutsu = new(NinjutsuMode.Abyss, assets, assets is null ? null : BloodShadowLayout.ForWorker());
-    private readonly HayabusaWeapons weapons = new();
+    private readonly BattleKernel kernel = new(assets, NinjutsuMode.Abyss);
     private readonly DungeonChargeCards cards = new();
-    private long weaponsAt, jumpAt;
+    private long jumpAt;
     internal static readonly ScreenPoint JumpButton = new(1085, 625);
     // Preparation's side-scrolling camera keeps the runner in the left quarter.
     private static readonly ScreenPoint CourseRunner = new(290, 425);
@@ -33,20 +32,13 @@ internal sealed class AbyssDungeonCombat(string? assets = null) : IDisposable
     public void Update(AbyssScreen screen, Mat rgba, TouchLoop touch, long now, bool coinDungeon, bool useCourseAvoidance = true)
     {
         var game = new GameScreen(screen.Frame, GameScene.Battle);
-        ninjutsu.ObserveCharacter(rgba, now);
-        var ready = ninjutsu.ReadPrimary(rgba, screen.Ninjutsu, knownLower: screen.Ninjutsu is { Y: > 350 },
+        kernel.Ninjutsu.ObserveCharacter(rgba, now);
+        var ready = kernel.Ninjutsu.ReadPrimary(rgba, screen.Ninjutsu, knownLower: screen.Ninjutsu is { Y: > 350 },
             includePortrait: false, requireGold: true);
-        ninjutsu.Update(game, touch, ready, screen.FollowUpNinjutsu, rgba);
+        kernel.UpdateNinjutsu(game, touch, ready, screen.FollowUpNinjutsu, rgba);
         bool expandedCards = BattleCardBelt.AbyssExpanded(rgba);
-        var readyWeapon = weapons.Observe(rgba, first: null, screen.Frame.CapturedAt, innerY: expandedCards ? null : 618);
         bool castCard = expandedCards && cards.TryCast(game, rgba, touch);
-        if (!castCard && readyWeapon is { } weapon &&
-            now - weaponsAt >= Qpc.Milliseconds(75) &&
-            BattleNinjutsu.Submit(game, touch, weapon, finger: 4, hold: 20) is { } pressed)
-        {
-            weapons.Accepted(weapon, pressed);
-            weaponsAt = now;
-        }
+        kernel.TryWeapon(game, touch, rgba, innerY: expandedCards ? null : 618, hold: 20, suppressed: castCard);
         if (useCourseAvoidance && screen.Ground)
         {
             if (now - jumpAt >= Qpc.Milliseconds(370) &&
@@ -86,9 +78,9 @@ internal sealed class AbyssDungeonCombat(string? assets = null) : IDisposable
 
     public void ResetTimers()
     {
-        weaponsAt = jumpAt = 0;
-        ninjutsu.Reset();
-        weapons.Reset();
+        jumpAt = 0;
+        kernel.Ninjutsu.Reset();
+        kernel.ResetWeaponState();
         cards.Reset();
         ResetObstacle();
     }
@@ -102,7 +94,7 @@ internal sealed class AbyssDungeonCombat(string? assets = null) : IDisposable
 
     public void Dispose()
     {
-        ninjutsu.Dispose();
+        kernel.Dispose();
         course?.Dispose();
         coinRoute.Dispose();
     }

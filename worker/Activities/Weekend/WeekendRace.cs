@@ -15,14 +15,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private readonly WeekendVision vision = new(assets, model);
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true);
     private readonly BattleNinjutsuReader skillReader = new(assets);
-    private readonly BattleNinjutsu ninjutsu = new(NinjutsuMode.Race, assets);
+    private readonly BattleKernel combat = new(assets, NinjutsuMode.Race);
+    private BattleNinjutsu Ninjutsu => combat.Ninjutsu;
     private readonly RaceAvoidance avoidance = new(cameraTerrain:
         IsScoredSkate(activity, mode, Environment.GetCommandLineArgs()) ||
         activity == "samescreen" && (mode == "review" || mode == "unlimited" &&
         Environment.GetCommandLineArgs().Contains("--weekend-wall-review")) &&
         Environment.GetCommandLineArgs().Contains("--weekend-wall-terrain"));
     private readonly WeekendMatchProgress matches = progress ?? new();
-    private readonly BattleMovement movement = new();
     private readonly RaceTripleSkate triple = new();
     private readonly bool trialTripleSkate = activity == "samescreen" && mode == "unlimited" &&
         Environment.GetCommandLineArgs().Contains("--weekend-wall-review") &&
@@ -87,7 +87,6 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private bool observedRace;
     private bool liveControlsSeen;
     private bool recovering;
-    private bool weaponUsed;
     private bool leaving;
     private bool yielding;
     private bool quotaExhausted;
@@ -177,7 +176,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (generation != frame.Generation)
         {
             generation = frame.Generation;
-            ninjutsu.Reset();
+            Ninjutsu.Reset();
+            combat.ResetWeapons(frame, touch);
             request = null;
             if (lastKnown == 0)
                 lastKnown = now;
@@ -199,18 +199,20 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 ProtocolOutput.Publish("status", "同屏竞速：操作键消失，等待疑似复活后恢复。");
             }
             recovering = true;
-            movement.Stop(frame, touch);
+            combat.Movement.Stop(frame, touch);
         }
         if (previous != screen.Phase)
         {
             if (screen.Phase is WeekendPhase.Relay or WeekendPhase.Respawn or WeekendPhase.Lobby)
-                ninjutsu.Reset();
+                Ninjutsu.Reset();
+            combat.ResetWeapons(frame, touch);
+            lastSkills = 0;
             previous = screen.Phase;
             rankingSince = screen.Phase == WeekendPhase.Ranking ? now : 0;
             if (screen.Phase == WeekendPhase.Lobby)
                 hallSwipes = 0;
             // A generation change cancels queued touch plans; clear their local deadlines too.
-            movement.Stop(frame, touch);
+            combat.Movement.Stop(frame, touch);
             if (trialTripleSkate) triple.Reset(frame, touch);
             crossingStarted = crossingUntil = airUntil = 0;
             touch.ChangeScene(frame);
@@ -255,7 +257,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 ? avoidance.Dodge(rgba, screen.Scores.Peaks, frame.CapturedAt) : null;
             if (dodge is { } point)
             {
-                movement.Stop(frame, touch);
+                combat.Movement.Stop(frame, touch);
                 // Gap crossing needs a second up/down edge. A held jump replaces
                 // the skating pair but cannot trigger the airborne second jump.
                 bool roofGap = !respawnJump && avoidance.LastDodge == "roof-gap";
@@ -299,7 +301,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             {
                 // A terrain hint alone must not revoke the jump/slide cycle.
                 // Only an actual dodge plan takes over above.
-                movement.RaceSkate(frame, touch);
+                combat.Movement.RaceSkate(frame, touch);
                 // Compare the same jump cadence without the timed slide contact. In the air this
                 // control changes to a down arrow, so the same contact can cut a gap jump short.
                 // Leave the independent jump finger and explicit hazard actions untouched.
@@ -308,7 +310,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             UseSkills();
             return;
         }
-        movement.Stop(frame, touch);
+        combat.Movement.Stop(frame, touch);
         if (trialTripleSkate) triple.Reset(frame, touch);
         if (screen.Phase == WeekendPhase.Respawn)
         {
@@ -326,7 +328,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             queueRetries = 0;
             openingBurst.Reset();
             matchFinished?.Invoke();
-            checkedTasks = armed = observedRace = liveControlsSeen = recovering = weaponUsed = false;
+            checkedTasks = armed = observedRace = liveControlsSeen = recovering = false;
             avoidance.Reset();
         }
         if (now < nextTap)
@@ -555,29 +557,24 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
 
         void UseSkills()
         {
-            ScreenPoint[] weapons = new[] { 380, 900 }.Where(x => WeekendVision.Share(rgba, new(x - 12, 601, 24, 24),
-                static p => WeekendVision.Maximum(p) > 185) >= .30).Select(x => new ScreenPoint(x, 630)).ToArray();
-            if (weapons.Length == 0)
-                weaponUsed = false;
-            if (now - lastSkills >= Qpc.Milliseconds(600))
-            {
-                ScreenPoint[] cards = [new(900, 630), new(520, 630), new(635, 630), new(740, 630)];
-                var actions = (weaponUsed ? cards : weapons.Concat(cards)).Distinct().ToArray();
-                if (Schedule(actions, 4, 30))
-                {
-                    lastSkills = now;
-                    weaponUsed |= weapons.Length > 0;
-                }
-            }
+            // Outer buttons are weapons. Keep the three middle utility slots on
+            // the existing cadence without replacing a submitted weapon touch.
+            bool castWeapon = combat.TryWeapon(new(frame, GameScene.Battle), touch, rgba, innerY: null,
+                hold: 25, suppressed: lastSkills != 0 && now - lastSkills < Qpc.Milliseconds(105));
+            if (!castWeapon && frame.CapturedAt - combat.LastWeapon >= Qpc.Milliseconds(75) &&
+                now - lastSkills >= Qpc.Milliseconds(600) &&
+                Schedule([new(520, 630), new(635, 630), new(740, 630)], 4, 30))
+                lastSkills = now;
             // Ninjutsu and two-stage obstacle jumps share touch finger 5. An update
             // on the next frame otherwise replaces the pending second jump.
             if (crossingUntil != 0)
                 return;
+            Ninjutsu.ObserveCharacter(rgba, frame.CapturedAt);
             var (ready, followUp) = skillReader.ReadButtons(rgba, onRope: false);
             if (followUp is null)
-                ready ??= AbyssVision.FullFamilyGauge(rgba, ninjutsu.LowerPrimary, includePortrait: false) ??
-                    ninjutsu.ReadLowerPepper(rgba) ?? (SpellReady(rgba) ? new(55, 60) : null);
-            ninjutsu.Update(new(frame, GameScene.Battle), touch, ready, followUp, rgba);
+                ready ??= AbyssVision.FullFamilyGauge(rgba, Ninjutsu.LowerPrimary, includePortrait: false) ??
+                    Ninjutsu.ReadLowerPepper(rgba) ?? (SpellReady(rgba) ? new(55, 60) : null);
+            combat.UpdateNinjutsu(new(frame, GameScene.Battle), touch, ready, followUp, rgba);
         }
 
         bool Schedule(ScreenPoint[] points, int finger, int interval)
@@ -721,7 +718,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         quotaLabel.Dispose();
         reader.Dispose();
         skillReader.Dispose();
-        ninjutsu.Dispose();
+        combat.Dispose();
         evidence.Dispose();
         bgra.Dispose();
         rgba.Dispose();

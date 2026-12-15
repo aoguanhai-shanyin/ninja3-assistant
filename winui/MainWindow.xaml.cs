@@ -22,6 +22,7 @@ public sealed partial class MainWindow : Window
     private static readonly string[] DailyTasksAddedInV1 = ["pet_feed", "arena_reward", "landlady_quiz"];
     private const int DailyTasksVersion = 4;
     private const string WarmSnowTask = "warm_snow";
+    private const string WarmSnowMultiTask = "warm_snow_multi";
     private const int DefaultWorkFps = 1, DefaultRegionalWatchFps = 20, DefaultCombatFps = 60;
     private static string WorkerExecutable => Path.Combine(AppContext.BaseDirectory, "worker", "Ninja3Worker.exe");
     private readonly string _settingsPath = Path.Combine(
@@ -75,6 +76,8 @@ public sealed partial class MainWindow : Window
         public bool ReverseBountyEnabled { get; set; }
         public bool WarmSnowExplore { get; set; }
         public bool? WarmSnowDailyEnabled { get; set; }
+        public bool WarmSnowMultiEnabled { get; set; }
+        public int? WarmSnowMultiSquad { get; set; }
         public bool FamilyEnabled { get; set; } = true;
         public bool AbyssEnabled { get; set; }
         public bool FamilyAbyssEnabled { get; set; }
@@ -178,6 +181,9 @@ public sealed partial class MainWindow : Window
             box.Items.Add("沿用当前小队");
             foreach (int number in Enumerable.Range(1, 20)) box.Items.Add($"小队 {number}");
         }
+        WarmSnowMultiSquadBox.Items.Add("沿用悬赏小队设置");
+        WarmSnowMultiSquadBox.Items.Add("不切换当前小队");
+        foreach (int number in Enumerable.Range(1, 20)) WarmSnowMultiSquadBox.Items.Add($"小队 {number}");
         foreach (var box in new[] { AbyssFirstRelayBox, AbyssSecondRelayBox })
         {
             box.Items.Add(new ComboBoxItem { Content = "不接力" });
@@ -295,6 +301,9 @@ public sealed partial class MainWindow : Window
         foreach (var option in DailyOptionsPanel.Children.OfType<CheckBox>())
             option.IsChecked = dailyTasks.Contains((string)option.Tag);
         WarmSnowExploreSwitch.IsOn = settings.WarmSnowExplore;
+        WarmSnowMultiSwitch.IsOn = settings.WarmSnowMultiEnabled || dailyTasks.Contains(WarmSnowMultiTask);
+        WarmSnowMultiSquadBox.SelectedIndex = settings.WarmSnowMultiSquad is int snowSquad and >= 0 and <= 20
+            ? snowSquad + 1 : 0;
         WarmSnowEnabledSwitch.IsOn = settings.WarmSnowDailyEnabled ?? dailyTasks.Contains(WarmSnowTask);
         DailyOptionsControl.IsEnabled = settings.DailyEnabled;
         BountyGradeSlider.Value = Math.Max(0, Array.IndexOf(BountyGrades, settings.BountyGrade));
@@ -407,7 +416,12 @@ public sealed partial class MainWindow : Window
             .Where(option => option.IsChecked == true).Select(option => (string)option.Tag);
         settings.WarmSnowExplore = WarmSnowExploreSwitch.IsOn;
         settings.WarmSnowDailyEnabled = WarmSnowEnabledSwitch.IsOn;
-        settings.DailyTasks = (WarmSnowEnabledSwitch.IsOn || settings.WarmSnowExplore ? selectedTasks.Append(WarmSnowTask) : selectedTasks).ToArray();
+        IEnumerable<string> tasks = WarmSnowEnabledSwitch.IsOn || settings.WarmSnowExplore
+            ? selectedTasks.Append(WarmSnowTask) : selectedTasks;
+        settings.WarmSnowMultiEnabled = WarmSnowMultiSwitch.IsOn;
+        settings.WarmSnowMultiSquad = WarmSnowMultiSquadBox.SelectedIndex > 0
+            ? WarmSnowMultiSquadBox.SelectedIndex - 1 : null;
+        settings.DailyTasks = (settings.WarmSnowMultiEnabled ? tasks.Append(WarmSnowMultiTask) : tasks).ToArray();
         settings.DailyTaskOptionsVersion = DailyTasksVersion;
         settings.BountyGrade = BountyGrades[(int)Math.Round(BountyGradeSlider.Value)];
         settings.BountySquad = Math.Max(0, BountySquadBox.SelectedIndex);
@@ -855,7 +869,7 @@ public sealed partial class MainWindow : Window
         string? weekend = WeekendOptions(settings);
         bool family = settings.FamilyEnabled;
         // The limited activity is independent of the daily cleanup master switch.
-        string[] dailyTasks = settings.DailyTasks.Where(task => task == WarmSnowTask ||
+        string[] dailyTasks = settings.DailyTasks.Where(task => task is WarmSnowTask or WarmSnowMultiTask ||
             settings.DailyEnabled && (family || task is not ("blessing" or "family_boss"))).ToArray();
         if (mode == "run" && !(dailyTasks.Length > 0 || settings.ActivityEnabled || settings.XumiEnabled ||
             settings.ReverseBountyEnabled || family && (settings.AbyssEnabled || settings.FamilyAbyssEnabled ||
@@ -901,6 +915,12 @@ public sealed partial class MainWindow : Window
                 info.ArgumentList.Add(settings.RegionalWatchFps.ToString(CultureInfo.InvariantCulture));
                 info.ArgumentList.Add("--combat-fps");
                 info.ArgumentList.Add(settings.CombatFps.ToString(CultureInfo.InvariantCulture));
+            }
+            if (mode == "run" && dailyTasks.Contains(WarmSnowMultiTask, StringComparer.Ordinal) &&
+                settings.WarmSnowMultiSquad is int snowSquad and >= 0 and <= 20)
+            {
+                info.ArgumentList.Add("--warm-snow-multi-squad");
+                info.ArgumentList.Add(snowSquad.ToString(CultureInfo.InvariantCulture));
             }
             if (mode == "run" && settings.BountySquad > 0)
             {
@@ -1243,6 +1263,7 @@ public sealed partial class MainWindow : Window
         StartButton.IsEnabled = DebugStartButton.IsEnabled = ProbeButton.IsEnabled = editable && hostAvailable;
         SaveButton.IsEnabled = editable || (available && session is null);
         BountySquadBox.IsEnabled = editable;
+        WarmSnowMultiSquadBox.IsEnabled = editable;
         PauseButton.IsEnabled = StopButton.IsEnabled = controllable && session?.Mode == "run";
         DebugPauseButton.IsEnabled = DebugStopButton.IsEnabled = controllable && session?.Mode == "hayabusa-debug";
         FolderButton.IsEnabled = FolderBox.IsEnabled = available && !AnyWorker;
@@ -1264,7 +1285,7 @@ public sealed partial class MainWindow : Window
             WeekendSquadBox.IsEnabled = editable;
         XumiEnabledSwitch.IsEnabled = FamilyEnabledSwitch.IsEnabled = DailyEnabledSwitch.IsEnabled = editable;
         FamilyTaskOptions.IsEnabled = editable && FamilyEnabledSwitch.IsOn;
-        ReverseBountyEnabledSwitch.IsEnabled = WarmSnowEnabledSwitch.IsEnabled = WarmSnowExploreSwitch.IsEnabled = editable;
+        ReverseBountyEnabledSwitch.IsEnabled = WarmSnowEnabledSwitch.IsEnabled = WarmSnowExploreSwitch.IsEnabled = WarmSnowMultiSwitch.IsEnabled = editable;
         UpdateWeekendGoalAvailability(editable);
         ActivityModeBox.IsEnabled = editable && ActivityEnabledSwitch.IsOn;
         DailyOptionsControl.IsEnabled = editable && DailyEnabledSwitch.IsOn;

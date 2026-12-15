@@ -280,8 +280,8 @@ internal static class SimulationReplay
 
     private static async Task VerifyAdditionalWeapon()
     {
-        ScreenPoint first = new(380, 630), second = new(900, 630), extra = new(745, 630);
-        foreach (int age in new[] { 0, 60 })
+        ScreenPoint extra = new(745, 630);
+        foreach (int age in new[] { 0, 60, 210 })
         {
             var combat = new BountyBattle();
             var device = new MockTouch();
@@ -294,7 +294,9 @@ internal static class SimulationReplay
             combat.Update(new(frame, BountyTerrain.Boss, null, AdditionalWeapon: extra), touch);
             await Task.Delay(225);
             await touch.Pause();
-            ScreenPoint[] expected = age == 0 ? [first, second, extra] : [first, second];
+            // The scene's recognized skill can use the fresh frame; absent outer
+            // HUD evidence must never produce two blind weapon touches.
+            ScreenPoint[] expected = age < 200 ? [extra] : [];
             Check(device.Presses.SequenceEqual(expected), $"weapon frame age {age}ms executed {string.Join(", ", device.Presses)}");
         }
     }
@@ -958,8 +960,10 @@ internal static class SimulationReplay
         var bossFrame = Read(boss);
         Check(bossFrame.Terrain == BountyTerrain.Boss && bossFrame.Ninjutsu is not null, $"expected boss and skill HUD, read {bossFrame}");
         combat.Update(bossFrame, touch);
-        Check(SpinWait.SpinUntil(() => device.Presses.Contains(bossFrame.Ninjutsu!.Value) &&
-            device.Presses.Contains(new ScreenPoint(900, 630)), 1000), "boss skills were not pressed");
+        Check(SpinWait.SpinUntil(() => device.Presses.Contains(bossFrame.Ninjutsu!.Value), 1000),
+            "confirmed boss ninjutsu was not pressed");
+        await Task.Delay(180);
+        Check(!device.Presses.Any(p => p.X is 380 or 900), "an outer weapon was pressed without a HUD");
         await touch.Pause();
         return new { verified = true, ground = groundFrame.Terrain, rope = ropeFrame.Terrain, boss = bossFrame.Terrain,
             bossFrame.Ninjutsu, device.UpCount, device.DownCount };

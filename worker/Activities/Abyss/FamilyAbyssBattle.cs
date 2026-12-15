@@ -7,16 +7,14 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
     public FamilyAbyssBattle(string assets, Action<string>? status = null) : this(assets, status, new()) { }
 
     private readonly BountyBattleReader reader = new(assets, readGroundCoins: true);
-    private readonly BattleMovement movement = new();
     private readonly RaceAvoidance avoidance = new();
     private readonly RopeBossAvoidance ropeAvoidance = new(assets);
-    private readonly HayabusaWeapons weapons = new();
     private readonly HayabusaRelayNinjutsu blueSkill = new(assets);
-    private readonly BattleNinjutsu ninjutsu = new(NinjutsuMode.Abyss, assets, layout);
+    private readonly BattleKernel kernel = new(assets, NinjutsuMode.Abyss, layout);
     private readonly Mat relayPrice = new();
     private readonly Mat portraitScores = new();
     private Mat? nextPortrait;
-    private long generation, lowCoinsUntil, dodgeUntil, lastWeapon, lastRelay;
+    private long generation, dodgeUntil, lastRelay;
     private int relays, submittedRemaining, spent, pendingPrice, originalRelayChoices;
     private string relayNotice = "";
     private Task<bool>? relayPress;
@@ -53,7 +51,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
     public bool TryRelay(FrameStamp frame, Mat rgba, TouchLoop touch, int first, int second, bool allowPaidRelay = false)
     {
         if (!XumiVision.RelayVisible(rgba)) return false;
-        ninjutsu.Reset();
+        kernel.Ninjutsu.Reset();
         ExitCombat(frame, touch);
         int slot = relays switch { 0 => first, 1 => second, _ => 0 };
         if (slot is < 1 or > 3 || relayPress is { IsCompleted: false } ||
@@ -153,7 +151,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         {
             relays++;
             hasBlueSkill = false;
-            ninjutsu.Reset();
+            kernel.Ninjutsu.Reset();
             relayGuardUntil = cards.Any(c => c.Guard) ? frame.CapturedAt + Qpc.Milliseconds(3000) : 0;
             guardPress = null;
             spent += pendingPrice;
@@ -170,7 +168,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
             state = state with { Terrain = BountyTerrain.Boss };
         bool boss = state.Terrain == BountyTerrain.Boss;
         long now = frame.CapturedAt;
-        ninjutsu.ObserveCharacter(rgba, now);
+        kernel.Ninjutsu.ObserveCharacter(rgba, now);
         if (terrain != state.Terrain)
         {
             terrain = state.Terrain;
@@ -183,9 +181,9 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         }
         if (state.OnRope)
         {
-            movement.Stop(frame, touch);
+            kernel.DriveGround(frame, touch, false);
             avoidance.Reset();
-            dodgeUntil = lowCoinsUntil = 0;
+            dodgeUntil = 0;
             if (!openingEnded && now >= nextOpeningFlip && ropeAvoidance.CanFlipUp(rgba) &&
                 screen.TapAt(new(1090, 630), touch, finger: 5, holdMs: 25))
             {
@@ -197,17 +195,14 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         bool dodgingBoss = ropeAvoidance.Update(state, rgba, touch);
         if (!state.OnRope)
         {
-            if (state.LowCoinBand) lowCoinsUntil = now + Qpc.Milliseconds(300);
             if (now >= dodgeUntil && avoidance.Dodge(rgba, [], now) is { } dodge)
             {
-                movement.Stop(frame, touch);
+                kernel.DriveGround(frame, touch, false);
                 if (screen.TapAt(dodge, touch, finger: 5, holdMs: 35))
                     dodgeUntil = now + Qpc.Milliseconds(280);
             }
-            else if (!boss && now >= dodgeUntil)
-                movement.GroundSkate(frame, touch, stayLow: now < lowCoinsUntil);
-            else if (boss)
-                movement.Stop(frame, touch);
+            else if (now >= dodgeUntil || boss)
+                kernel.DriveGround(frame, touch, !boss, state.LowCoinBand);
         }
         if (frame.CapturedAt <= relayGuardUntil)
         {
@@ -219,27 +214,18 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
             }
         }
         if (dodgingBoss || !barVisible) return true;
-        var gauge = ninjutsu.ReadPrimary(rgba, knownLower: state.Ninjutsu is { Y: > 350 });
+        var gauge = kernel.Ninjutsu.ReadPrimary(rgba, knownLower: state.Ninjutsu is { Y: > 350 });
         ScreenPoint? blueFollowUp = null;
-        if (ninjutsu.UsesHudFollowUp && state.FollowUpNinjutsu is null)
+        if (kernel.Ninjutsu.UsesHudFollowUp && state.FollowUpNinjutsu is null)
         {
             blueFollowUp = blueSkill.FollowUp(rgba, out bool blueVisible);
             hasBlueSkill |= blueVisible;
         }
         // This layout enlarges the button during its cutscene. A lit feather or rune must authorize that stage.
         if (hasBlueSkill && gauge == new ScreenPoint(82, 338)) gauge = null;
-        ninjutsu.Update(screen, touch, gauge, state.FollowUpNinjutsu ?? blueFollowUp, rgba, status: status);
-        var weapon = weapons.Observe(rgba, null, now, innerY: BattleCardBelt.AbyssExpanded(rgba) ? 669 : 618);
-        if (weapon is { } ready && now - lastWeapon >= Qpc.Milliseconds(75))
-        {
-            var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (screen.TapAt(ready, touch, finger: 4, pressed: pressed))
-            {
-                weapons.Accepted(ready, pressed.Task);
-                lastWeapon = now;
-                status?.Invoke($"家族深渊已提交就绪{(ready.X == 634 ? "连携" : "武器技能")} ({ready.X},{ready.Y})。");
-            }
-        }
+        kernel.UpdateNinjutsu(screen, touch, gauge, state.FollowUpNinjutsu ?? blueFollowUp, rgba, status: status);
+        kernel.TryWeapon(screen, touch, rgba, innerY: BattleCardBelt.AbyssExpanded(rgba) ? 669 : 618,
+            hold: 35, report: status);
         if (now > relayGuardUntil) UseCards(screen, rgba, touch, usePercentCards);
         return true;
     }
@@ -249,20 +235,20 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         if (!fighting) return;
         fighting = false;
         terrain = BountyTerrain.Unconfirmed;
-        movement.Stop(frame, touch);
+        kernel.DriveGround(frame, touch, false);
         for (int id = 3; id <= 5; id++) touch.Revoke(frame, id);
         avoidance.Reset();
         ropeAvoidance.Reset();
-        weapons.Reset();
-        ninjutsu.Reset();
-        lowCoinsUntil = dodgeUntil = lastWeapon = 0;
+        kernel.ResetWeaponState();
+        kernel.Ninjutsu.Reset();
+        dodgeUntil = 0;
     }
 
     public void Reset(FrameStamp frame, TouchLoop touch)
     {
         ExitCombat(frame, touch);
         openingEnded = false;
-        ninjutsu.Reset();
+        kernel.Ninjutsu.Reset();
         nextOpeningFlip = 0;
         hasBlueSkill = false;
         relayPress = guardPress = null;
@@ -371,7 +357,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
             card.Seen = found;
             if (found is not null && !stable) cardIndex = selected;
             var receipt = stable && relayGuard ? new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) : null;
-            if (stable && now - lastWeapon >= Qpc.Milliseconds(80) &&
+            if (stable && now - kernel.LastWeapon >= Qpc.Milliseconds(80) &&
                 screen.TapAt(found!.Value, touch, finger: 4, holdMs: 55, pressed: receipt))
             {
                 if (relayGuard) guardPress = receipt!.Task;
@@ -404,7 +390,7 @@ internal sealed class FamilyAbyssBattle(string assets, Action<string>? status, B
         avoidance.Dispose();
         ropeAvoidance.Dispose();
         blueSkill.Dispose();
-        ninjutsu.Dispose();
+        kernel.Dispose();
         reader.Dispose();
     }
 }

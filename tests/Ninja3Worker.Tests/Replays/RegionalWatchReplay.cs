@@ -380,35 +380,39 @@ internal static class RegionalWatchReplay
             if (noticeOnSwitch)
             {
                 now += cadence;
-                await ExpectNoPress(bothPixels, 2, "A new top card replaced an unconfirmed request.");
+                await ExpectPress(bothPixels, 3, new Rect(JoinButton.X,
+                    JoinButton.Y + upperCard.Y - liveCard.Y, JoinButton.Width, JoinButton.Height));
                 now += cadence;
-                await ExpectNoPress(Capture(feedback), 2, "Terminal feedback must apply to the outstanding request.");
+                await ExpectNoPress(Capture(feedback), 3, "Terminal feedback must apply to the outstanding request.");
                 CheckTerminalNotice();
-                await ExpectPress(bothPixels, 3, JoinButton);
+                await ExpectPress(bothPixels, 4, JoinButton);
                 now += cadence;
-                await ExpectNoPress(fullPixels, 3, "The failed old card was allowed to restart.");
+                await ExpectNoPress(fullPixels, 4, "The failed old card was allowed to restart.");
                 return new { noticeAsset, interval, priorCardSuppressed = true, newestCardTapped = true };
             }
 
             now += cadence;
             await ExpectPress(fullPixels, 3, JoinButton);
-            now += cadence;
-            await ExpectNoPress(fullPixels, 3, "The same card exceeded its retry budget.");
-            now += cadence;
-            await ExpectNoPress(bothPixels, 3, "A second card bypassed the outstanding request's budget.");
-            await ExpectNoPress(Capture(feedback), 3, "A join action was sent on the feedback frame.");
+            now += Qpc.Milliseconds(6000);
+            await ExpectPress(fullPixels, 4, JoinButton);
             now += cadence;
             if (admitted)
             {
-                await ExpectNoPress(bothPixels, 3, "The successful notice did not stop retries while waiting for the room.");
-                return new { noticeAsset, interval, waitingForRoom = true, retriesAfterNotice = 0 };
+                // Keep the same card under the success notice; the room screen, not the notice, stops taps.
+                using (var originalCard = new Mat(full, liveCard))
+                using (var cardUnderNotice = new Mat(feedback, liveCard))
+                    originalCard.CopyTo(cardUnderNotice);
+                await ExpectPress(Capture(feedback), 5, JoinButton);
+                return new { noticeAsset, interval, successNoticeDidNotStopTaps = true };
             }
+            await ExpectNoPress(Capture(feedback), 4, "A join action was sent on the terminal feedback frame.");
             CheckTerminalNotice();
-            await ExpectPress(Capture(movedNewer), 4,
+            now += cadence;
+            await ExpectPress(Capture(movedNewer), 5,
                 new Rect(JoinButton.X, JoinButton.Y + 28, JoinButton.Width, JoinButton.Height));
             Check(progress.ReadRegionalBossWins(DailyProgress.GameDay(DateTimeOffset.UtcNow)) == 0,
                 "Recruitment retries recorded a win.");
-            return new { noticeAsset, interval, attemptsBeforeNotice = 3, otherCardTapped = true };
+            return new { noticeAsset, interval, attemptsBeforeNotice = 4, otherCardTapped = true };
 
             void CheckTerminalNotice() => Check(status.Any(message =>
                 message.StartsWith("地区首领招募已解散或开战", StringComparison.Ordinal)),

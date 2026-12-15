@@ -192,6 +192,12 @@
                                                   AutomationProperties.AutomationId="WarmSnowEnabledSwitch" OffContent="关闭" OnContent="开启" />
                                     <TextBlock Text="随日常计划执行，两项单人奖励领完即停。"
                                                Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" />
+                                    <ToggleSwitch x:Name="WarmSnowMultiSwitch" Header="多人日常（400 万）"
+                                                  AutomationProperties.AutomationId="WarmSnowMultiSwitch" OffContent="关闭" OnContent="开启" />
+                                    <ComboBox x:Name="WarmSnowMultiSquadBox" Header="雪落多人小队" MinWidth="180"
+                                              AutomationProperties.Name="雪落多人小队" AutomationProperties.AutomationId="WarmSnowMultiSquadBox" />
+                                    <TextBlock Text="加入公开队伍，累计对何罗神造成 400 万个人伤害，确认领取日常奖励后停止。不会打冲榜挑战。"
+                                               Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" />
                                     <ToggleSwitch x:Name="WarmSnowExploreSwitch" Header="持续探索"
                                                   AutomationProperties.AutomationId="WarmSnowExploreSwitch" OffContent="关闭" OnContent="开启" />
                                     <TextBlock Text="开启后随当前实例的任务计划运行，领完日常继续探索并加点。安排在普通任务之后、地区首领监听之前。下次启动任务生效。"

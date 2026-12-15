@@ -5,15 +5,39 @@ namespace Ninja3Worker;
 internal enum WarmSnowRunStage
 {
     Unknown, TempleWalk, TempleExit, StatueApproach, Statue, ChooseSchool, ConfirmSchool, SchoolSelected,
-    Chest, BookLoot, RelicLoot, BookSelect, BookConfirm, Gear, Equip, EmptySlot, Portal, SkipLoot, SafeRoom, BossConfirm, ChapterGuide, ChapterConfirm, RestStatueApproach, ClearGuide, ClearConfirm
+    Chest, BookLoot, RelicLoot, BookSelect, BookConfirm, Gear, Equip, EmptySlot, Portal, SkipLoot, SafeRoom, BossConfirm, ChapterGuide, ChapterConfirm, RestStatueApproach, ClearGuide, ClearConfirm,
+    DifficultyOpen, DifficultyEarlier, DifficultySelect, DifficultyKeep, DifficultyUnknown, DifficultyBacktrack
 }
 
 internal readonly record struct WarmSnowRunPage(WarmSnowRunStage Stage, ScreenPoint? Point = null,
     ScreenPoint? Exit = null, bool BareBook = false, bool RelicPreview = false, bool Unlabelled = false)
 {
-    internal static WarmSnowRunPage Read(GameScreenReader reader, Mat rgba, int? relics, int? kills, bool preserveEmptyGear, bool explore = false, bool skipRoomRelic = false, bool skipBlankPortal = false)
+    internal static WarmSnowRunPage Read(GameScreenReader reader, Mat rgba, int? relics, int? kills, bool preserveEmptyGear, bool explore = false, bool skipRoomRelic = false, bool skipBlankPortal = false, bool? difficultyVerified = null)
     {
         ScreenPoint? M(string name, Rect? area = null) => reader.Match("warm-snow/" + name, area);
+        ScreenPoint? D(string name) => reader.MatchOptional("warm-snow/difficulty-" + name);
+        // The selector is available only in the pre-run temple. A paused or
+        // resumed battle cannot enter this sequence.
+        bool freshTemple = difficultyVerified.HasValue && M("temple") is not null;
+        // The panel darkens and overlaps the temple HUD; confirm its own anchors.
+        if (difficultyVerified.HasValue && D("close") is { } selectorClose && D("banner") is not null)
+        {
+            var keep = D("keep");
+            var select = D("select");
+            if (keep is not null || select is not null)
+            {
+                if (D("fine") is not null)
+                    return keep is not null
+                        ? new(WarmSnowRunStage.DifficultyKeep, keep, selectorClose)
+                        : new(WarmSnowRunStage.DifficultySelect, select, selectorClose);
+                return D("left") is { } left
+                    ? new(WarmSnowRunStage.DifficultyEarlier, left, selectorClose)
+                    : new(WarmSnowRunStage.DifficultyUnknown, Exit: selectorClose);
+            }
+        }
+        if (freshTemple && difficultyVerified == false && D("open") is { } open)
+            return new(WarmSnowRunStage.DifficultyOpen, open, Exit: M("room-menu"));
+
         if (M("school-confirm-title") is not null && M("school-confirm") is { } schoolConfirm)
             return new(WarmSnowRunStage.ConfirmSchool, schoolConfirm);
 
@@ -131,8 +155,14 @@ internal readonly record struct WarmSnowRunPage(WarmSnowRunStage Stage, ScreenPo
         if (M("warning-title") is not null && M("warning-go") is { } leave)
             return new(WarmSnowRunStage.SkipLoot, leave);
 
-        if (M("temple") is not null)
+        if (freshTemple || M("temple") is not null)
         {
+            // If resumed past the difficulty statue, walk back rather than
+            // going through the gate before reading the selected difficulty.
+            if (difficultyVerified == false && (M("temple-gate") is not null ||
+                    M("statue-seven") is not null || M("statue-unlimited") is not null ||
+                    M("statue-figure") is not null || M("statue-unlimited-figure") is not null))
+                return new(WarmSnowRunStage.DifficultyBacktrack, new(1190, 570), Exit: M("room-menu"));
             if (explore && M("statue-unlimited") is { } unlimited)
                 return new(WarmSnowRunStage.Statue, unlimited);
             if (!explore && M("statue-seven") is { } statue) return new(WarmSnowRunStage.Statue, statue);

@@ -77,6 +77,28 @@ public sealed class WarmSnowSchoolSkillTests
     }
 
     [Fact]
+    public async Task HoldingNinjutsuAllowsFlightButNotCounter()
+    {
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, Scalar.All(0));
+        PaintBossBar(frame);
+        using var combat = new WarmSnowCombat(Path.Combine(FindRoot()!, "assets"), multiplayer: true);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        Assert.True(touch.TryStamp(1, out var first));
+        var point = new ScreenPoint(310, 535);
+        combat.Decide(new GameScreen(first, GameScene.Battle), touch, frame,
+            Ready with { FlightReady = point }, holdNinjutsu: true);
+        Assert.True(SpinWait.SpinUntil(() => device.Presses.Count == 1, 1000));
+        Assert.Equal(point, Assert.Single(device.Presses));
+        Assert.True(touch.TryStamp(2, out var next));
+        combat.Decide(new GameScreen(next, GameScene.Battle), touch, frame,
+            Ready with { FlightDark = true }, holdNinjutsu: true);
+        Assert.DoesNotContain(SchoolButton, device.Presses);
+        combat.Stop(next, touch);
+    }
+
+    [Fact]
     public async Task FlightWinsWeaponRevisionWhileRopeDodgeStillDispatches()
     {
         using var frame = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(50, 66, 83, 255));

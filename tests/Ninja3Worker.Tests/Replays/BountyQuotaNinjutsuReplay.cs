@@ -40,8 +40,9 @@ internal static partial class ActivitySettlementReplay
                 return new { scenario, initialCasts = Count(skill) };
             }
             await Task.Delay(100);
-            Require(Count(skill) == 0 && device.Presses.Contains(new(380, 630)) && device.Presses.Contains(new(900, 630)),
-                "waiting must withhold only the skill");
+            Require(Count(skill) == 0, "capped reward did not delay the first cast");
+            Require(!device.Presses.Any(p => p.X is 380 or 900),
+                "a weapon cast without weapon HUD evidence");
             long charge = first;
             switch (scenario)
             {

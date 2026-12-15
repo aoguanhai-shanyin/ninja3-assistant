@@ -113,7 +113,8 @@ internal static class XumiReplay
             touch.TryStamp(2, out var active);
             battle.Update(new(active, BountyTerrain.Boss, null, AdditionalWeapon: formation), touch);
             ScreenPoint[] expected = formation is { } thirdSlot
-                ? [new(380, 630), new(900, 630), thirdSlot] : [new(380, 630), new(900, 630)];
+                ? [thirdSlot] : [];
+            if (expected.Length == 0) Thread.Sleep(100);
             if (!SpinWait.SpinUntil(() => device.UpCount == expected.Length, 1000) ||
                 !device.Presses.SequenceEqual(expected))
                 throw new InvalidDataException($"Incorrect weapon input on frame {n}: {string.Join(", ", device.Presses)}.");

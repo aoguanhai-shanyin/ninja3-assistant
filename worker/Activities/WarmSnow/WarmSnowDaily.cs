@@ -4,6 +4,9 @@ namespace Ninja3Worker;
 
 internal sealed class WarmSnowDaily(string assets, Action<string> status, bool exploreAfterDaily = false) : IActivity, IDeferredActivityHandoff
 {
+    public static IActivity Create(string assets, Action<string> status, bool explore) =>
+        new WarmSnowDaily(assets, status, explore);
+
     private readonly GameScreenReader reader = new(assets, navigation: true, warmSnow: true);
     private readonly WarmSnowCombat combat = new(assets);
     private readonly WarmSnowRopeDodge dodge = new();
@@ -23,7 +26,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
     private const string UnknownState = "加载或未知";
     private string previous = "", lastConfirmedState = "";
     private bool readTasks = true, leaving, solved, visitHadBattle, checkReachedSafeRoom, portalIssued, schoolSelected;
-    private bool pickBare, bareBook, verifyEquippedRelic, resultCounted;
+    private bool pickBare, bareBook, verifyEquippedRelic, resultCounted, difficultyVerified;
     private int? relics, kills;
     private bool relicTaskClaimed, killTaskClaimed;
     private int relicOpportunities, killOpportunities;
@@ -51,7 +54,8 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         GameScreenReader.CopyUpright(pixels, rgba);
         (page, controls, run) = reader.ReadWarmSnowFrame(rgba, relics, kills,
             bareBook && relics == 3, preferCombat: lastBattle != 0 || portalIssued, explore: exploreAfterDaily,
-            skipRoomRelic: exploreAfterDaily && (inspectedRelic || relicProbes >= 3), skipBlankPortal: blankPortalTries >= 2);
+            skipRoomRelic: exploreAfterDaily && (inspectedRelic || relicProbes >= 3), skipBlankPortal: blankPortalTries >= 2,
+            difficultyVerified: difficultyVerified);
     }
 
     public void Decide(FrameStamp frame, TouchLoop touch)
@@ -238,7 +242,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
                     talents = null;
                     if (exploreAfterDaily) rooms = 0;
                 }
-                schoolSelected = pickBare = bareBook = false;
+                schoolSelected = pickBare = bareBook = difficultyVerified = false;
                 moveSteps = 0;
             }
             if (page.Panel == WarmSnowPanel.RunExitMenu && handoff.Requested) handoff.TryBegin();
@@ -285,14 +289,33 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             return;
         }
 
+        if (run.Stage == WarmSnowRunStage.DifficultyKeep)
+        {
+            // Only the reopened panel's 「保留当前难度」 plus 「细雪」
+            // confirms the saved setting; preview or touch delivery is not proof.
+            if (Tap(run.Point, 950) && !difficultyVerified)
+            {
+                difficultyVerified = true;
+                moveSteps = 0;
+                status("雪落忍界：已确认当前难度为细雪（1/5）。");
+            }
+            return;
+        }
+        if (run.Stage is WarmSnowRunStage.DifficultyOpen or WarmSnowRunStage.DifficultyEarlier
+            or WarmSnowRunStage.DifficultySelect or WarmSnowRunStage.DifficultyUnknown)
+        {
+            Tap(run.Point, 950);
+            return;
+        }
+
         if ((run.Stage is WarmSnowRunStage.Statue or WarmSnowRunStage.StatueApproach) && schoolSelected)
         {
             Tap(new ScreenPoint(75, 570), 1250);
             return;
         }
-        if ((run.Stage is WarmSnowRunStage.TempleWalk or WarmSnowRunStage.StatueApproach) && ++moveSteps > 24)
+        if ((run.Stage is WarmSnowRunStage.TempleWalk or WarmSnowRunStage.StatueApproach or WarmSnowRunStage.DifficultyBacktrack) && ++moveSteps > 24)
         {
-            completion.TrySetException(new ActivityDeferredTodayException("雪落佛堂未找到宗派或出口。"));
+            completion.TrySetException(new ActivityDeferredTodayException(difficultyVerified ? "雪落佛堂未找到宗派或出口。" : "雪落佛堂未能确认细雪难度，未开始战斗。"));
             return;
         }
         if (exploreAfterDaily && run.RelicPreview) inspectedRelic = true;

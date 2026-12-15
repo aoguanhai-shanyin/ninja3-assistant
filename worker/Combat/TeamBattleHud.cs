@@ -23,7 +23,7 @@ internal static class TeamBattleHud
         return HayabusaWeapons.HasReadyLargeSlot(rgba, weapon) && !DisabledWeapon(rgba, weapon) ? weapon : null;
     }
 
-    private static bool DisabledWeapon(Mat rgba, ScreenPoint point)
+    internal static bool DisabledWeapon(Mat rgba, ScreenPoint point)
     {
         // The disabled icon can have a bright outer ring too. Its white slash crosses the whole icon.
         int lit = 0;

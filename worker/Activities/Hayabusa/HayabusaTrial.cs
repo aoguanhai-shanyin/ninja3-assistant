@@ -57,7 +57,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
     private readonly HayabusaRisingColumn risingColumn = new();
     private HayabusaRisingCue risingCue;
     private long lastRisingPreparation;
-    private readonly BattleMovement movement = new();
+    private readonly BattleKernel kernel = new(assets, NinjutsuMode.Hayabusa);
     private readonly Mat upright = new();
     private readonly object gate = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -225,7 +225,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
             previous = stage;
             if (!observeOnly)
             {
-                movement.Stop(frame, touch);
+                kernel.Stop(frame, touch);
                 if (touch.ChangeScene(frame)) changedSceneGeneration = frame.Generation + 1;
             }
             status(stage switch { Stage.Boss => "已识别隼白战斗。", Stage.Opening => "已识别训练开场跑道。",
@@ -272,11 +272,21 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
                 PressAdvice(new(HayabusaMove.Weapon, ready));
             if (timed || preparation.HasValue || screen.Advice?.Point is not null) return;
         }
-        if (stage == Stage.Opening) movement.GroundSkate(frame, touch);
-        if (skill.Point is { } cast && TapAction("Ninjutsu", cast, touch, finger: 3, holdMs: 15) is not null)
+        if (stage == Stage.Opening) kernel.DriveGround(frame, touch, true);
+        if (stage == Stage.Boss && screen.Advice is { Point: null } idle)
         {
-            lastSkill = frame.CapturedAt;
-            if (skill.Primary) lastPrimary = lastSkill;
+            kernel.Ninjutsu.ObserveCharacter(upright, frame.CapturedAt);
+            var ready = skill.Primary ? skill.Point : null;
+            var followUp = skill.Primary ? null : skill.Point;
+            // Keep hazard clearance in the scene policy, while the core owns charging
+            // and character continuations. A visible native rune still takes priority.
+            if (idle.AllowsSkill || followUp.HasValue)
+                kernel.UpdateNinjutsu(screen, touch, ready, followUp, upright, submitted: pressed =>
+                {
+                    receipts.Enqueue(("Ninjutsu", pressed, null, null));
+                    lastSkill = frame.CapturedAt;
+                    if (ready.HasValue) lastPrimary = lastSkill;
+                });
         }
 
         void PressAdvice(HayabusaAdvice action)
@@ -406,6 +416,7 @@ internal sealed class HayabusaTrial(string assets, HayabusaPlayer player, Hayabu
         CompleteHitLog();
         reader.Dispose();
         opening.Dispose();
+        kernel.Dispose();
         view.Dispose();
         runeButton.Dispose();
         groundSlam.Dispose();

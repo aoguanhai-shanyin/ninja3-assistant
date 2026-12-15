@@ -20,9 +20,25 @@ internal sealed class WarmSnowRopeDodge
         Threat threat = Read(rgba, controls);
         if (threat == Threat.None) return false;
         ScreenPoint target = controls.BelowRope ? controls.Right : controls.Left;
-        if (!screen.TapAt(target, touch, finger: Finger, holdMs: 35)) return false;
-        lastFlip = at;
+        if (!TryFlip(screen, touch, target)) return false;
         Submitted = threat;
+        return true;
+    }
+
+    // Multiplayer stays above even when an attack is detected there. Only a
+    // positively identified up control on the rope can cause a correction.
+    internal bool KeepAbove(GameScreen screen, TouchLoop touch, WarmSnowBattleControls controls) =>
+        KeepAboveTarget(controls) is { } target &&
+        (lastFlip == 0 || screen.Frame.CapturedAt - lastFlip >= Qpc.Milliseconds(360)) &&
+        TryFlip(screen, touch, target);
+
+    internal static ScreenPoint? KeepAboveTarget(WarmSnowBattleControls? controls) =>
+        controls is { OnRope: true, BelowRope: true } hud ? hud.Right : null;
+
+    private bool TryFlip(GameScreen screen, TouchLoop touch, ScreenPoint target)
+    {
+        if (!screen.TapAt(target, touch, finger: Finger, holdMs: 35)) return false;
+        lastFlip = screen.Frame.CapturedAt;
         return true;
     }
 

@@ -13,7 +13,7 @@ internal sealed class WarmSnowGuanri
     internal bool HasPendingInput => pending is { IsCompleted: false };
 
     internal WarmSnowSchoolSkills.Offer? Observe(WarmSnowBattleControls controls, bool allowInput,
-        long now, Action<string>? status)
+        long now, Action<string>? status, bool allowCounter = true)
     {
         if (pending is { IsCompleted: true } receipt)
         {
@@ -42,12 +42,12 @@ internal sealed class WarmSnowGuanri
             confirmedLeft = 0;
         }
         if (!allowInput || pending is not null) return null;
-        if (controls.SchoolReady && confirmedLeft > 0 && rightAt < 0 &&
+        if (allowCounter && controls.SchoolReady && confirmedLeft > 0 && rightAt < 0 &&
             now - lastLeft >= Qpc.Milliseconds(180))
             return new(WarmSnowSchoolSkills.SlotId.Counter, controls.SchoolButton);
         // Do not race the right slot while awaiting visual confirmation. A
         // fresh left-ready reading is required for every shot, even in burst.
-        if ((!controls.SchoolReady || confirmedLeft == 0) &&
+        if ((!allowCounter || !controls.SchoolReady || confirmedLeft == 0) &&
             (rightAt < 0 || rightConfirmed) && (now >= burstUntil || controls.FreeFlight) && controls.FlightReady is { } left &&
             (lastLeft < 0 || now - lastLeft >= Qpc.Milliseconds(
                 now < burstUntil ? FlightGapMs : 420)))

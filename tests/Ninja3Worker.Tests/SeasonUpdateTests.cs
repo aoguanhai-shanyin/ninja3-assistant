@@ -264,6 +264,28 @@ public sealed class SeasonUpdateTests
         Assert.Equal(WarmSnowRopeDodge.Threat.None, WarmSnowRopeDodge.Read(rgba, above));
     }
 
+    [Fact]
+    public async Task WarmSnowMultiplayerStaysAboveAndOnlyCorrectsConfirmedBelow()
+    {
+        var above = new WarmSnowBattleControls(true, new(190, 630), new(1090, 630), new(970, 530));
+        var below = above with { BelowRope = true };
+        var dodge = new WarmSnowRopeDodge();
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        Assert.True(touch.TryStamp(1, out var first));
+        var current = new GameScreen(first, GameScene.Battle);
+        Assert.False(dodge.KeepAbove(current, touch, above));
+        Assert.False(dodge.KeepAbove(current, touch, below with { OnRope = false }));
+        Assert.Equal(0, device.DownCount);
+        Assert.True(dodge.KeepAbove(current, touch, below));
+        Assert.True(device.Entered.Wait(1000));
+        Assert.Equal(below.Right, device.LastPoint);
+        Assert.True(touch.TryStamp(2, out var next));
+        Assert.False(dodge.KeepAbove(new GameScreen(next, GameScene.Battle), touch, below));
+        Assert.Equal(1, device.DownCount);
+    }
+
     [LiveSeasonFrames]
     [InlineData("185-retained-merchant", "Portal")]
     [InlineData("185-chapter-boss-confirm", "BossConfirm")]

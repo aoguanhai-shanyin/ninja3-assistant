@@ -77,8 +77,14 @@ internal static class Activities
         Register<CreativeWorkshopFactory>(Ninja3Worker.CreativeWorkshop.Create, "workshop");
     internal static readonly Slot<RegionalBossFactory> RegionalBoss =
         Register<RegionalBossFactory>(Ninja3Worker.RegionalBoss.Create, "regional_boss");
+    internal static readonly Slot<Func<string, Action<string>, bool, IActivity>> WarmSnow =
+        Register<Func<string, Action<string>, bool, IActivity>>(WarmSnowDaily.Create, "warm_snow");
+    internal static readonly Slot<Func<string, OcrQueue, Action<string>, IActivityStatus>> WarmSnowMulti =
+        Register<Func<string, OcrQueue, Action<string>, IActivityStatus>>(WarmSnowMultiplayer.Create, "warm_snow_multi");
     internal static readonly Slot<TrainingProbeFactory> TrainingProbe =
         Register<TrainingProbeFactory>(Ninja3Worker.TrainingProbe.Create, "training-probe");
+    internal static readonly Slot<BattleSceneRuleFactory> TrainingBattleRules =
+        Register<BattleSceneRuleFactory>(TrainingCombatRules.Create, "training-combat");
     internal static readonly Slot<ReverseBountyFactory> ReverseBounty =
         Register<ReverseBountyFactory>(Ninja3Worker.ReverseBounty.Create, "reverse-bounty");
     internal static readonly Slot<BossDodgeFactory> BossDodgePolicy =

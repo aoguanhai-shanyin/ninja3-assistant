@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
+internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool allowSecondStage = false)
 {
     private static readonly ScreenPoint First = new(380, 628), Second = new(522, 618),
         Third = new(634, 618), Fourth = new(900, 628);
@@ -24,26 +24,32 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
         public ScreenPoint? Ready;
         public int ReadyFrames;
         public long MissingSince;
-        public bool Used;
+        public bool Used, ConfirmedFirst, PendingSecond, ConfirmedSecond, SawSecondCue, BlockOldSecondCue;
+        public long PendingVisualAt;
         public Task<bool>? Pressed;
         public ulong Icon, SubmittedIcon;
-        public long RetryAfter;
+        public long RetryAfter, FirstAt, SecondAt;
+        public int SecondAttempts, SecondHiddenFrames;
     }
 
     private readonly Slot[] slots = [new(), new(), new(), new()];
     private long lastObservation;
     internal bool RetryUnspent { get; set; }
     internal ScreenPoint? RetryOffer { get; private set; }
+    internal ScreenPoint? SecondStageOffer { get; private set; }
+    internal ScreenPoint? CooldownConfirmed { get; private set; }
 
     public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, bool outerSlotsOnly = false) =>
         Observe(pixels, first, now, innerY: outerSlotsOnly ? null : Second.Y);
 
-    public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, int? innerY)
+    public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, int? innerY, bool confirmCooldown = false,
+        bool singleReadyFrame = false)
     {
-        bool continuous = lastObservation > 0 && now > lastObservation && now - lastObservation <= Qpc.Milliseconds(350);
+        bool continuous = lastObservation > 0 && now > lastObservation &&
+            (singleReadyFrame || now - lastObservation <= Qpc.Milliseconds(350));
         lastObservation = now;
         ScreenPoint? next = null;
-        RetryOffer = null;
+        RetryOffer = SecondStageOffer = CooldownConfirmed = null;
         for (int index = 0; index < slots.Length; index++)
         {
             Slot slot = slots[index];
@@ -54,12 +60,32 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
             }
             if (slot.Pressed is { IsCompleted: true } pressed)
             {
-                if (!pressed.IsCompletedSuccessfully || !pressed.Result)
+                bool accepted = pressed.IsCompletedSuccessfully && pressed.Result;
+                if (confirmCooldown && accepted)
+                    slot.PendingVisualAt = slot.PendingSecond ? slot.SecondAt : slot.FirstAt;
+                if (slot.PendingSecond)
+                {
+                    // The SDK receipt confirms only that a touch reached the button.
+                    // A cast is confirmed later by the on-screen transition.
+                    if (!accepted)
+                    {
+                        slot.SecondAt = 0;
+                        slot.SecondAttempts--;
+                    }
+                }
+                else if (accepted)
+                {
+                    slot.ConfirmedFirst = true;
+                    slot.SecondAttempts = slot.SecondHiddenFrames = 0;
+                    slot.SecondAt = 0;
+                }
+                else
                 {
                     slot.Used = false;
                     slot.RetryAfter = 0;
                 }
                 slot.Pressed = null;
+                slot.PendingSecond = false;
             }
             slot.Ready = index switch
             {
@@ -69,6 +95,46 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
                 3 => ReadyAt(Fourth, large: true),
                 _ => null
             };
+            if (allowSecondStage && index is 0 or 3)
+            {
+                var point = index == 0 ? First : Fourth;
+                slot.SawSecondCue = (slot.Ready.HasValue || slot.ConfirmedFirst) && HasSecondStageCue(pixels, point);
+                if (!slot.SawSecondCue) slot.BlockOldSecondCue = false;
+            }
+            if (allowSecondStage && index is 0 or 3 && slot.ConfirmedFirst && !slot.ConfirmedSecond &&
+                slot.Pressed is null)
+            {
+                var point = index == 0 ? First : Fourth;
+                if (slot.SawSecondCue && !slot.BlockOldSecondCue)
+                {
+                    slot.Ready = point;
+                    slot.SecondHiddenFrames = 0;
+                    if (slot.SecondAttempts < 4 && now - slot.FirstAt >= Qpc.Milliseconds(650) &&
+                        (slot.SecondAt == 0 || now - slot.SecondAt >= Qpc.Milliseconds(500)))
+                        SecondStageOffer ??= point;
+                }
+                else if (slot.SecondAt != 0 && !slot.Ready.HasValue &&
+                    now - slot.SecondAt >= Qpc.Milliseconds(120) && ++slot.SecondHiddenFrames >= 2)
+                    slot.ConfirmedSecond = true;
+            }
+            if (confirmCooldown && slot.PendingVisualAt > 0)
+            {
+                ScreenPoint? center = index switch
+                {
+                    0 => First,
+                    3 => Fourth,
+                    1 or 2 when innerY is { } y => new(index == 1 ? Second.X : Third.X, y),
+                    _ => null
+                };
+                if (center is { } point && now - slot.PendingVisualAt <= Qpc.Milliseconds(2000) &&
+                    !slot.Ready.HasValue && HasCenteredCooldown(pixels, point))
+                {
+                    CooldownConfirmed ??= point;
+                    slot.PendingVisualAt = 0;
+                }
+                else if (now - slot.PendingVisualAt > Qpc.Milliseconds(2000))
+                    slot.PendingVisualAt = 0;
+            }
             if (slot.Ready.HasValue)
             {
                 slot.MissingSince = 0;
@@ -80,24 +146,29 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
                     if (slot.RetryAfter != 0 && now >= slot.RetryAfter && slot.Pressed is null)
                         RetryOffer ??= slot.Ready;
                 }
-                if (!slot.Used && (index == 0 && first.HasValue || slot.ReadyFrames == 2)) next ??= slot.Ready;
+                if (!slot.Used && (singleReadyFrame || index == 0 && first.HasValue || slot.ReadyFrames == 2)) next ??= slot.Ready;
             }
             else
             {
                 slot.RetryAfter = 0;
                 slot.ReadyFrames = 0;
                 if (slot.MissingSince == 0) slot.MissingSince = now;
-                else if (now - slot.MissingSince >= Qpc.Milliseconds(1000)) slot.Used = false;
+                else if (now - slot.MissingSince >= Qpc.Milliseconds(1000))
+                    slot.Used = slot.ConfirmedFirst = slot.ConfirmedSecond = false;
             }
         }
-        if (next.HasValue) RetryOffer = null;
-        return next ?? RetryOffer;
+        if (next.HasValue || SecondStageOffer.HasValue) RetryOffer = null;
+        return SecondStageOffer ?? next ?? RetryOffer;
 
         ScreenPoint? ReadyAt(ScreenPoint center, bool large)
         {
             bool ready = readTrainingCountdown ? TrainingSlotReady(pixels, center, large) :
                 HasReadyRim(pixels, center, large ? LargeRim : SmallRim);
-            return ready ? center : null;
+            // A combat flash can light the outer rim while the actual button
+            // still displays its own cooldown number.
+            if (ready && confirmCooldown && HasCenteredCooldown(pixels, center)) return null;
+            return ready && (!large || pixels.Channels() != 4 ||
+                !TeamBattleHud.DisabledWeapon(pixels, center)) ? center : null;
         }
     }
 
@@ -106,9 +177,22 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
         foreach (Slot slot in slots)
             if (slot.Ready == point)
             {
+                if (SecondStageOffer == point)
+                {
+                    slot.PendingSecond = pressed is not null;
+                    slot.SecondAt = lastObservation;
+                    slot.SecondAttempts++;
+                    slot.SecondHiddenFrames = 0;
+                    slot.Pressed = pressed;
+                    return;
+                }
                 slot.RetryAfter = RetryUnspent && !slot.Used ? lastObservation + Qpc.Milliseconds(1000) : 0;
                 slot.SubmittedIcon = slot.Icon;
                 slot.Used = true;
+                slot.FirstAt = lastObservation;
+                // A cue already in the same frame as the first press is not proof
+                // that this press armed a second stage (e.g. a static HUD or stale rim).
+                slot.BlockOldSecondCue = slot.SawSecondCue;
                 slot.Pressed = pressed;
                 return;
             }
@@ -117,12 +201,81 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
     public void Reset()
     {
         lastObservation = 0;
+        RetryOffer = SecondStageOffer = CooldownConfirmed = null;
         foreach (Slot slot in slots)
         {
-            slot.Used = false;
+            slot.Used = slot.ConfirmedFirst = slot.PendingSecond = slot.ConfirmedSecond = false;
             slot.Pressed = null;
-            slot.RetryAfter = 0;
+            slot.Ready = null;
+            slot.ReadyFrames = 0;
+            slot.SecondAttempts = slot.SecondHiddenFrames = 0;
+            slot.SawSecondCue = slot.BlockOldSecondCue = false;
+            slot.MissingSince = 0;
+            slot.FirstAt = slot.SecondAt = slot.RetryAfter = slot.PendingVisualAt = 0;
         }
+    }
+
+    // The outer weapon's second action displays a short timer above its
+    // icon and the bright one-charge glyph in its dark badge. Timer paint
+    // varies by weapon; the orange recast can lack a white outline.
+    internal static bool HasSecondStageCue(Mat image, ScreenPoint slot)
+    {
+        if (image.Channels() != 4 || slot.X < 46 || slot.X + 46 >= image.Width || slot.Y < 82 || slot.Y + 48 >= image.Height)
+            return false;
+        if (WeekendVision.Share(image, new(slot.X + 25, slot.Y + 22, 12, 23),
+                White) is < .12 or > .53 ||
+            WeekendVision.Share(image, new(slot.X + 21, slot.Y + 19, 24, 29), static p =>
+                WeekendVision.Maximum(p) < 75) < .50)
+            return false;
+
+        // The timer moves vertically as the icon pulses after the first cast.
+        // Verify its short white outline and cyan interior together in the slot ROI.
+        Span<int> rim = stackalloc int[33];
+        Span<int> cyan = stackalloc int[33];
+        Span<int> brightRun = stackalloc int[33];
+        rim.Clear();
+        cyan.Clear();
+        brightRun.Clear();
+        for (int row = 0; row < rim.Length; row++)
+        {
+            int y = slot.Y - 82 + row;
+            int run = 0;
+            for (int x = slot.X - 44; x <= slot.X + 31; x += 2)
+            {
+                var pixel = image.At<Vec4b>(y, x);
+                if (White(pixel)) rim[row]++;
+                run = WeekendVision.Maximum(pixel) >= 180 ? run + 1 : 0;
+                if (run > brightRun[row]) brightRun[row] = run;
+                if (pixel.Item2 >= 165 && pixel.Item1 >= 115 &&
+                    pixel.Item2 - pixel.Item0 >= 50 && pixel.Item1 - pixel.Item0 >= 42) cyan[row]++;
+            }
+        }
+        for (int row = 0; row + 9 < rim.Length; row++)
+        {
+            if (rim[row] < 18) continue;
+            for (int height = 5; height <= 9; height++)
+            {
+                if (rim[row + height] < 17) continue;
+                int bands = 0;
+                for (int i = row + 1; i < row + height; i++)
+                    if (cyan[i] >= 8) bands++;
+                if (bands >= 2) return true;
+            }
+        }
+        // Several horizontally continuous rows bracketed by a sharp drop identify
+        // the compact timer without requiring any specific hue or glow color.
+        for (int start = 1; start < brightRun.Length - 4; start++)
+        {
+            if (brightRun[start - 1] >= 22 || brightRun[start] < 27) continue;
+            int end = start;
+            while (end < brightRun.Length && brightRun[end] >= 27) end++;
+            if (end - start is >= 4 and <= 10 && end < brightRun.Length &&
+                brightRun[end] < 24) return true;
+        }
+        return false;
+
+        static bool White(Vec4b pixel) => WeekendVision.Minimum(pixel) >= 178 &&
+            WeekendVision.Maximum(pixel) - WeekendVision.Minimum(pixel) <= 65;
     }
 
     // Include the charge badge: spending one charge may leave the main button ready.
@@ -152,6 +305,11 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
         // The small slots can disappear after a relay. Require the circular button itself.
         if (!HasReadyRim(image, center, large ? LargeRim : SmallRim) &&
             !HasSlotOutline(image, center, large ? LargeOutline : SmallOutline)) return false;
+        return !HasCenteredCooldown(image, center);
+    }
+
+    internal static bool HasCenteredCooldown(Mat image, ScreenPoint center)
+    {
         using var label = image.SubMat(new Rect(center.X - 32, center.Y - 23, 65, 47));
         using var mask = new Mat();
         Cv2.InRange(label, new Scalar(202, 202, 202, 0), Scalar.All(255), mask);
@@ -161,9 +319,9 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false)
             var glyph = Cv2.BoundingRect(stroke);
             if (glyph.Y is >= 7 and <= 13 && glyph.Bottom is >= 33 and <= 39 &&
                 glyph.Height is >= 21 and <= 30 && glyph.Width is >= 5 and <= 23 &&
-                Cv2.ContourArea(stroke) >= 62) return false;
+                Cv2.ContourArea(stroke) >= 62) return true;
         }
-        return true;
+        return false;
     }
 
     private static unsafe bool HasSlotOutline(Mat image, ScreenPoint center, Point[][] rays)

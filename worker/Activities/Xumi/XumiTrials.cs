@@ -17,7 +17,7 @@ internal sealed class XumiTrials(string assets, OcrQueue ocr) : IActivity, IActi
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true);
     private readonly XumiVision vision = new(assets);
     private readonly BountyBattleReader battleReader = new(assets, XumiCombat.ReadyNinjutsu);
-    private readonly BountyBattle battle = new();
+    private readonly BountyBattle battle = new(assets: assets);
     private readonly RopeBossAvoidance avoidance = new(assets);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
@@ -104,7 +104,7 @@ internal sealed class XumiTrials(string assets, OcrQueue ocr) : IActivity, IActi
             started = 0;
             unconfirmedStarts = 0;
             if (!avoidance.Update(combat, rgba, touch, () => battle.Update(new(frame, BountyTerrain.Unconfirmed, null), touch)))
-                battle.Update(combat, touch);
+                battle.Update(combat, touch, skillHud: rgba);
             lastProgress = now;
             return;
         }

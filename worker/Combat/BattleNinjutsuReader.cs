@@ -5,9 +5,9 @@ namespace Ninja3Worker;
 internal sealed class BattleNinjutsuReader : IDisposable
 {
     private readonly Mat skill, redSkill;
-    private readonly Mat? expandedReadyHand, expandedOwl, cornerOwl;
+    private readonly Mat? expandedReadyHand, expandedOwl, purpleChain;
     private readonly Mat upperSkill = new(), compactUpperSkill = new(), chainSkill = new();
-    private readonly Mat gray = new(), scores = new();
+    private readonly Mat gray = new(), owlGray = new(), scores = new();
     private readonly Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu;
 
     public BattleNinjutsuReader(string assets, Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu = null)
@@ -25,12 +25,11 @@ internal sealed class BattleNinjutsuReader : IDisposable
         {
             using var hand = Read("ninjutsu-hand");
             expandedReadyHand = hand.Resize(default, 1.05, 1.05, InterpolationFlags.Linear);
-            if (File.Exists(Path.Combine(assets, "ninjutsu-owl-expanded.png")))
-            {
-                expandedOwl = Read("ninjutsu-owl-expanded");
-                cornerOwl = expandedOwl.Resize(default, .80, .80, InterpolationFlags.Area);
-            }
         }
+        if (File.Exists(Path.Combine(assets, "ninjutsu-owl-expanded.png")))
+            expandedOwl = Read("ninjutsu-owl-expanded");
+        if (File.Exists(Path.Combine(assets, "ninjutsu-purple-chain.png")))
+            purpleChain = Read("ninjutsu-purple-chain");
 
         Mat Read(string name)
         {
@@ -74,6 +73,9 @@ internal sealed class BattleNinjutsuReader : IDisposable
             var point = alternateNinjutsu(rgba, gray);
             return (point.HasValue, point, null);
         }
+        if (ReadPurpleChain(rgba) is { } purple) return (true, null, purple);
+        var expanded = ReadExpandedButton(rgba);
+        if (expanded.Visible) return expanded;
         var primary = BlueSkill(onRope);
         if (!primary.Visible) primary = BlueSkill(!onRope);
         if (primary.Ready is not null) return (true, primary.Ready, null);
@@ -111,25 +113,83 @@ internal sealed class BattleNinjutsuReader : IDisposable
         }
     }
 
-    internal ScreenPoint? ReadExpandedOwl(Mat rgba)
+    // Same-button continuations use the existing follow-up path. Only the visible
+    // cue differs: the purple armor pips must be lit next to the actual main icon.
+    internal ScreenPoint? ReadPurpleChain(Mat rgba)
     {
-        var center = new ScreenPoint(82, 338);
-        // The relocated owl has a complete ring before the intermittent hint hand.
-        if (expandedOwl is null || !HasCharge(rgba, center, 63, allowWhiteCharge: true)) return null;
-        return MatchOwl(rgba, new Rect(45, 300, 75, 76), expandedOwl, center);
+        if (purpleChain is null) return null;
+        int lit = 0;
+        foreach (var pip in PurplePips)
+        {
+            var box = new Rect(pip.X - 7, pip.Y - 7, 15, 15);
+            if (Fraction(rgba, box, static p => p.Item0 > 160 && p.Item2 > 155 &&
+                    p.Item0 - p.Item1 > 18 && p.Item2 - p.Item1 > 20) >= .06)
+                lit++;
+        }
+        if (lit < 2) return null;
+        var area = new Rect(37, 283, 96, 112);
+        using var patch = new Mat(rgba, area);
+        Cv2.CvtColor(patch, owlGray, ColorConversionCodes.RGBA2GRAY);
+        if (Match(owlGray, purpleChain) < .82) return null;
+        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
+        var point = new ScreenPoint(area.X + at.X + purpleChain.Width / 2,
+            area.Y + at.Y + purpleChain.Height / 2);
+        return Math.Abs(point.X - 82) <= 8 && Math.Abs(point.Y - 338) <= 8 ? point : null;
     }
 
-    internal bool OwlHasReturnedToCorner(Mat rgba) => cornerOwl is not null &&
-        MatchOwl(rgba, new Rect(30, 39, 56, 52), cornerOwl, new(63, 66)) is not null;
+    private static readonly Point[] PurplePips = [new(175, 326), new(174, 359), new(160, 388), new(132, 410)];
 
-    private ScreenPoint? MatchOwl(Mat rgba, Rect bounds, Mat template, ScreenPoint expected)
+    // Expanded layout: a charged button and an active combo use the same
+    // visual anchor. Read the button and its bounded timer, not neighboring art.
+    internal (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) ReadExpandedButton(Mat rgba)
     {
+        if (expandedOwl is null) return default;
+        var expected = new ScreenPoint(82, 338);
+        int lit = 0;
+        foreach (var ray in Arc)
+        {
+            for (int r = 59; r <= 67; r += 2)
+            {
+                var pixel = rgba.At<Vec4b>(expected.Y + ray.Y * r / 100, expected.X + ray.X * r / 100);
+                int low = WeekendVision.Minimum(pixel);
+                if (low < 195 || WeekendVision.Maximum(pixel) - low > 50) continue;
+                lit++;
+                break;
+            }
+        }
+        if (lit < 6) return default;
+        var bounds = new Rect(45, 300, 75, 76);
         using var patch = new Mat(rgba, bounds);
-        Cv2.CvtColor(patch, gray, ColorConversionCodes.RGBA2GRAY);
-        if (Match(gray, template) < .91) return null;
+        Cv2.CvtColor(patch, owlGray, ColorConversionCodes.RGBA2GRAY);
+        double score = Match(owlGray, expandedOwl);
+        if (score < .50) return default;
         Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
-        var center = new ScreenPoint(bounds.X + at.X + template.Width / 2, bounds.Y + at.Y + template.Height / 2);
-        return Math.Abs(center.X - expected.X) <= 7 && Math.Abs(center.Y - expected.Y) <= 7 ? center : null;
+        var point = new ScreenPoint(bounds.X + at.X + expandedOwl.Width / 2,
+            bounds.Y + at.Y + expandedOwl.Height / 2);
+        if (Math.Abs(point.X - expected.X) > 7 || Math.Abs(point.Y - expected.Y) > 7) return default;
+
+        bool activeArt = Fraction(rgba, new Rect(point.X - 25, point.Y - 26, 52, 53), static p =>
+            p.Item2 > 175 && p.Item1 > 105 && p.Item2 - p.Item0 > 40) >= .18;
+        if (!activeArt) return (true, null, null);
+        if (lit >= 31) return (true, score >= .91 ? point : null, null);
+        return (true, null, point);
+    }
+
+    // Some blue gauges retain a full white-looking arc during the continuation.
+    // A recent cast plus a bright, positively matched button that moved up and
+    // expanded is enough; the neighboring feather artwork is not required.
+    internal ScreenPoint? ReadMovedBlueContinuation(Mat rgba)
+    {
+        var bounds = new Rect(15, 269, 134, 141);
+        using var patch = new Mat(rgba, bounds);
+        Cv2.CvtColor(patch, owlGray, ColorConversionCodes.RGBA2GRAY);
+        if (Match(owlGray, chainSkill) < .90) return null;
+        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
+        var point = new ScreenPoint(bounds.X + at.X + chainSkill.Width / 2,
+            bounds.Y + at.Y + chainSkill.Height / 2);
+        if (Math.Abs(point.X - 84) > 7 || Math.Abs(point.Y - 342) > 8) return null;
+        return Fraction(rgba, new Rect(point.X - 25, point.Y - 26, 52, 53), static p =>
+            p.Item2 > 175 && p.Item1 > 105 && p.Item2 - p.Item0 > 40) >= .18 ? point : null;
     }
 
     private ScreenPoint? ReadExpandedReadyPrompt(Mat rgba, Mat gray)
@@ -258,8 +318,8 @@ internal sealed class BattleNinjutsuReader : IDisposable
     {
         expandedReadyHand?.Dispose();
         expandedOwl?.Dispose();
-        cornerOwl?.Dispose();
-        foreach (var image in new[] { skill, redSkill, upperSkill, compactUpperSkill, chainSkill, gray, scores })
+        purpleChain?.Dispose();
+        foreach (var image in new[] { skill, redSkill, upperSkill, compactUpperSkill, chainSkill, gray, owlGray, scores })
             image.Dispose();
     }
 }

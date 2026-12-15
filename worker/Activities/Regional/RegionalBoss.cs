@@ -13,9 +13,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         int joinInterval = 30) =>
         new RegionalBoss(assets, progress, status, clock, joinInterval);
 
-    private const int JoinTransitionMs = 5000;
-    private const int JoinRetryMinMs = 350;
-    private const int MaxJoinTapsPerAttempt = 3;
+    private const int JoinHandoffGraceMs = 5000;
     private const int JoinFinger = 3;
     private const int IdleWatchRate = 30;
     private const int BattleHudGraceMs = 120;
@@ -46,13 +44,13 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     private JoinFeedback joinFeedback;
     private bool regionSelected;
     private long nextTap, sceneSince, joinStartedAt, lastJoinTap, unconfirmedSettlementSince;
-    private bool awaitingRoom, joined, fought, recorded, leaveRoom, returning, reportedListening;
+    private bool joined, fought, recorded, leaveRoom, returning, reportedListening;
     private RoundOutcome outcome;
     private long? lastBattleHudAt;
     internal bool BattleOwnsFrames => lastBattleHudAt.HasValue;
     private string? battleId;
     private DateOnly day;
-    private int wins, joinTaps;
+    private int wins;
 
     public Task Completion => completion.Task;
     public CaptureContext CaptureMode => view switch
@@ -72,7 +70,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     public bool IsExtra => true;
     public bool CanYield => !returning && !fought && !leaveRoom &&
         (view == View.Room || !joined && view is View.Home or View.Chat &&
-            (pendingRecruitment is null || (clock?.Invoke() ?? Qpc.Now) - joinStartedAt >= Qpc.Milliseconds(JoinTransitionMs)));
+            (pendingRecruitment is null || (clock?.Invoke() ?? Qpc.Now) - joinStartedAt >= Qpc.Milliseconds(JoinHandoffGraceMs)));
     public bool CanReceiveBountyInvite => CanYield && !joined && pendingRecruitment is null && view is View.Home or View.Chat;
     public bool Parked { get; private set; }
     internal int Wins => wins;
@@ -100,11 +98,16 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
                 {
                     var card = new Recruitment(hit.Button, ReadRecruitmentIdentity(raw, hit.Title));
                     if (WasUnavailable(card.Identity)) continue;
-                    recruitment = card;
-                    break;
+                    recruitment ??= card;
+                    if (pendingRecruitment is null || pendingRecruitment.Value.Matches(card.Identity))
+                    {
+                        recruitment = card;
+                        break;
+                    }
                 }
                 if (checkFeedback || recruitment is not null)
-                    joinFeedback = reader.ReadRegionalJoinFeedback(raw, includeBountyFeedback: checkFeedback, bottomUp: true);
+                    joinFeedback = TerminalFeedback(reader.ReadRegionalJoinFeedback(raw,
+                        includeBountyFeedback: checkFeedback, bottomUp: true));
                 view = View.Chat;
                 lastBattleHudAt = null;
                 battleReader.Reset();
@@ -146,7 +149,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
             screen.Is(GameScene.TeamRoom) ? View.Room : battle.Active ? View.Battle :
             screen.Is(GameScene.Home) ? View.Home : View.Unknown;
         if (checkFeedback && view == View.Unknown)
-            joinFeedback = reader.ReadRegionalJoinFeedback(rgba);
+            joinFeedback = TerminalFeedback(reader.ReadRegionalJoinFeedback(rgba));
         if (view == View.Battle) screen = screen with { Scene = GameScene.Battle };
         if (view is View.Victory or View.Settlement) screen = screen with { Scene = GameScene.Settlement };
         if (view == View.Defeat) screen = screen with { Scene = GameScene.BountyDefeat };
@@ -212,22 +215,12 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
                     ? "加入多人战房间失败，停止尝试该条地区首领招募。"
                     : "地区首领招募已解散或开战，等待下一条招募。");
             }
-            else
+            else if (view == View.Chat && recruitment is { } next && !attempted.Matches(next.Identity))
             {
-                if (joinFeedback == JoinFeedback.Joined && !awaitingRoom)
-                {
-                    touch.Revoke(frame, JoinFinger);
-                    awaitingRoom = true;
-                }
-                if (view == View.Chat && now - joinStartedAt >= Qpc.Milliseconds(JoinTransitionMs))
-                {
-                    // The first request owns the deadline, not the most recent repeated tap.
-                    // An unrecognized transient response must not keep the same card active forever.
-                    touch.Revoke(frame, JoinFinger);
-                    unavailableRecruitments.Add(attempted);
-                    ClearAttempt();
-                    status?.Invoke("地区首领组队未确认，跳过该条招募并继续监听。");
-                }
+                // The old button is no longer available. Do not go back to it after switching cards.
+                touch.Revoke(frame, JoinFinger);
+                unavailableRecruitments.Add(attempted);
+                ClearAttempt();
             }
         }
         if (joined && view == View.Battle && !fought)
@@ -277,12 +270,11 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
             }
             if (!regionSelected)
                 Tap(RegionalWatch.RegionTab, 900);
-            else if (joinFeedback == JoinFeedback.None && !awaitingRoom && recruitment is { } card &&
-                !WasUnavailable(card.Identity) && CanSendJoin(card.Identity, now) &&
+            else if (joinFeedback == JoinFeedback.None && recruitment is { } card &&
+                (lastJoinTap == 0 || now - lastJoinTap >= Qpc.Milliseconds(joinInterval)) &&
                 screen.TapAt(card.Point, touch, finger: JoinFinger, holdMs: 15))
             {
                 lastJoinTap = now;
-                joinTaps++;
                 if (pendingRecruitment is null)
                 {
                     joinStartedAt = now;
@@ -406,22 +398,10 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         }
     }
 
-    private bool CanSendJoin(RecruitmentIdentity identity, long now)
-    {
-        if (pendingRecruitment is not { } pending)
-            return lastJoinTap == 0 || now - lastJoinTap >= Qpc.Milliseconds(joinInterval);
-        // Join feedback has no card ID. Keep one request owner until we see a room,
-        // a terminal notice or the timeout, even if the newest card changes meanwhile.
-        return pending.Matches(identity) && joinTaps < MaxJoinTapsPerAttempt &&
-            now - lastJoinTap >= Qpc.Milliseconds(Math.Max(JoinRetryMinMs, joinInterval));
-    }
+    private static JoinFeedback TerminalFeedback(JoinFeedback feedback) =>
+        feedback is JoinFeedback.Unavailable or JoinFeedback.RoomFailed ? feedback : JoinFeedback.None;
 
-    private void ClearAttempt()
-    {
-        pendingRecruitment = null;
-        awaitingRoom = false;
-        joinTaps = 0;
-    }
+    private void ClearAttempt() => pendingRecruitment = null;
 
     private bool WasUnavailable(RecruitmentIdentity identity) => unavailableRecruitments.Any(identity.Matches);
 
