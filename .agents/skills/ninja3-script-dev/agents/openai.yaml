@@ -1,0 +1,4 @@
+interface:
+  display_name: "忍3助手脚本开发"
+  short_description: "从现有 C# 活动选范例，接入调度、页面识别、触控与离线回放"
+  default_prompt: "使用 $ninja3-script-dev 为忍3助手开发活动脚本，沿用现有流程并验证完成条件和异常分支。"
