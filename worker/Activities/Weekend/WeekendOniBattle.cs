@@ -5,7 +5,7 @@ namespace Ninja3Worker;
 internal sealed class WeekendOniBattle(string assets) : IDisposable
 {
     private readonly BountyBattleReader reader = new(assets);
-    private readonly BountyBattle combat = new(autoRuns: true, assets: assets);
+    private readonly BountyBattle combat = new(autoRuns: true, assets: assets, requireBossBar: false);
     private long generation;
     private bool fighting;
 

@@ -6,7 +6,122 @@ namespace Ninja3Worker;
 public sealed class WeaponHudTests
 {
     private static readonly ScreenPoint Main = new(380, 628);
+    private static readonly ScreenPoint Sub = new(900, 628);
     private static readonly Vec4b White = new(178, 243, 178, 0);
+    private static void BossBar(Mat hud, bool visible = true) =>
+        Cv2.Rectangle(hud, new Rect(450, 67, 350, 12), visible ? new Scalar(245, 18, 12, 255) : Scalar.Black, -1);
+
+    [Theory]
+    [InlineData(380)]
+    [InlineData(900)]
+    public void BossBarIsRequiredOnTheCurrentFrameForBothStages(int x)
+    {
+        var weapon = new ScreenPoint(x, 628);
+        using var kernel = new BattleKernel(null);
+        using var weekend = new BattleKernel(null, requireBossBar: false);
+        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Cv2.Circle(hud, new(x, 628), 50, Scalar.White, 8);
+        long start = Qpc.Now;
+        ScreenPoint? At(int ms) => kernel.Weapons.Observe(hud, null, start + Qpc.Milliseconds(ms),
+            innerY: 618, singleReadyFrame: true);
+        Assert.Null(At(0));
+        Assert.Equal(weapon, weekend.Weapons.Observe(hud, null, start, innerY: 618, singleReadyFrame: true));
+        var link = new ScreenPoint(634, 618);
+        Cv2.Circle(hud, new(link.X, link.Y), 43, Scalar.White, 5);
+        Assert.Equal(link, At(100));
+        kernel.Weapons.Accepted(link, Task.FromResult(true));
+        BossBar(hud);
+        Assert.Equal(weapon, At(200));
+        kernel.Weapons.Accepted(weapon, Task.FromResult(true));
+        BossBar(hud, false);
+        DrawRecast(hud, weapon);
+        Assert.Null(At(900));
+        Assert.Null(kernel.Weapons.SecondStageOffer);
+        BossBar(hud);
+        Assert.Equal(weapon, At(950));
+        Assert.Equal(weapon, kernel.Weapons.SecondStageOffer);
+    }
+
+    private static void DrawRecast(Mat hud, ScreenPoint point)
+    {
+        Cv2.Rectangle(hud, new Rect(point.X + 21, point.Y + 19, 24, 29), Scalar.Black, -1);
+        Cv2.Rectangle(hud, new Rect(point.X + 26, point.Y + 24, 5, 16), Scalar.White, -1);
+        Cv2.Rectangle(hud, new Rect(point.X - 35, point.Y - 66, 70, 6), Scalar.White, -1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SwitchingWeaponsWaitsOneSecondFromTheLastStageButDoesNotHoldLinks(bool subFirst)
+    {
+        var first = subFirst ? Sub : Main;
+        var other = subFirst ? Main : Sub;
+        var link = new ScreenPoint(634, 618);
+        var weapons = new HayabusaWeapons(allowSecondStage: true);
+        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        long start = Qpc.Now;
+        ScreenPoint? At(int ms) => weapons.Observe(hud, null, start + Qpc.Milliseconds(ms), 618, singleReadyFrame: true);
+        void Ready(ScreenPoint p) => Cv2.Circle(hud, new(p.X, p.Y), 50, Scalar.White, 8);
+
+        BossBar(hud);
+        Ready(first);
+        Assert.Equal(first, At(0));
+        weapons.Accepted(first, Task.FromResult(true));
+        Ready(other);
+        Assert.Null(At(100));
+        Cv2.Circle(hud, new(link.X, link.Y), 43, Scalar.White, 5);
+        Assert.Equal(link, At(200));
+        weapons.Accepted(link, Task.FromResult(true));
+
+        // Only the weapon with a fresh badge and timer can continue its cast.
+        DrawRecast(hud, first);
+        Assert.Null(At(649));
+        Assert.Equal(first, At(650));
+        Assert.Equal(first, weapons.SecondStageOffer);
+        weapons.Accepted(first, Task.FromResult(true));
+        hud.SetTo(Scalar.Black);
+        BossBar(hud);
+        Ready(other);
+        Assert.Null(At(1649));
+        Assert.Equal(other, At(1650));
+        Assert.Null(weapons.SecondStageOffer);
+        weapons.Accepted(other, Task.FromResult(true));
+        weapons.Reset();
+        Ready(first);
+        Assert.Equal(Main, At(1750));
+    }
+
+    [Theory]
+    [InlineData(380)]
+    [InlineData(900)]
+    public void AReturningUnspentWeaponCanRetryOnceAfterTheRadialShade(int x)
+    {
+        var weapon = new ScreenPoint(x, 628);
+        var weapons = new HayabusaWeapons(allowSecondStage: true) { RetryUnspent = true };
+        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        BossBar(hud);
+        Cv2.Circle(hud, new(x, 628), 50, Scalar.White, 8);
+        using var icon = hud.SubMat(new Rect(x - 16, 612, 32, 32));
+        icon.SetTo(new Scalar(250, 170, 70, 255));
+        long start = Qpc.Now;
+        ScreenPoint? At(int ms) => weapons.Observe(hud, null, start + Qpc.Milliseconds(ms),
+            innerY: null, confirmCooldown: true, singleReadyFrame: true);
+        Assert.Equal(weapon, At(0));
+        weapons.Accepted(weapon, Task.FromResult(true));
+        icon.SetTo(Scalar.Black);
+        Assert.Null(At(200));
+        Assert.Null(At(1000));
+        icon.SetTo(new Scalar(250, 170, 70, 255));
+        BossBar(hud, false);
+        Assert.Null(At(1100));
+        BossBar(hud);
+        Assert.Equal(weapon, At(1200));
+        Assert.Equal(weapon, weapons.RetryOffer);
+        Assert.Null(weapons.SecondStageOffer);
+        weapons.Accepted(weapon, Task.FromResult(true));
+        Assert.Null(At(2300));
+        Assert.Null(At(5000));
+    }
 
     [Theory]
     [InlineData(1, false, 634, 618, 45)]

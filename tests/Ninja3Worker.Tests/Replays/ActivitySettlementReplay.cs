@@ -1335,6 +1335,8 @@ internal static partial class ActivitySettlementReplay
                     new(frames + "rest-statue-stairs-171651.png", 915, 472, WaitSeconds: 5, ExpireFirstPress: true),
                     new(frames + "boss-portal-144608221.png", 753, 366, WaitSeconds: 5),
                     new("tests/fixtures/evidence/2026-12-10/season-update/185-chapter-boss-confirm.png", 639, 465),
+                    new(frames + "boss-portal-023450-trigger.png", 753, 366, WaitSeconds: 5),
+                    new("tests/fixtures/evidence/2026-12-10/season-update/185-chapter-boss-confirm.png", 639, 465),
                     new(frames + "084423-0844-snow185-inprogress.png", 922, 453),
                     new(frames + "135737-185-v20-same-run-confirm.png", 922, 453),
                     new(frames + "091624-0916-auto-relic-equipped.png", 1117, 438),

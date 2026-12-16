@@ -44,9 +44,8 @@ internal sealed class WarmSnowSafeRoom
             HasGuide(rgba, warning.X - 65, warning.Y + 144))
             return new(WarmSnowRunStage.ChapterGuide, new(warning.X - 65, warning.Y + 144), room.Exit);
 
-        // The red boss has a proper name instead of the usual gold "首领" label.
-        // Its portrait also fills the dark interior used to find unlabelled doors.
-        if (explore && FindRedBossPortal(rgba) is { } boss)
+        // Named bosses replace the usual "首领" label and fill the dark portal.
+        if (explore && FindBossPortal(rgba) is { } boss)
             return new(WarmSnowRunStage.Portal, boss, room.Exit);
 
         // The steps behind the head change the background of the usual .92
@@ -76,20 +75,24 @@ internal sealed class WarmSnowSafeRoom
         static bool Flame(Vec4b p) => p.Item0 <= 145 && p.Item1 >= 210 && p.Item2 >= 202 && p.Item1 - p.Item0 >= 80;
     }
 
-    private static ScreenPoint? FindRedBossPortal(Mat rgba)
+    private static ScreenPoint? FindBossPortal(Mat rgba)
     {
+        // The red mask and white-haired boss share a dark circular portrait rim.
+        // Keep the threshold below the portal's gray interior so it stays separate.
         using var band = new Mat(rgba, new Rect(0, 300, rgba.Width, 130));
-        using var red = new Mat();
-        Cv2.InRange(band, new Scalar(135, 0, 0, 0), new Scalar(255, 110, 95, 255), red);
-        Cv2.FindContours(red, out Point[][] faces, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        using var rim = new Mat();
+        Cv2.InRange(band, Scalar.All(0), new Scalar(34, 34, 34, 255), rim);
+        Cv2.FindContours(rim, out Point[][] faces, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         foreach (var face in faces)
         {
             var bounds = Cv2.BoundingRect(face);
-            if (bounds.Width is < 65 or > 77 || bounds.Height is < 70 or > 84) continue;
-            // The colored mask is slightly above and right of the portrait center.
-            int x = bounds.X + bounds.Width / 2 - 4;
-            int y = 300 + bounds.Y + bounds.Height / 2 + 8;
-            if (x < 124 || x + 124 > rgba.Width) continue;
+            if (bounds.Width is < 108 or > 116 || bounds.Height is < 108 or > 116 ||
+                Cv2.ContourArea(face) is < 9000 or > 10500) continue;
+            int x = bounds.X + bounds.Width / 2;
+            int y = 300 + bounds.Y + bounds.Height / 2;
+            if (x < 124 || x + 124 > rgba.Width ||
+                WeekendVision.Share(rgba, new(x - 35, y - 35, 70, 70), static p =>
+                    WeekendVision.Maximum(p) >= 135, step: 2) < .40) continue;
             // Require both luminous edges, the gold name and the gray approach prompt.
             if (WeekendVision.Share(rgba, new(x - 123, y - 22, 25, 59), Glow, step: 2) >= .38 &&
                 WeekendVision.Share(rgba, new(x + 98, y - 22, 25, 59), Glow, step: 2) >= .38 &&

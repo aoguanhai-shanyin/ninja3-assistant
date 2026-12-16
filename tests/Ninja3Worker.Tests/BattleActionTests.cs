@@ -7,13 +7,20 @@ public sealed class BattleActionTests
 {
     private static readonly ScreenPoint Main = new(380, 628), Formation = new(745, 630);
 
+    private static Mat BossFrame()
+    {
+        var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Cv2.Rectangle(hud, new Rect(450, 67, 350, 12), new Scalar(245, 18, 12, 255), -1);
+        return hud;
+    }
+
     [Fact]
     public async Task FreshSceneSkillBeatsAnUnspentRetry()
     {
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         using var kernel = new BattleKernel(null);
-        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        using var hud = BossFrame();
         await touch.Initialized;
         kernel.Weapons.RetryUnspent = true;
         long start = Qpc.Now - Qpc.Milliseconds(1100);
@@ -73,7 +80,7 @@ public sealed class BattleActionTests
         var device = new MockTouch { Block = blocked };
         using var touch = new TouchLoop(device);
         using var kernel = new BattleKernel(null);
-        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        using var hud = BossFrame();
         await touch.Initialized;
         try
         {
@@ -103,7 +110,7 @@ public sealed class BattleActionTests
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         using var kernel = new BattleKernel(null);
-        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        using var hud = BossFrame();
         Cv2.Circle(hud, new Point(Main.X, Main.Y), 50, Scalar.White, 8);
         await touch.Initialized;
         var stale = Stamp(touch, 1).Frame;
@@ -130,7 +137,7 @@ public sealed class BattleActionTests
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         using var kernel = new BattleKernel(null);
-        using var hud = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        using var hud = BossFrame();
         await touch.Initialized;
         Assert.False(kernel.TryWeapon(Stamp(touch, 1), touch, hud, null, first: Main,
             sceneSkill: Formation, suppressed: true));

@@ -21,7 +21,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
     private static readonly int[] DeckSlots = [663, 769, 875], CardColumns = [672, 815, 958, 1102];
     private readonly GameScreenReader reader = new(assets, navigation: true, weekendBrawl: true, weekendModels: models);
     private readonly BattleNinjutsuReader skillReader = new(assets);
-    private readonly BattleKernel combat = new(assets, NinjutsuMode.Brawl);
+    private readonly BattleKernel combat = new(assets, NinjutsuMode.Brawl, requireBossBar: false);
     private BattleNinjutsu Ninjutsu => combat.Ninjutsu;
     private readonly WeekendRopeTraversal rope = new(assets);
     private readonly RaceAvoidance avoidance = new(brawl: true,

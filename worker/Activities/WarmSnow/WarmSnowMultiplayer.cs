@@ -64,7 +64,7 @@ internal sealed partial class WarmSnowMultiplayer(string assets, OcrQueue ocr, A
         if (mayChooseBook && M("relay-title") is not null)
             return (new(WarmSnowMultiPanel.Relay), null);
         if (M("spectator") is not null &&
-            (!WarmSnowSchoolSkills.HasBossBar(rgba) || WarmSnowBattleControls.ReadMultiplayer(reader, rgba) is null))
+            (!TeamBattleHud.HasBossBar(rgba) || WarmSnowBattleControls.ReadMultiplayer(reader, rgba) is null))
             return (new(WarmSnowMultiPanel.Spectator), null);
         // Establish a round once; its skills will not keep rechecking this HUD.
         if (!mayChooseBook && M("battle-emote") is not null &&
@@ -119,7 +119,7 @@ internal sealed partial class WarmSnowMultiplayer(string assets, OcrQueue ocr, A
     }
 
     internal static bool ReadFinalBossHud(GameScreenReader reader, Mat rgba) =>
-        reader.MatchOptional("warm-snow/multi-he-luo-portrait") is not null && WarmSnowSchoolSkills.HasBossBar(rgba);
+        reader.MatchOptional("warm-snow/multi-he-luo-portrait") is not null && TeamBattleHud.HasBossBar(rgba);
 
     private static WarmSnowMultiScreen? ReadRoundBuff(GameScreenReader reader)
     {

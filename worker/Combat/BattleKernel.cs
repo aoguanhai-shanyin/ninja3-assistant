@@ -38,12 +38,13 @@ internal interface IBattleSceneRule : IDisposable
 }
 
 internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuMode.Bounty,
-    BloodShadowLayout? layout = null, bool trainingWeapons = false) : IDisposable
+    BloodShadowLayout? layout = null, bool trainingWeapons = false, bool requireBossBar = true) : IDisposable
 {
     internal BattleMovement Movement { get; } = new();
     internal BattleNinjutsu Ninjutsu { get; } = new(mode, assets,
         layout ?? (assets is null ? null : BloodShadowLayout.ForWorker()));
-    internal HayabusaWeapons Weapons { get; } = new(readTrainingCountdown: trainingWeapons, allowSecondStage: true);
+    internal HayabusaWeapons Weapons { get; } = new(readTrainingCountdown: trainingWeapons, allowSecondStage: true,
+        requireBossBar: requireBossBar);
     private long lastWeapon, lowCoinsUntil;
     private BattleFrameOrder decisions, weaponFrames;
     private Task<bool>? weaponPress;

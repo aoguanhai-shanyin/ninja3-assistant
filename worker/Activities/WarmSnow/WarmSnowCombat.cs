@@ -52,7 +52,7 @@ internal sealed class WarmSnowCombat(string assets, bool multiplayer = false) : 
                 return;
         }
         var offer = controls.Guanri
-            ? guanri.Observe(controls, !normalCast && WarmSnowSchoolSkills.HasBossBar(rgba), now, status, allowCounter: !holdNinjutsu)
+            ? guanri.Observe(controls, !normalCast && TeamBattleHud.HasBossBar(rgba), now, status, allowCounter: !holdNinjutsu)
             : school.Observe(rgba, controls, normalCast, now, status, allowCounter: !holdNinjutsu);
         if (offer is { } technique &&
             BattleNinjutsu.Submit(frame, touch, technique.Point, finger: 4, hold: 35) is { } submitted)

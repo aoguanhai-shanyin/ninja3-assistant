@@ -138,9 +138,66 @@ public sealed class BattleKernelReplayTests
     public Task ProductionBountySendsASecondStageOnlyForFreshSubWeaponCue() =>
         CheckBountyWeapon(900);
 
+    [Fact]
+    public void DualReadyHudWaitsForMainRecastThenUsesTheRealOrangeSubWeaponCue()
+    {
+        var frames = Path.Combine(Root(), "tests/fixtures/evidence");
+        var pair = Path.Combine(frames, "2026-12-16/sub-weapon");
+        var right = Path.Combine(frames, "2026-12-14/snow-multi");
+        if (!File.Exists(Path.Combine(pair, "102547739.png")) ||
+            !File.Exists(Path.Combine(right, "right-weapon-first-ready.png"))) return;
+
+        using var first = Cv2.ImRead(Path.Combine(right, "right-weapon-first-ready.png"));
+        using var hud = first.CvtColor(ColorConversionCodes.BGR2RGBA);
+        var main = new ScreenPoint(380, 628);
+        var sub = new ScreenPoint(900, 628);
+        var weapons = new HayabusaWeapons(allowSecondStage: true) { RetryUnspent = true };
+        long start = Qpc.Now;
+
+        // Real paired button crops on a visible boss HUD. Replay the short main
+        // cue at the 650 ms threshold, then the recorded right-hand sequence.
+        Assert.Equal(main, Observe(pair, "102547739", 0));
+        weapons.Accepted(main, Task.FromResult(true));
+        Assert.Null(Observe(pair, "102547936", 200));
+        Assert.Equal(main, Observe(pair, "102548328", 650));
+        Assert.Equal(main, weapons.SecondStageOffer);
+        weapons.Accepted(main, Task.FromResult(true));
+        Assert.Null(Observe(pair, "102548518", 850));
+        Assert.Equal(main, weapons.CooldownConfirmed);
+        Assert.Null(Observe(pair, "102549339", 1649));
+        Assert.Equal(sub, Observe(pair, "102549539", 1650));
+        Assert.Null(weapons.SecondStageOffer);
+        weapons.Accepted(sub, Task.FromResult(true));
+        Assert.Null(Observe(right, "right-weapon-orange-followup", 1950));
+        Assert.Equal(sub, Observe(right, "right-weapon-orange-followup", 2300));
+        Assert.Equal(sub, weapons.SecondStageOffer);
+        Assert.Null(weapons.RetryOffer);
+        weapons.Accepted(sub, Task.FromResult(true));
+        Assert.Null(Observe(right, "right-weapon-cooling", 2500));
+        Assert.Equal(sub, weapons.CooldownConfirmed);
+
+        ScreenPoint? Observe(string directory, string name, int ms)
+        {
+            using var source = Cv2.ImRead(Path.Combine(directory, name + ".png"));
+            using var rgba = source.CvtColor(ColorConversionCodes.BGR2RGBA);
+            if (directory == pair)
+            {
+                using var leftIcon = rgba.SubMat(new Rect(0, 0, 160, 165));
+                using var leftSlot = hud.SubMat(new Rect(300, 530, 160, 165));
+                leftIcon.CopyTo(leftSlot);
+            }
+            using var icon = rgba.SubMat(directory == pair ? new Rect(160, 0, 160, 165) : new Rect(820, 530, 160, 165));
+            using var slot = hud.SubMat(new Rect(820, 530, 160, 165));
+            icon.CopyTo(slot);
+            return weapons.Observe(hud, null, start + Qpc.Milliseconds(ms), innerY: null,
+                confirmCooldown: true, singleReadyFrame: true);
+        }
+    }
+
     private static async Task CheckBountyWeapon(int x)
     {
         using var blank = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(5, 5, 5, 255));
+        Cv2.Rectangle(blank, new Rect(450, 67, 350, 12), new Scalar(245, 18, 12, 255), -1);
         using var ready = blank.Clone();
         using var followUp = blank.Clone();
         using var actualCue = Frame("weapon-second-ready-video");

@@ -6,8 +6,10 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool allowSecondStage = false)
+internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool allowSecondStage = false,
+    bool requireBossBar = true)
 {
+    private const int SwitchDelayMs = 1000;
     private static readonly ScreenPoint First = new(380, 628), Second = new(522, 618),
         Third = new(634, 618), Fourth = new(900, 628);
     private static readonly Point[][] SmallRim = MakeRays([36, 37, 38, 40, 41, 42, 43, 44, 45]);
@@ -53,6 +55,7 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
             (singleReadyFrame || now - lastObservation <= Qpc.Milliseconds(350));
         lastObservation = now;
         ScreenPoint? next = null;
+        bool? bossBar = null;
         RetryOffer = SecondStageOffer = CooldownConfirmed = null;
         for (int index = 0; index < slots.Length; index++)
         {
@@ -99,22 +102,24 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 3 => ReadyAt(Fourth, large: true),
                 _ => null
             };
-            if (allowSecondStage && index is 0 or 3)
+            bool weapon = index is 0 or 3;
+            if (allowSecondStage && weapon)
             {
                 var point = index == 0 ? First : Fourth;
                 slot.SawSecondCue = (slot.Ready.HasValue || slot.ConfirmedFirst) && HasSecondStageCue(pixels, point);
                 if (!slot.SawSecondCue) slot.BlockOldSecondCue = false;
             }
-            if (allowSecondStage && index is 0 or 3 && slot.ConfirmedFirst && !slot.ConfirmedSecond &&
+            if (allowSecondStage && weapon && slot.ConfirmedFirst && !slot.ConfirmedSecond &&
                 slot.Pressed is null)
             {
                 var point = index == 0 ? First : Fourth;
                 if (slot.SawSecondCue && !slot.BlockOldSecondCue)
                 {
                     slot.Ready = point;
+                    slot.RetryAfter = 0;
                     slot.SecondHiddenFrames = 0;
                     if (slot.SecondAttempts < 4 && now - slot.FirstAt >= Qpc.Milliseconds(650) &&
-                        (slot.SecondAt == 0 || now - slot.SecondAt >= Qpc.Milliseconds(500)))
+                        (slot.SecondAt == 0 || now - slot.SecondAt >= Qpc.Milliseconds(500)) && MayCast(index))
                         SecondStageOffer ??= point;
                 }
                 else if (slot.SecondAt != 0 && !slot.Ready.HasValue &&
@@ -146,11 +151,16 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 if (RetryUnspent)
                 {
                     slot.Icon = ReadIcon(pixels, slot.Ready.Value);
-                    if (!continuous || slot.Icon != slot.SubmittedIcon) slot.RetryAfter = 0;
-                    if (slot.RetryAfter != 0 && now >= slot.RetryAfter && slot.Pressed is null)
+                    // The shared radial shade can temporarily change the icon while its
+                    // white ring stays visible. Only retry the original, unspent icon.
+                    if (!continuous || !weapon && slot.Icon != slot.SubmittedIcon ||
+                        now - slot.FirstAt > Qpc.Milliseconds(2000)) slot.RetryAfter = 0;
+                    if (slot.RetryAfter != 0 && now >= slot.RetryAfter && slot.Pressed is null &&
+                        slot.Icon == slot.SubmittedIcon && !slot.SawSecondCue && MayCast(index))
                         RetryOffer ??= slot.Ready;
                 }
-                if (!slot.Used && (singleReadyFrame || index == 0 && first.HasValue || slot.ReadyFrames == 2)) next ??= slot.Ready;
+                if (!slot.Used && (singleReadyFrame || index == 0 && first.HasValue || slot.ReadyFrames == 2) &&
+                    MayCast(index)) next ??= slot.Ready;
             }
             else
             {
@@ -163,6 +173,17 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
         }
         if (next.HasValue || SecondStageOffer.HasValue) RetryOffer = null;
         return SecondStageOffer ?? next ?? RetryOffer;
+
+        bool MayCast(int index)
+        {
+            // Only the outer buttons share a weapon lockout. Keep observing both
+            // slots during it so the current weapon can still offer its next stage.
+            if (index is 1 or 2) return true;
+            var other = slots[3 - index];
+            if (other.Used && now - Math.Max(other.FirstAt, other.SecondAt) < Qpc.Milliseconds(SwitchDelayMs))
+                return false;
+            return !requireBossBar || (bossBar ??= TeamBattleHud.HasBossBar(pixels));
+        }
 
         ScreenPoint? ReadyAt(ScreenPoint center, bool large)
         {

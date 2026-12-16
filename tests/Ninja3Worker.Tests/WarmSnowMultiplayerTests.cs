@@ -133,6 +133,7 @@ public sealed class WarmSnowMultiplayerTests
         var point = new ScreenPoint(380, 628);
         Assert.True(HayabusaWeapons.HasCenteredCooldown(cooling, point));
         using var ready = new Mat(720, 1280, MatType.CV_8UC4, Scalar.All(0));
+        Cv2.Rectangle(ready, new Rect(450, 67, 350, 12), new Scalar(245, 18, 12, 255), -1);
         Cv2.Circle(ready, new Point(point.X, point.Y), 49, new Scalar(235, 235, 235, 255), 4);
         var weapons = new HayabusaWeapons(allowSecondStage: true) { RetryUnspent = true };
         long t = Qpc.Now;
@@ -196,7 +197,7 @@ public sealed class WarmSnowMultiplayerTests
             Cv2.Circle(flash, new Point(right.X, right.Y), 49, new Scalar(235, 235, 235, 255), 4);
             Assert.True(HayabusaWeapons.HasReadyLargeSlot(flash, right));
             Assert.True(HayabusaWeapons.HasCenteredCooldown(flash, right));
-            var controller = new HayabusaWeapons(allowSecondStage: true);
+            var controller = new HayabusaWeapons(allowSecondStage: true, requireBossBar: false);
             Assert.Null(controller.Observe(flash, null, Qpc.Now, 618, confirmCooldown: true, singleReadyFrame: true));
         }
         if (!expected) return;

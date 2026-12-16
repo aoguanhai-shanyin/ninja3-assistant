@@ -23,6 +23,29 @@ internal static class TeamBattleHud
         return HayabusaWeapons.HasReadyLargeSlot(rgba, weapon) && !DisabledWeapon(rgba, weapon) ? weapon : null;
     }
 
+    internal static bool HasBossBar(Mat rgba)
+    {
+        if (rgba.Width != FrameLoop.Width || rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4)
+            return false;
+        // A colored interior across consecutive patches, bounded by two dark
+        // edges, rejects most scenery even when lit blue, red, or gold.
+        int patches = 0;
+        for (int x = 450; x < 810; x += 8)
+        {
+            bool colored = WeekendVision.Share(rgba, new(x, 67, 24, 12), static p =>
+                WeekendVision.Maximum(p) > 85 && WeekendVision.Maximum(p) - WeekendVision.Minimum(p) > 90, step: 2) > .38;
+            if (!colored ||
+                WeekendVision.Share(rgba, new(x, 62, 24, 4), static p => WeekendVision.Maximum(p) < 75, step: 2) <= .75 ||
+                WeekendVision.Share(rgba, new(x, 82, 24, 4), static p => WeekendVision.Maximum(p) < 75, step: 2) <= .70)
+            {
+                patches = 0;
+                continue;
+            }
+            if (++patches >= 4) return true;
+        }
+        return false;
+    }
+
     internal static bool DisabledWeapon(Mat rgba, ScreenPoint point)
     {
         // The disabled icon can have a bright outer ring too. Its white slash crosses the whole icon.

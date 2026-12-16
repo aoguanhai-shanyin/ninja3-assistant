@@ -16,6 +16,11 @@ public sealed class WarmSnowSafeRoomTests
     [InlineData("boss-portal-144608221.png", true, "Portal")]
     [InlineData("boss-portal-144625996.png", true, "Portal")]
     [InlineData("boss-portal-144719716.png", true, "Portal")]
+    [InlineData("boss-portal-023334-before.png", true, "Portal")]
+    [InlineData("boss-portal-023334-trigger.png", true, "Portal")]
+    [InlineData("boss-portal-023450-before.png", true, "Portal")]
+    [InlineData("boss-portal-023450-trigger.png", true, "Portal")]
+    [InlineData("boss-portal-023450-trigger.png", false, "SafeRoom")]
     [InlineData("rest-statue-stairs-171651.png", true, "RestStatueApproach")]
     [InlineData("rest-statue-stairs-171810.png", true, "RestStatueApproach")]
     [InlineData("rest-statue-stairs-171810.png", false, "SafeRoom")]
@@ -51,6 +56,10 @@ public sealed class WarmSnowSafeRoomTests
     [InlineData("rest-statue-stairs-171810.png", 915, 472, 985, 316, 46, 94)]
     [InlineData("rest-statue-stairs-171810.png", 915, 472, 847, 550, 136, 26)]
     [InlineData("boss-portal-144608221.png", 753, 366, 679, 529, 151, 35)]
+    [InlineData("boss-portal-023334-before.png", 753, 366, 718, 331, 70, 70)]
+    [InlineData("boss-portal-023334-trigger.png", 753, 366, 685, 431, 140, 30)]
+    [InlineData("boss-portal-023450-before.png", 753, 366, 679, 529, 151, 35)]
+    [InlineData("boss-portal-023450-trigger.png", 753, 366, 621, 333, 46, 85)]
     public void APartialMatchDoesNotAuthorizeAnInteraction(string file, int x, int y,
         int left, int top, int width, int height)
     {

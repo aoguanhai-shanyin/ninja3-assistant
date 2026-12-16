@@ -17,7 +17,7 @@ internal static class HayabusaWeaponReplay
         var third = new ScreenPoint(634, 618);
         var first = new ScreenPoint(380, 628);
         var fourth = new ScreenPoint(900, 628);
-        var weapons = new HayabusaWeapons();
+        var weapons = new HayabusaWeapons(requireBossBar: false);
         int checks = 0, time = 0;
 
         Check(cooldown, null);
@@ -51,6 +51,7 @@ internal static class HayabusaWeaponReplay
             Check(frame, null);
             Check(frame, first);
             weapons.Accepted(first, Task.FromResult(true));
+            for (int i = 0; i < 4; i++) Check(frame, null);
             Check(frame, frame == relay ? fourth : null);
         }
         weapons.Accepted(fourth, Task.FromResult(true));

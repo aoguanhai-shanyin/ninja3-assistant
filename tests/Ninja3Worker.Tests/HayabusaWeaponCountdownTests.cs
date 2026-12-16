@@ -15,7 +15,7 @@ public sealed class HayabusaWeaponCountdownTests
     [InlineData("first", 0, true, false)]
     public void RetriesOnlyAnUnchangedReadyButtonOnce(string name, int index, bool enabled, bool retry)
     {
-        var reader = new HayabusaWeapons(readTrainingCountdown: true) { RetryUnspent = enabled };
+        var reader = new HayabusaWeapons(readTrainingCountdown: true, requireBossBar: false) { RetryUnspent = enabled };
         var point = Slots[index];
         using var pixels = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
         using var roi = new Mat(pixels, new Rect(point.X - 64, point.Y - 64, 128, 128));

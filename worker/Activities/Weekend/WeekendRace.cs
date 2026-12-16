@@ -15,7 +15,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private readonly WeekendVision vision = new(assets, model);
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true);
     private readonly BattleNinjutsuReader skillReader = new(assets);
-    private readonly BattleKernel combat = new(assets, NinjutsuMode.Race);
+    private readonly BattleKernel combat = new(assets, NinjutsuMode.Race, requireBossBar: false);
     private BattleNinjutsu Ninjutsu => combat.Ninjutsu;
     private readonly RaceAvoidance avoidance = new(cameraTerrain:
         IsScoredSkate(activity, mode, Environment.GetCommandLineArgs()) ||

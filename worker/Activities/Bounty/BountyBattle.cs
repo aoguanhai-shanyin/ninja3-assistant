@@ -291,9 +291,10 @@ internal sealed class BountyBattleReader : IDisposable
 }
 
 // Shared team combat. Oni advances on its own; bounty and boss routes skate to collect coins.
-internal sealed class BountyBattle(bool autoRuns = false, string? assets = null) : IDisposable
+internal sealed class BountyBattle(bool autoRuns = false, string? assets = null, bool requireBossBar = true) : IDisposable
 {
-    private readonly BattleKernel kernel = new(assets, autoRuns ? NinjutsuMode.Oni : NinjutsuMode.Bounty);
+    private readonly BattleKernel kernel = new(assets, autoRuns ? NinjutsuMode.Oni : NinjutsuMode.Bounty,
+        requireBossBar: requireBossBar);
     private BattleFrameOrder decisions;
     private long generation;
     private long nextHudScan;

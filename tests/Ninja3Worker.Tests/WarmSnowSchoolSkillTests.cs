@@ -146,7 +146,7 @@ public sealed class WarmSnowSchoolSkillTests
         using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
         using var reader = new GameScreenReader(Path.Combine(FindRoot()!, "assets"), warmSnow: true);
         var controls = reader.ReadWarmSnowBattle(rgba);
-        Assert.Equal(boss, WarmSnowSchoolSkills.HasBossBar(rgba));
+        Assert.Equal(boss, TeamBattleHud.HasBossBar(rgba));
         Assert.Equal(ready, controls?.SchoolReady == true);
         Assert.Equal(cooling, controls?.SchoolCooling == true);
         var action = controls is { } hud ? new WarmSnowSchoolSkills().Observe(rgba, hud, false, At(0), null) : null;
@@ -172,7 +172,7 @@ public sealed class WarmSnowSchoolSkillTests
         using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
         using var reader = new GameScreenReader(Path.Combine(FindRoot()!, "assets"), warmSnow: true);
         var controls = reader.ReadWarmSnowBattle(rgba);
-        Assert.Equal(boss, WarmSnowSchoolSkills.HasBossBar(rgba));
+        Assert.Equal(boss, TeamBattleHud.HasBossBar(rgba));
         Assert.Equal(ready, controls?.FlightReady.HasValue == true);
         Assert.Equal(dark, controls?.FlightDark == true);
         var action = controls is { } hud ? new WarmSnowSchoolSkills().Observe(rgba, hud, false, At(0), null) : null;
