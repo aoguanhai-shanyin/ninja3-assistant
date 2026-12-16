@@ -288,7 +288,10 @@ internal static class SimulationReplay
             using var touch = new TouchLoop(device);
             await touch.Initialized;
             Check(touch.TryStamp(1, out var setup), "unable to stamp weapon setup");
-            combat.Update(new(setup, BountyTerrain.Unconfirmed, null), touch);
+            // Age the entire pair. Backdating only the second capture would test
+            // an out-of-order frame instead of the 200 ms freshness boundary.
+            combat.Update(new(setup with { CapturedAt = setup.CapturedAt - Qpc.Milliseconds(age) },
+                BountyTerrain.Unconfirmed, null), touch);
             Check(touch.TryStamp(2, out var fresh), "unable to stamp weapon frame");
             var frame = fresh with { CapturedAt = fresh.CapturedAt - Qpc.Milliseconds(age) };
             combat.Update(new(frame, BountyTerrain.Boss, null, AdditionalWeapon: extra), touch);

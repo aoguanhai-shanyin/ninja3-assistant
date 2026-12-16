@@ -20,7 +20,9 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     private long generation, nextTap, lastKnown, battleLoadingUntil;
     private bool createSent, roomKnown, fought, leaving, settled, won;
     private BountyRecruitTab? seenRosterTab;
-    private bool invitedThisRoom, rosterTop;
+    private bool rosterTop;
+    private int invitationsAtRoomCheck;
+    private long nextRecruitAt, rosterCheckAt;
     private readonly RoomRosterScan rosterScan = new();
     private bool rewardPending, switchedDifficulty;
     private int pages;
@@ -122,7 +124,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                 Tap(new(66, 45));
                 return;
             }
-            if (guest || invitedThisRoom)
+            if (!CanRecruit())
             {
                 request = null;
                 return;
@@ -210,7 +212,8 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                     return Tap(new(66, 45));
                 }
                 var action = Find(guest ? "^准备$" : "^出发$|^开始挑战$|^开始战斗$", new(953, 605, 311, 100));
-                if (action is { } ready && Find("未就绪|至少需要", new(953, 605, 311, 105)) is null &&
+                bool waiting = Find("未就绪|至少需要", new(953, 605, 311, 105)) is not null;
+                if (action is { } ready && !waiting &&
                     (FamilyWarScreen.Yellow(rgba, ready.Bounds.Right + 26, ready.Center.Y) ||
                      WeekendVision.Share(rgba, ready.Bounds, static p => p.Item1 > 140 && p.Item1 > p.Item0 + 20 && p.Item1 > p.Item2 + 22) > .25))
                 {
@@ -223,7 +226,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                     }
                     return submitted;
                 }
-                if (!guest && !invitedThisRoom && Find("点击邀请族员", new(267, 365, 990, 38)) is { } empty)
+                if (waiting && CanRecruit() && Find("点击邀请族员", new(267, 365, 990, 38)) is { } empty)
                     return Tap(new(empty.Center.X, 338));
                 return true;
             }
@@ -309,10 +312,19 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             return true;
         }
 
+        bool CanRecruit() => !guest && !fought && !leaving && !handoff.Requested &&
+            now >= battleLoadingUntil && now >= nextRecruitAt && !roomWait.Expired(now, shortCaptainWait: true);
+
         void Recruit(BountyRosterPage roster)
         {
             if (invitations.WaitingForPress) return;
-            if (!roomWait.Expired(now, shortCaptainWait: true) && invitations.CountFrom(BountyRecruitTab.Family) < 3)
+            // The drawer covers the departure button. Return to the room after a small
+            // batch or a long scan. Only the game decides when this team can start.
+            if (rosterCheckAt == 0) rosterCheckAt = now + Qpc.Milliseconds(5_000);
+            int confirmed = invitations.CountFrom(BountyRecruitTab.Family);
+            int batch = confirmed - invitationsAtRoomCheck;
+            bool exhausted = false;
+            if (CanRecruit() && now < rosterCheckAt && batch < 3)
             {
                 if (roster.Tab != BountyRecruitTab.Family)
                 {
@@ -325,30 +337,37 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                 if (step == RoomRosterStep.Invited) nextTap = now + Qpc.Milliseconds(650);
                 if (step != RoomRosterStep.Exhausted) return;
 
-                // A quiet first page is not proof that the roster is empty. Check the top and
-                // then every visible page within the existing room budget.
-                var stable = rosterTop ? BountyRosterPage.ReadStablePage(evidence, bgra) :
-                    BountyRosterPage.ReadStableScrollPosition(evidence, bgra);
-                if (stable is null) return;
-                if (!rosterTop)
+                // Recheck the team before scrolling away from newly invited players.
+                if (batch == 0)
                 {
-                    var scroll = rosterScan.Scroll(roster, stable, true, touch, static () => { });
-                    if (scroll == RoomRosterStep.Scrolled) nextTap = now + Qpc.Milliseconds(800);
-                    if (scroll == RoomRosterStep.Exhausted) rosterTop = true;
-                    return;
-                }
-                if (roster.FirstOfflineRow(evidence, bgra, navigation) is null)
-                {
-                    var scroll = rosterScan.Scroll(roster, stable, false, touch, static () => { });
-                    if (scroll == RoomRosterStep.Scrolled) nextTap = now + Qpc.Milliseconds(800);
-                    if (scroll != RoomRosterStep.Exhausted) return;
+                    if (!ScanFinished(roster)) return;
+                    exhausted = true;
                 }
             }
             if (roster.Close(touch))
             {
-                invitedThisRoom = true;
+                invitationsAtRoomCheck = confirmed;
+                rosterCheckAt = 0;
+                rosterScan.ResetCursor();
+                if (exhausted) rosterTop = false;
+                nextRecruitAt = now + Qpc.Milliseconds(exhausted ? 4_500 : 1_500);
                 nextTap = now + Qpc.Milliseconds(700);
             }
+        }
+
+        bool ScanFinished(BountyRosterPage roster)
+        {
+            // Check the top first, then scroll down to the first offline row or the end.
+            var stable = rosterTop ? BountyRosterPage.ReadStablePage(evidence, bgra) :
+                BountyRosterPage.ReadStableScrollPosition(evidence, bgra);
+            if (stable is null) return false;
+            if (rosterTop && roster.FirstOfflineRow(evidence, bgra, navigation) is not null) return true;
+            var scroll = rosterScan.Scroll(roster, stable, !rosterTop, touch, static () => { });
+            if (scroll == RoomRosterStep.Scrolled) nextTap = now + Qpc.Milliseconds(800);
+            if (scroll != RoomRosterStep.Exhausted) return false;
+            if (rosterTop) return true;
+            rosterTop = true;
+            return false;
         }
 
         bool Tap(ScreenPoint? point, int wait = 650)
@@ -374,9 +393,11 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
 
     private void ResetRound()
     {
-        createSent = roomKnown = fought = leaving = settled = won = invitedThisRoom = rosterTop = switchedDifficulty = false;
+        createSent = roomKnown = fought = leaving = settled = won = rosterTop = switchedDifficulty = false;
         seenRosterTab = null;
         rosterScan.ResetRoom();
+        invitationsAtRoomCheck = 0;
+        nextRecruitAt = rosterCheckAt = 0;
         pages = 0;
         battleLoadingUntil = 0;
         roomWait.Reset();

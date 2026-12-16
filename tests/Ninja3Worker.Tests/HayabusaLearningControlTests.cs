@@ -58,12 +58,15 @@ public sealed class HayabusaLearningControlTests
         Assert.True(touch.TryStamp(1, out var frame));
         var previous = frame with { Sequence = 0, CapturedAt = frame.CapturedAt - Qpc.Milliseconds(250) };
         control.Observe(new(previous, GameScene.Battle, DodgeControls: new(false)), pixels, touch, previous.CapturedAt);
-        Assert.Equal(JsonValueKind.Null, JsonSerializer.SerializeToElement(receipts.Single().Value).GetProperty("ninjutsu").ValueKind);
+        // Cold JSON metadata generation can consume the 500 ms observation window.
+        // Capture the receipt now and inspect it after submitting the next frame.
+        object firstObservation = receipts.Single().Value;
         receipts.Clear();
         Assert.True(touch.TryStamp(1, out frame));
         control.Observe(new(frame, GameScene.Battle, DodgeControls: new(false)), pixels, touch, frame.CapturedAt);
         control.Receive(message.RootElement);
         Assert.True(SpinWait.SpinUntil(() => receipts.Count == 3, 1000));
+        Assert.Equal(JsonValueKind.Null, JsonSerializer.SerializeToElement(firstObservation).GetProperty("ninjutsu").ValueKind);
         JsonElement Last(string name) => JsonSerializer.SerializeToElement(receipts.Last(x => x.Name == name).Value);
         var result = Last("hayabusa_ninjutsu");
         Assert.Equal(ready, result.GetProperty("delivered").GetBoolean());

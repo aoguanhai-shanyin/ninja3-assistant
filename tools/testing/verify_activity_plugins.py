@@ -9,7 +9,7 @@ import tempfile
 import uuid
 from xml.etree import ElementTree as ET
 
-from tools.build.build_activity import worker_abi, write_project
+from tools.build.build_activity import ActivityStore, worker_layout, write_project
 from tools.testing.worker_replay import select_runner
 
 
@@ -33,7 +33,7 @@ public static class ActivityPluginReplay {{
 """
 
 
-def verify_boss_replacement(worker, dotnet, project, host_id):
+def verify_boss_replacement(worker, dotnet, project, host_id, layout):
     root = project.parent
     write_project(project, worker, 'boss-profile', host_id)
     output = root / 'boss-build'
@@ -59,6 +59,7 @@ def verify_boss_replacement(worker, dotnet, project, host_id):
     version = f'{host_id}:sha256:{hashlib.sha256(dll.read_bytes()).hexdigest().upper()}'
     if receipt.get('strategyVersion') != version or not receipt.get('passed'):
         raise AssertionError(f'Boss replay did not verify installed DLL {version}')
+    original = dll.read_bytes()
 
     # Compile the same policy with stale-frame rejection removed just for the 250 ms replay sample.
     xml = ET.parse(project)
@@ -74,6 +75,24 @@ def verify_boss_replacement(worker, dotnet, project, host_id):
     build()
     rejection([*verify, '--boss-strategy-version', version], '策略版本已改变')
     rejection(verify, 'a stale frame triggered input')
+    if layout == 'mvid-v1':
+        # The replacement binds correctly but its behaviour is intentionally wrong.
+        # Verify rollback and scoped opt-out against the actual resolver on restart.
+        store = ActivityStore(worker, 'boss-profile', host_id, layout, installed)
+        dll.write_bytes(original)
+        store.update(output / 'Ninja3.Activity.dll')
+        rejection(verify, 'a stale frame triggered input')
+        store.update(rollback=True)
+        for expected in (version, f'{host_id}:builtin'):
+            if expected.endswith(':builtin'):
+                store.update(builtin=True)
+            if store.versions()['strategyVersion'] != expected or dll.read_bytes() != original:
+                raise AssertionError('Activity store receipt or legacy override changed unexpectedly')
+            result = subprocess.run([*verify, '--boss-strategy-version', expected], capture_output=True, encoding='utf-8')
+            receipt = next((event['value'] for event in map(json.loads, result.stdout.splitlines())
+                            if event['event'] == 'verification'), {})
+            if result.returncode or not receipt.get('passed') or receipt.get('strategyVersion') != expected:
+                raise AssertionError(f'Boss replay expected {expected}, got {result.stdout} {result.stderr}')
     # Even a direct live invocation must reject a stale receipt before opening the profile or device.
     rejection([worker, '--mode', 'boss-profile', '--folder', root / 'missing-emulator', '--index', '0',
                '--boss-profile', root / 'missing-profile.json', '--boss-strategy-version', version + '-old'],
@@ -89,7 +108,7 @@ def main():
     args = parser.parse_args()
     worker = args.worker.resolve(strict=True)
     runner = select_runner(worker, args.runner)
-    host_id = worker_abi(worker)
+    host_id, layout = worker_layout(worker)
     with tempfile.TemporaryDirectory(prefix='ninja-plugin-test-') as temp:
         root = Path(temp)
         project = root / 'TestActivity.csproj'
@@ -113,7 +132,7 @@ def main():
         subprocess.run([runner, '--mode', 'verify-activity-plugins', '--first', versions[0],
                         '--second', versions[1], '--incompatible', versions[2],
                         '--mail', output / 'Ninja3.Activity.dll'], check=True)
-        verify_boss_replacement(worker, args.dotnet, project, host_id)
+        verify_boss_replacement(worker, args.dotnet, project, host_id, layout)
 
 
 if __name__ == '__main__':

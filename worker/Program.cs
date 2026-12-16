@@ -37,7 +37,7 @@ internal static class Program
                     "run", "monthly-probe", "confirm-preset", "confirm-network", "hayabusa-debug", "hayabusa-video",
                     "bounty-board-probe", "hayabusa-attack-probe", "intelligence-portrait-probe",
                     "intelligence-screen-probe", "xumi-screen-probe", "weekend-screen-probe", "warm-snow-screen-probe", "boss-profile",
-                    "verify-boss-profile", "activity-abi", "verify-activity", "training-probe"
+                    "verify-boss-profile", "activity-abi", "verify-activity", "training-probe", "incident-replay"
                 });
                 return 0;
             }
@@ -96,6 +96,12 @@ internal static class Program
                 case "activity-abi":
                     Emit("activity-abi", ActivityPlugins.HostId.ToString());
                     Emit("activity-ids", Activities.Ids);
+                    Emit("activity-layout", "mvid-v1");
+                    break;
+                case "incident-replay":
+                    var replay = IncidentReplay.Check(Required("--case"), assets, Option("--expect"));
+                    Emit("incident-replay", replay);
+                    if (!replay.Passed) return 1;
                     break;
                 case "verify-activity":
                     Activities.Verify(Required("--activity"), Required("--plugin"));
@@ -655,21 +661,28 @@ internal static class Program
             tasks.Contains("bounty_s", StringComparer.Ordinal));
         bool AcceptsInvite(BountyInvitation invite) =>
             AcceptsBountyInvitation(invite.Grade, bountyPassiveInvite, bountyGrade[0], tasks);
-        using var navigation = new TaskMenuNavigation(assets, ocr, AcceptsInvite, message => Emit("status", message),
+        await using var diagnostics = new RunDiagnostics(RunDiagnostics.PathFor(folder, index), assets,
+            message => Emit("diagnostic", message));
+        void Status(string message)
+        {
+            diagnostics.Status(message);
+            Emit("status", message);
+        }
+        using var navigation = new TaskMenuNavigation(assets, ocr, AcceptsInvite, Status,
             squadMemory, bountySquadReady: () => bountySquad == 0 || squadMemory.Squad == bountySquad);
-        using var daily = new DailySequence(message => Emit("status", message), navigation: navigation,
+        using var daily = new DailySequence(Status, navigation: navigation,
             stayOnline: tasks.Length > 0 || abyssEnabled || familyAbyss is not null || familyWar || familyWarFill || familyBossHelp ||
                 xumiEnabled || activityMode == "daily" ||
                 weekendMode == "daily" || weekendRotation?.Values.Contains("daily", StringComparer.Ordinal) == true,
             resumeFamilyBossInvitation: familyBossHelp ? () =>
             {
-                var guest = Activities.FamilyBoss.For("family-boss-invite")(assets, ocr, true, message => Emit("status", message));
+                var guest = Activities.FamilyBoss.For("family-boss-invite")(assets, ocr, true, Status);
                 return new(guest, guest, guest.Completion, () => { });
             } : null,
             invitationSquad: bountySquad, resumeInvitation: receiveBounty ? grade =>
             {
                 var bounty = Activities.DailyBounty.For("bounty-invite")(assets, ocr, grade, rankModel, activeInvite: false,
-                    passiveInvite: false, invitedMatch: true, status: message => Emit("status", message),
+                    passiveInvite: false, invitedMatch: true, status: Status,
                     rewardQuotas: rewardQuotas);
                 return new(bounty, bounty, bounty.Completion, () => { });
             } : null);
@@ -684,7 +697,7 @@ internal static class Program
                     var day = Today();
                     int completed = progress.ReadAbyssChallenges(day);
                     var activity = Activities.FamilyAbyssChallenge.For(rewards ? "family-abyss-rewards" : "family-abyss")(assets, ocr, familyAbyss, rewards,
-                        message => Emit("status", message), () => completed,
+                        Status, () => completed,
                         id => completed = progress.ConfirmAbyssSettlement(day, id),
                         syncChallenges: count => completed = progress.ConfirmAbyssCount(day, count));
                     return new(activity, activity, activity.Completion, () => Emit("status", $"{label}已结束。"),
@@ -698,7 +711,7 @@ internal static class Program
         {
             daily.AddLongRunning("家族战", () =>
             {
-                var activity = Activities.FamilyWarActivity.Factory(assets, ocr, familyWar, familyWarFill, message => Emit("status", message));
+                var activity = Activities.FamilyWarActivity.Factory(assets, ocr, familyWar, familyWarFill, Status);
                 return new(activity, activity, activity.Completion, () => Emit("status", activity.CompletionStatus),
                     RecheckAt: () => FamilyWarSchedule.NextStart(DateTimeOffset.UtcNow));
             }, recheckAt: FamilyWarSchedule.ActiveOrNextStart(DateTimeOffset.UtcNow));
@@ -797,7 +810,7 @@ internal static class Program
             daily.AddLongRunning("清理 S 级召令悬赏", () =>
             {
                 var owned = Activities.DailyBounty.For("bounty_order")(assets, ocr, 'S', null, bountyActiveInvite,
-                    passiveInvite: false, status: message => Emit("status", message), altName: bountyAltName, ownedOrdersOnly: true);
+                    passiveInvite: false, status: Status, altName: bountyAltName, ownedOrdersOnly: true);
                 return new(owned, owned, owned.Completion, () => Emit("status", owned.CompletionMessage));
             }, highPriority: true, squad: bountySquad);
         }
@@ -812,7 +825,7 @@ internal static class Program
                     giveOrdersPriority: grade == 'A' && rankModel is not null
                         ? () => ordersUnavailable != Today() && !rewardQuotas.IsExhausted('S', Today()) : null,
                     regularHandlesSocial: grade == 'S' && tasks.Contains("bounty", StringComparer.Ordinal),
-                    status: message => Emit("status", message), rewardQuotas: rewardQuotas, altName: bountyAltName,
+                    status: Status, rewardQuotas: rewardQuotas, altName: bountyAltName,
                     joinInterval: joinInterval);
                 return new(bounty, bounty, bounty.Completion, () => Emit("status", bounty.CompletionMessage));
             }, eligible: grade == 'S' ? () => !waitsForA || rewardQuotas.IsExhausted('A', Today()) : null,
@@ -915,7 +928,7 @@ internal static class Program
             daily.AddLongRunning("周末活动", () =>
             {
                 var rotation = Activities.WeekendRotation.Factory(assets, ocr, weekendRotation, StartWeekend,
-                    message => Emit("status", message));
+                    Status);
                 return new(rotation, rotation, rotation.Completion, rotation.Save, () => rotation.RecheckAt);
             }, eligible: () => WeekendRotation.IsOpen(DateTimeOffset.UtcNow), squad: weekendSquad,
                 afterOtherTasks: unlimitedBrawl, background: unlimitedBrawl);
@@ -970,14 +983,14 @@ internal static class Program
 
         DailySequence.Entry StartOni(WeekendActivityModels? models, bool ownsModels = false)
         {
-            var oni = Activities.WeekendOni.Factory(assets, ocr, weekendSquad, message => Emit("status", message),
+            var oni = Activities.WeekendOni.Factory(assets, ocr, weekendSquad, Status,
                 () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory, models: models, ownsModels: ownsModels);
             return new(oni, oni, oni.Completion, () => Emit("status", "讨伐鬼族 1–3 星已完成。"));
         }
 
         DailySequence.Entry StartBrawl(string goal, WeekendMatchProgress matches, WeekendActivityModels? models, bool ownsModels = false)
         {
-            var brawl = Activities.WeekendBrawl.Factory(assets, ocr, goal, matches, message => Emit("status", message),
+            var brawl = Activities.WeekendBrawl.Factory(assets, ocr, goal, matches, Status,
                 () => Emit("kill", 1), models, ownsModels);
             return new(brawl, brawl, brawl.Completion, () => Emit("status", "忍界乱斗目标已确认。"));
         }
@@ -1002,7 +1015,7 @@ internal static class Program
         {
             daily.AddLongRunning("创意工坊周任务", () =>
             {
-                var workshop = Activities.CreativeWorkshop.Factory(assets, ocr, message => Emit("status", message), progress);
+                var workshop = Activities.CreativeWorkshop.Factory(assets, ocr, Status, progress);
                 return new(workshop, workshop, workshop.Completion,
                     () => Emit("status", workshop.CompletionStatus),
                     RecheckAt: () => CreativeWorkshop.NextWeek(DateTimeOffset.UtcNow));
@@ -1012,7 +1025,7 @@ internal static class Program
         {
             daily.AddLongRunning("雪落忍界多人日常", () =>
             {
-                var multi = Activities.WarmSnowMulti.Factory(assets, ocr, message => Emit("status", message));
+                var multi = Activities.WarmSnowMulti.Factory(assets, ocr, Status);
                 return new(multi, multi, multi.Completion, () => Emit("status", multi.CompletionStatus));
             }, eligible: () => WarmSnowDailyPage.IsOpen(DateTimeOffset.UtcNow),
                 checkDailyBeforeOpening: true, squad: snowMultiplayerSquad ?? bountySquad);
@@ -1021,7 +1034,7 @@ internal static class Program
         {
             daily.AddLongRunning(snowExplore ? "雪落忍界单人探索" : "雪落忍界单人日常", () =>
             {
-                var snow = Activities.WarmSnow.Factory(assets, message => Emit("status", message), snowExplore);
+                var snow = Activities.WarmSnow.Factory(assets, Status, snowExplore);
                 return new(snow, snow, snow.Completion, () => Emit("status", snowExplore ? "雪落忍界本轮探索已安全收尾。" : "雪落忍界两项日常奖励均已确认领取。"));
             }, eligible: () => WarmSnowDailyPage.IsOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: !snowExplore,
                 afterOtherTasks: snowExplore, background: snowExplore);
@@ -1035,7 +1048,7 @@ internal static class Program
                 if (progress.ReadRegionalBossWins(Today()) >= 10)
                     return Checked("今日地区首领已成功结算 10 次。");
                 var regional = Activities.RegionalBoss.Factory(assets, progress,
-                    message => Emit("status", message), joinInterval: joinInterval);
+                    Status, joinInterval: joinInterval);
                 return new(regional, regional, regional.Completion, () =>
                     Emit("status", "今日地区首领已成功结算 10 次。"));
             }, extras: true, eligible: () => !alreadyAtCap || Today() != startedDay,
@@ -1045,7 +1058,7 @@ internal static class Program
         {
             daily.AddLongRunning("家族首领", () =>
             {
-                var boss = Activities.FamilyBoss.For("family-boss")(assets, ocr, false, message => Emit("status", message));
+                var boss = Activities.FamilyBoss.For("family-boss")(assets, ocr, false, Status);
                 return new(boss, boss, boss.Completion, () => { },
                     RecheckAt: () => boss.WeeklyRecheckAt ?? DateTimeOffset.UtcNow + FamilyBoss.RetryInterval);
             }, extras: true);
@@ -1077,7 +1090,7 @@ internal static class Program
         {
             string package = await PrepareGame(folder, index, hidden, commands.Stopping);
             commands.ThrowIfStopped();
-            using var preset = new PresetConfirmation(ocr, daily, systemAssets: assets, status: message => Emit("status", message),
+            using var preset = new PresetConfirmation(ocr, daily, systemAssets: assets, status: Status,
                 presetChanged: squadMemory.Forget, keepPreparedSquad: () => daily.KeepPreparedSquad,
                 handleChannelPromotion: package == "com.pandadastudio.ninjamustdie3.m4399",
                 restartGame: () => new MuMuStartup(folder, index).RelaunchGame(package, commands.Stopping),
@@ -1088,9 +1101,10 @@ internal static class Program
                     progress.ConfirmLimitedSignIn(day);
                     Emit("status", "今日限定十抽签到已确认。");
                 } : null);
-            using var source = new MuMuCapture(folder, index, package, commands.Stopping, message => Emit("status", message));
+            using var source = new MuMuCapture(folder, index, package, commands.Stopping, Status);
+            diagnostics.Context = () => daily.DiagnosticContext;
             await Control(preset, source, new NativeTouchDevice(source), completion: daily.Completion,
-                periodicMetrics: true, ocr: ocr, startup: commands, captureRates: captureRates);
+                periodicMetrics: true, ocr: ocr, startup: commands, captureRates: captureRates, diagnostics: diagnostics);
         }
         commands.ThrowIfStopped();
         commands.ReportStopped();
@@ -1122,22 +1136,24 @@ internal static class Program
 
     private static async Task Control(IFramePolicy policy, IFrameSource source, ITouchDevice device,
         Func<GameScreen?>? observe = null, Task? completion = null, bool periodicMetrics = false, OcrQueue? ocr = null,
-        WorkerCommands? startup = null, Action? reportActions = null, CaptureRates? captureRates = null)
+        WorkerCommands? startup = null, Action? reportActions = null, CaptureRates? captureRates = null,
+        RunDiagnostics? diagnostics = null)
     {
         using var localCommands = startup is null ? new WorkerCommands(Emit) : null;
         var commands = startup ?? localCommands!;
         if (commands.Stopping.IsCancellationRequested) return;
-        using var touch = new TouchLoop(device);
+        using var touch = new TouchLoop(device, diagnostics);
         await touch.Initialized;
         await touch.Pause();
         if (commands.Stopping.IsCancellationRequested) return;
-        var frames = new FrameLoop(source, policy, touch, captureRates);
+        var frames = new FrameLoop(source, policy, touch, captureRates, diagnostics);
         using var snapshots = new CancellationTokenSource();
         Task? snapshot = null;
         bool paused = true;
         long nextReport = Qpc.Now + Qpc.Milliseconds(1000);
         try
         {
+            if (captureRates is not null || policy is SimulatedFrames) commands.BudgetChanged = frames.SetBudget;
             commands.Activate(Handle);
             while (!commands.Stopping.IsCancellationRequested)
             {
@@ -1179,7 +1195,7 @@ internal static class Program
 
         void ReportMetrics()
         {
-            Emit("metrics", frames.Metrics(ocr?.Metrics()));
+            Emit("metrics", frames.Metrics(ocr?.Metrics(), live: true));
             reportActions?.Invoke();
         }
 

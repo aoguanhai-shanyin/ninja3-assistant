@@ -56,6 +56,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     private long generation;
     private long lastKnown;
     private long? battleLostSince;
+    private long? invitationAcceptedAt;
     private Task<bool>? settlementPress;
     private long nextAction;
     private readonly TeamRoomWait roomWait = new();
@@ -140,6 +141,8 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     public int CaptureRate => CaptureMode == CaptureContext.Work ? FrameLoop.MenuRate : FrameLoop.FullRate;
     internal GameScene Scene => screen.Scene;
     public bool HasExpandedInvitation => screen.Is(GameScene.TeamInvitation);
+    public bool CanRecheckInterruptedScene => invitedMatch && invitationAcceptedAt.HasValue &&
+        screen.Scene is GameScene.Unknown or GameScene.Battle;
     public bool CanReceiveBountyInvite => !ownedOrdersOnly && !invitedMatch && !confirmedRoom && joinedAt == 0 && screen.IsBountyInviteCheckpoint;
 
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
@@ -238,7 +241,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             if (generation == 0 && invitedMatch)
             {
                 joinedAt = now;
-                confirmedRoom = true;
+                invitationAcceptedAt = stamp.CapturedAt;
                 nextAction = now + Qpc.Milliseconds(850);
             }
             generation = stamp.Generation;
@@ -246,6 +249,28 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             request = null;
             rosterScan.ResetCursor();
             lastKnown = now;
+        }
+        // A successful press only proves that we answered the invitation. The old activity
+        // may keep running behind it, including its combat HUD and settlement buttons.
+        bool guestRoom = screen.Is(GameScene.TeamRoom) && !ownsRoom && (invitedMatch || qualifiedInvitation) &&
+            !returning && !done && !recheckAfterDefeat && !sawBattle && panel is null && declineInvitation is null &&
+            (screen.Ready is not null || reader.Match("prepared") is not null);
+        bool matchingGuestRoom = guestRoom && ReadGrade(null, "room-grade-", RoomGrade) == grade;
+        if (invitationAcceptedAt is { } accepted && declineInvitation is null)
+        {
+            if (!touch.IsCurrent(stamp) || now - stamp.CapturedAt > Qpc.Milliseconds(200)) return;
+            // A ready guest may see just one frame of the room before the captain starts.
+            // Record the evidence before retiring the old generation, but act only on a fresh frame.
+            if (matchingGuestRoom)
+                ConfirmGuestRoom();
+            else if (stamp.CapturedAt - accepted >= Qpc.Milliseconds(screen.Scene is GameScene.Home or
+                GameScene.Hall or GameScene.BountyMenu or GameScene.DailyBounty or GameScene.BountyOrders ? 5000 : 20_000))
+            {
+                if (touch.ChangeScene(stamp)) Fail($"未确认进入受邀的{grade}级悬赏队伍");
+                return;
+            }
+            else if (!guestRoom)
+                return;
         }
         if (invitedMatch && sawBattle && !done && screen.Is(GameScene.Home))
         {
@@ -334,15 +359,9 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         }
         // The accepted invitation and the current room grade plus the ready/prepared button
         // are enough to act. Keep OCR for unknown grades and room reward bookkeeping.
-        if (teamRoom && !ownsRoom && (invitedMatch || qualifiedInvitation) &&
-            !returning && !done && !recheckAfterDefeat && !sawBattle &&
-            panel is null && decline is null && !roomWait.Expired(now) &&
-            (screen.Ready is not null || reader.Match("prepared") is not null) &&
-            ReadGrade(null, "room-grade-", RoomGrade) == grade)
+        if (matchingGuestRoom && !roomWait.Expired(now))
         {
-            confirmedRoom = true;
-            unavailableDailyJoins = 0;
-            ReportGuestRoom();
+            ConfirmGuestRoom();
             roomWait.Enter(now);
             if (HandoffGuest() is GuestRoomHandoff.ReadyRequested or GuestRoomHandoff.WaitingForCaptain) return;
         }
@@ -710,8 +729,9 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                 {
                     if (!Tap(accept))
                         return false;
+                    ClearRoom();
                     joinedAt = now;
-                    confirmedRoom = true;
+                    invitationAcceptedAt = stamp.CapturedAt;
                     qualifiedInvitation = true;
                     passiveWaiting = false;
                     waitingStatus = null;
@@ -901,6 +921,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                 case GameScene.TeamRoom:
                     var room = Find("(?<![A-Z])[DCBAS]级", RoomGrade);
                     char? actual = ReadGrade(room, "room-grade-", RoomGrade);
+                    if (invitationAcceptedAt.HasValue && (!guestRoom || actual != grade)) return false;
                     bool capped = !ownedOrdersOnly && actual == grade &&
                         Find(BountyRewardQuotas.RoomLimit, BountyRewardQuotas.RoomRewardArea) is not null;
                     if (capped)
@@ -916,12 +937,12 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         Tap(new(65, 50));
                         return true;
                     }
-                    confirmedRoom |= actual == grade || joinedAt != 0;
+                    confirmedRoom |= actual == grade || joinedAt != 0 && !invitedMatch && !qualifiedInvitation;
                     if (actual == grade) unavailableDailyJoins = 0;
                     if ((invitedMatch || qualifiedInvitation) && !reportedGuestRoom)
                     {
                         if (actual != grade) return false;
-                        ReportGuestRoom();
+                        ConfirmGuestRoom();
                     }
                     roomWait.Enter(now);
                     if (!ownsRoom && actual == grade && (screen.Ready is not null || reader.Match("prepared") is not null))
@@ -1182,8 +1203,11 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                 ownedRostersScannedAt ??= now;
         }
 
-        void ReportGuestRoom()
+        void ConfirmGuestRoom()
         {
+            invitationAcceptedAt = null;
+            confirmedRoom = true;
+            unavailableDailyJoins = 0;
             if (reportedGuestRoom) return;
             reportedGuestRoom = true;
             status?.Invoke($"已进入受邀的{grade}级悬赏队伍，等待队长开战。");
@@ -1300,6 +1324,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         {
             reviewedReadyGuest = false;
             confirmedRoom = ownsRoom = sawBattle = qualifiedInvitation = reportedGuestRoom = false;
+            invitationAcceptedAt = null;
             battleLostSince = null;
             roomWait.Reset();
             guestHeaderRead = false;

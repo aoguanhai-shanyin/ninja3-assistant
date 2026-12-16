@@ -91,6 +91,26 @@ public sealed class BountyRecruitmentTests
     }
 
     [Fact]
+    public void FamilyBossMemberListCanExtendPastTheBottomOfTheDrawer()
+    {
+        using var rgba = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Cv2.Rectangle(rgba, new Rect(810, 0, 470, 86), new Scalar(31, 37, 50, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(814, 30, 144, 56), new Scalar(74, 89, 120, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(968, 30, 145, 56), new Scalar(16, 19, 25, 255), -1);
+        BountyRosterPage? Read() => BountyRosterPage.Read(default, rgba, hasFamilyTab: false, familyOnly: true);
+        foreach (var color in new[] { new Scalar(74, 89, 120, 255), new Scalar(232, 181, 48, 255), Scalar.White })
+        {
+            Cv2.Rectangle(rgba, new Rect(1150, 708, 120, 12), color, -1);
+            Assert.True(Read() is { Tab: BountyRecruitTab.Family, FamilyOnlyLayout: true });
+        }
+        // A bounty list has a third tab, even when its footer is blue.
+        Cv2.Rectangle(rgba, new Rect(1124, 30, 145, 56), new Scalar(16, 19, 25, 255), -1);
+        Cv2.Rectangle(rgba, new Rect(810, 675, 470, 45), new Scalar(37, 50, 74, 255), -1);
+        Assert.Null(Read());
+        Assert.Equal(BountyRecruitTab.Friends, BountyRosterPage.Read(default, rgba)?.Tab);
+    }
+
+    [Fact]
     public async Task FamilyBossReopensItsMemberListFromTheRememberedChatTab()
     {
         using var rgba = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);

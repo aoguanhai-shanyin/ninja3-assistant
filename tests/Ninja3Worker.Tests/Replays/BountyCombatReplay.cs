@@ -18,12 +18,15 @@ internal static partial class ActivitySettlementReplay
         using var invite = Cv2.ImRead(Path.Combine(repository, "tests/fixtures/runtime/daily-cleanup/runs/20261123-100713-874000-house/0004-invite-tap.png"));
         Copy(invite, fight, new(320, 180, 640, 410));
         byte[] interrupted = SimulationReplay.ToCapture(fight);
-        using var policy = new DailyBounty(assets, ocr, 'S', null, false, false, invitedMatch: true);
+        var messages = new List<string>();
+        using var policy = new DailyBounty(assets, ocr, 'S', null, false, false, invitedMatch: true, status: messages.Add);
         using var global = new PresetConfirmation(ocr, policy, systemAssets: assets);
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         long sequence = 0;
+        Feed(Load("tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png"));
+        Check(policy.Scene == GameScene.TeamRoom && messages.Any(m => m.Contains("已进入受邀的S级")), "S guest room");
         Feed(fights[0]);
         foreach (byte[] frame in fights)
         {

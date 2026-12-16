@@ -14,12 +14,12 @@ internal sealed class BossDodgeReplay(BossDodgeStrategy strategy)
         VerifyProfileValidation();
         VerifyFlashThreats();
         VerifyFlashRayGeometry();
+        await RejectLateFrames(profile);
         await FrozenFlashRay(profile);
         await DynamicFlash(profile);
         await CompleteAndRearm(profile);
         await CancelPending(profile, pause: false);
         await CancelPending(profile, pause: true);
-        await RejectLateFrames(profile);
         await ObserveOnly(profile);
         await DebugHitCorrelation(profile);
         VerifyBoundedDebug(profile);
@@ -276,18 +276,28 @@ internal sealed class BossDodgeReplay(BossDodgeStrategy strategy)
             if (scenario == "threat-unconfirmed") cue = cue with { FlashResponse = null };
             if (scenario == "player-state-unconfirmed") cue = cue with { Position = grounded with { Grounded = false } };
             if (scenario == "controls-mismatch") cue = cue with { Controls = new(true) };
-            trial.Observe(Frame(), cue, touch, Qpc.Now);
+            // No press is expected here. Supply the exact decision frame so a
+            // scheduler stall cannot turn an uncertain pose into a missed deadline.
+            var start = Frame();
+            trial.Observe(start, cue, touch, start.CapturedAt);
+            void At(int offset)
+            {
+                long at = start.CapturedAt + Qpc.Milliseconds(offset);
+                trial.Observe(Frame() with { CapturedAt = at }, cue, touch, at);
+            }
+            At(85);
             if (scenario == "paused")
             {
-                await Pump(85, () => trial.Observe(Frame(), cue, touch, Qpc.Now));
                 await touch.Pause();
                 Check(touch.Resume(), "dynamic flash pause barrier did not finish");
             }
-            await Pump(260, () => trial.Observe(Frame(), cue, touch, Qpc.Now));
+            At(move.Steps[0].OffsetMs);
+            At(260);
             Check(device.Events.Count == before && !trial.Active && trial.Delivered == 0,
                 $"dynamic flash sent input for {scenario}");
             debug.Clear();
             trial.ReportDebug(debug.Add);
+            Check(!debug.Any(row => row.Kind == "submit"), $"dynamic flash submitted a touch for {scenario}");
             Check(debug.Any(row => scenario == "paused" ? row.Kind == "cancel" :
                 row.Kind == "resolve" && row.Reason == (scenario == "controls-mismatch" ? "player-state-unconfirmed" : scenario)),
                 $"dynamic flash did not record why {scenario} sent no input");

@@ -50,11 +50,11 @@ $assets = '.\dist\Ninja3Assistant\worker\assets'
 | Python 控制接口 | `python -m unittest tests.tools.test_assistant_control -q` | 检查参数、状态和控制命令。其他 Python 改动按测试包、类或单个方法指定。 |
 | WinUI 与托盘宿主 | 按 [WinUI 约定](winui/AGENTS.md)编译，启停及窗口重连用[托盘隔离验证](tools/testing/tray_host_fixture/README.md) | 在发布包的独立副本中用模拟 Worker 检查暂停、恢复和退出。布局改动另查实际窗口。 |
 
-若修改的是供当前正式版加载的外置策略，构建时将 `--worker` 指向 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。插件绑定宿主程序集的 MVID，开发 Worker 和正式 Worker 可能不同。调试阶段用单独的 `--output-dir`。`--install` 会更新当前用户下各实例可见的 DLL。活动创建、版本切换和回退规则见 [Worker 说明](worker/README.md#独立更新-c-活动策略)。
+若修改的是供当前正式版加载的外置策略，构建时将 `--worker` 指向 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。插件绑定宿主程序集的 MVID，开发 Worker 和正式 Worker 可能不同。调试阶段用单独的 `--output-dir`。`--install` 会更新当前用户下同一 Worker 构建的实例可见的 DLL。活动创建、版本切换和回退规则见 [Worker 说明](worker/README.md#独立更新-c-活动策略)。
 
 ## 3. 提交前验证
 
-代码改动使用与 CI 相同的检查。C# lint 在 Windows 上构建整个 x64 Release 解决方案，编译和分析器警告视为错误。现有 WinUI 文件夹选择器的 WUI1001 只在对应源文件降为建议，未改动界面行为；暂不将全量自动格式化作为门控。Windows verify 另外构建 Worker 并运行测试和离线回放，插件输出在 `build/core-activities/`。只改文档时，检查相对链接、示例参数，并实际运行所改的离线示例即可。
+代码改动使用与 CI 相同的检查。C# lint 在 Windows 上构建整个 x64 Release 解决方案，编译和分析器警告视为错误。现有 WinUI 文件夹选择器的 WUI1001 只在对应源文件降为建议，未改动界面行为；暂不将全量自动格式化作为门控。Windows verify 另外构建 Worker 并运行测试和离线回放，插件输出在 `build/core-activities/<Worker MVID>/`。只改文档时，检查相对链接、示例参数，并实际运行所改的离线示例即可。
 
 ```powershell
 python -m ruff check src tests tools

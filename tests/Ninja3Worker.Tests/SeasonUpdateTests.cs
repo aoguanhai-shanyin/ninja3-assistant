@@ -140,7 +140,8 @@ public sealed class SeasonUpdateTests
 
     [LiveSeasonFrames]
     [InlineData("185-silver-gold-ready", true, false)]
-    [InlineData("185-silver-white-no-runes", false, false)]
+    // The expanded owl's full white ring is a primary, even without follow-up runes.
+    [InlineData("185-silver-white-no-runes", true, false)]
     [InlineData("185-silver-lit-runes", false, true)]
     [InlineData("185-silver-charging", false, false)]
     public void SnowUsesSharedFullGaugeAndRuneEvidence(string name, bool cast, bool followUp)
@@ -183,6 +184,7 @@ public sealed class SeasonUpdateTests
 
     [LiveSeasonFrames]
     [InlineData("185-silver-gold-ready")]
+    [InlineData("185-silver-white-no-runes")]
     [InlineData("third-ninjutsu-ready")]
     public async Task SnowUsesSharedFreshFrameDispatchAndDoesNotRepeatTheSameReadyGauge(string name)
     {

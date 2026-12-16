@@ -176,11 +176,17 @@ python -m tools.build.check_assets
 python -m tools.build.build_activity mail --install
 ```
 
-工具针对当前发布的 Worker 编译、校验 DLL，再写入 `%LOCALAPPDATA%/Ninja3Assistant/activities/mail.dll`。正在运行或临时挂起的任务沿用原策略，下次创建该活动时自动加载更新。移走该 DLL 后，下次创建活动会恢复内置版本。`python -m tools.build.build_activity --help` 列出可更新的活动。兼容条件和独立构建方法见 [Worker 说明](worker/README.md#独立更新-c-活动策略)。
+工具会按目标 Worker 的构建标识分别保存策略。运行中和临时挂起的任务沿用原版，新建活动时才加载更新。用 `python -m tools.build.build_activity mail --versions` 查看下次启动将使用的版本。将 `--versions` 换成 `--rollback` 可恢复上一份通过校验的覆盖，换成 `--builtin` 可切回内置策略。详见 [Worker 说明](worker/README.md#独立更新-c-活动策略)。
 
 运行 `./tools/build/clean.ps1` 预览旧构建输出，追加 `-Apply` 执行清理。脚本只检查 `build/`，保留最近 7 个候选包、两小时内更新的目录和运行进程正在使用的目录。
 
 安装后也可执行 `ninja3-worker --help` 或 `python -m ninja3_assistant --help` 查看 Worker 参数。开发工具从项目根目录使用 `python -m tools.<分类>.<工具名>` 运行。
+
+### 性能监控和异常回放
+
+进入「运行记录」，展开「性能监控」查看当前实例的帧率、内存、CPU、恢复次数和各阶段耗时。如果画面到按下的 P95 显示为 20 毫秒，表示本次运行中至少 95% 的即时点击在采集开始后 20 毫秒内开始调用触控接口。游戏自身的加载和动画耗时另计。
+
+日常任务自动恢复、暂缓或失败重试时，助手会把异常画面和诊断记录保存在本机。运行记录中会显示文件路径。每个模拟器实例最多保留 10 份，共 64 MiB。画面可能包含游戏昵称和聊天内容，请勿上传到公开仓库。[离线回放与结果解读](worker/README.md#离线异常回放)
 
 ## 使用
 

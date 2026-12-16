@@ -23,6 +23,7 @@ internal sealed class AbyssCoinRoute : IDisposable
         using var terrain = new Mat(rgba, Terrain);
         Cv2.CvtColor(terrain, gray, ColorConversionCodes.RGBA2GRAY);
         Cv2.Integral(gray, integral, MatType.CV_32S);
+        var sums = integral.AsRows<int>();
         // The stone surface is a bright horizontal band with a dark underside.
         Span<int> heights = stackalloc int[28];
         heights.Clear();
@@ -34,8 +35,10 @@ internal sealed class AbyssCoinRoute : IDisposable
             double best = 27;
             for (int y = 22; y <= 220; y += 4)
             {
-                double top = Mean(x, y, 16), lower = Mean(x, y + 43, 19);
-                if (top > 39 && lower < 25 && top >= Mean(x, y - 12, 9) - 8 && top - lower >= best)
+                double top = Mean(sums, x, y, 16);
+                if (top <= 39) continue;
+                double lower = Mean(sums, x, y + 43, 19);
+                if (lower < 25 && top >= Mean(sums, x, y - 12, 9) - 8 && top - lower >= best)
                 {
                     best = top - lower;
                     heights[i] = y;
@@ -69,11 +72,11 @@ internal sealed class AbyssCoinRoute : IDisposable
 
         bool Raised(int height) => height != 0 && floor - height is >= 70 and <= 190;
         bool Level(int height) => height != 0 && Math.Abs(height - floor) <= 24;
-        double Mean(int x, int y, int height)
+        static double Mean(MatRowAccessor<int> sums, int x, int y, int height)
         {
-            int right = x + 24, bottom = y + height;
-            return (integral.At<int>(bottom, right) - integral.At<int>(y, right) -
-                integral.At<int>(bottom, x) + integral.At<int>(y, x)) / (24d * height);
+            var top = sums[y];
+            var bottom = sums[y + height];
+            return (bottom[x + 24] - top[x + 24] - bottom[x] + top[x]) / (24d * height);
         }
     }
 
@@ -82,13 +85,21 @@ internal sealed class AbyssCoinRoute : IDisposable
         using var track = new Mat(rgba, LookAhead);
         Cv2.InRange(track, new Scalar(175, 125, 0, 0), new Scalar(255, 255, 155, 255), mask);
         Cv2.MorphologyEx(mask, closed, MorphTypes.Close, kernel);
+        // A rising arc needs three distinct components of at least 65 pixels each.
+        const int minArea = 65;
+        if (Cv2.CountNonZero(closed) < 3 * minArea) return false;
         int components = Cv2.ConnectedComponentsWithStats(closed, labels, stats, centers);
         coins.Clear();
+        var blobs = stats.AsRows<int>();
+        var positions = centers.AsRows<double>();
         for (int i = 1; i < components; i++)
         {
-            int width = stats.At<int>(i, 2), height = stats.At<int>(i, 3), area = stats.At<int>(i, 4);
-            if (width is >= 5 and <= 37 && height is >= 17 and <= 38 && area >= 65)
-                coins.Add(new(LookAhead.X + (int)centers.At<double>(i, 0), LookAhead.Y + (int)centers.At<double>(i, 1)));
+            var blob = blobs[i];
+            if (blob[2] is >= 5 and <= 37 && blob[3] is >= 17 and <= 38 && blob[4] >= minArea)
+            {
+                var center = positions[i];
+                coins.Add(new(LookAhead.X + (int)center[0], LookAhead.Y + (int)center[1]));
+            }
         }
         // The safe airborne route begins with a rising gold arc. Flat rows do not request a jump.
         foreach (var first in coins)

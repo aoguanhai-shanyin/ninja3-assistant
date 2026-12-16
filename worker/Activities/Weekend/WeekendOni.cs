@@ -56,7 +56,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
-        navigation.SetWeekendFrame(frame, rgba);
+        navigation.SetWeekendFrame(frame);
         if (squad.Active) squad.Observe(frame, rgba);
     }
 
@@ -92,7 +92,8 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             returning = true;
             deferReason ??= "讨伐鬼族当前未开放。";
         }
-        bool hall = navigation.ReadHall(rgba);
+        // Navigation, OCR confirmation and roster lookup all read this same frame.
+        navigation.PrepareUprightGray(rgba);
         if (squad.Active)
         {
             bool inRoom = IsCaptainRoom(rgba) || joiningRegionTeam &&
@@ -113,13 +114,14 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             UpdateGuestRoom(guestRoom, touch, now);
             return;
         }
-        if (!battleArmed && hall && (returning || lookingForRegionTeam))
+        bool hall = !battleArmed && navigation.IsHall();
+        if (hall && (returning || lookingForRegionTeam))
         {
             request = null;
             Tap(frame, touch, new(77, 53), 1200);
             return;
         }
-        if (!battleArmed && hall && navigation.OpenOniHallCard() is { } card)
+        if (hall && navigation.OpenOniHallCard() is { } card)
         {
             request = null;
             if (Tap(frame, touch, card, 1200))
@@ -130,10 +132,10 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             return;
         }
         if (!battleArmed && navigation.Match("weekend-oni/intro") is not null &&
-            (returning || lookingForRegionTeam || navigation.Match("weekend-oni/enter") is not null))
+            (returning || lookingForRegionTeam ? new ScreenPoint(65, 53) : navigation.Match("weekend-oni/enter")) is { } enter)
         {
             request = null;
-            Tap(frame, touch, returning || lookingForRegionTeam ? new(65, 53) : navigation.Match("weekend-oni/enter"), 1200);
+            Tap(frame, touch, enter, 1200);
             return;
         }
         bool lobby = navigation.ReadOniLobby();
@@ -146,7 +148,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             Tap(frame, touch, new(62, 48), 1000);
             return;
         }
-        if (!battleArmed && returning && navigation.ReadLoginHome(rgba, allowDailyVariant: true))
+        if (!battleArmed && returning && navigation.IsLoginHome(allowDailyVariant: true))
         {
             request = null;
             ConfirmHome();
@@ -165,7 +167,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
         }
         if (request is { } pending && ocr.RequestExpired(pending, now, 2200)) request = null;
         if (request is not null || now < nextTap || now < nextRead || Completion.IsCompleted) return;
-        Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+        if (result is null) Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
         bgra.CopyTo(evidence);
         requestedRoster = BountyRosterPage.Read(frame, rgba, hasFamilyTab: false)?.Tab;
         if (lobby) ocr.Submit(frame, regionName, bgra, new Rect(0, 298, 685, 422));
@@ -191,7 +193,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
         if (ReadRegionTeam(frame, touch)) return;
         if (ActOnOniPage(frame, touch, lobby)) return;
 
-        if (Find("集会所", new(117, 0, 265, 112)) is not null || navigation.ReadHall(rgba))
+        if (Find("集会所", new(117, 0, 265, 112)) is not null || navigation.IsHall())
         {
             if (returning || lookingForRegionTeam)
             {
@@ -216,7 +218,7 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
             return;
         }
         if ((Find("决斗场", new(950, 573, 285, 109)) is not null &&
-            Find("集会所", new(738, 574, 200, 100)) is not null) || navigation.ReadLoginHome(rgba))
+            Find("集会所", new(738, 574, 200, 100)) is not null) || navigation.IsLoginHome())
         {
             if (returning)
             {

@@ -39,6 +39,8 @@ internal static class SdkSessionVerification
             using (device.Connect())
             {
                 capture.Capture(pixels);
+                if (!capture.IsGameDisplay())
+                    throw new InvalidOperationException("SDK could not validate the game on its existing connection.");
                 if (device.TryDown(0, 320, 240, Qpc.Now - 1, out _))
                     throw new InvalidOperationException("Expired press reached the SDK.");
                 VerifyLockDeadline(device, capture.SdkGate);

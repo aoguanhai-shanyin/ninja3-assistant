@@ -32,9 +32,8 @@ internal sealed class XumiVision : IDisposable
 {
     private static readonly Rect Title = new(82, 0, 238, 88);
     private static readonly ScreenPoint Return = new(47, 40);
-    private readonly Dictionary<string, Mat> templates = new(StringComparer.Ordinal);
-    private readonly Mat gray = new();
-    private readonly Mat scores = new();
+    private readonly Dictionary<string, ScreenTemplate> templates = new(StringComparer.Ordinal);
+    private readonly ScreenMatcher matcher = new();
 
     public XumiVision(string assets)
     {
@@ -47,13 +46,19 @@ internal sealed class XumiVision : IDisposable
                 template.Dispose();
                 throw new InvalidDataException($"须弥幻境模板无效 {file}。");
             }
-            templates.Add(Path.GetFileNameWithoutExtension(file), template);
+            templates.Add(Path.GetFileNameWithoutExtension(file), new(template, default, .94, 28));
         }
     }
 
     public XumiScreen Read(FrameStamp frame, Mat rgba, bool hall)
     {
-        Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
+        matcher.Prepare(rgba);
+        return ReadPrepared(frame, rgba, hall, matcher);
+    }
+
+    internal XumiScreen ReadPrepared(FrameStamp frame, Mat rgba, bool hall, ScreenMatcher prepared)
+    {
+        ScreenPoint? Match(string name, Rect bounds) => prepared.Match(templates[name], bounds);
         if (RelayVisible(rgba))
             return new(frame, XumiPhase.Relay);
         if (Match("team-score-confirm-message", new(518, 337, 324, 68)) is not null &&
@@ -148,21 +153,6 @@ internal sealed class XumiVision : IDisposable
         }
     }
 
-    private ScreenPoint? Match(string name, Rect bounds)
-    {
-        Mat template = templates[name];
-        if (template.Width > bounds.Width || template.Height > bounds.Height)
-            return null;
-        using var region = new Mat(gray, bounds);
-        Cv2.MatchTemplate(region, template, scores, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(scores, out _, out double best, out _, out Point at);
-        if (best < .94)
-            return null;
-        using var patch = new Mat(region, new Rect(at, template.Size()));
-        return Cv2.Norm(patch, template, NormTypes.L1) / template.Total() <= 28
-            ? new(bounds.X + at.X + template.Width / 2, bounds.Y + at.Y + template.Height / 2) : null;
-    }
-
     private static XumiLead Lead(Mat frame, int x, int y)
     {
         Rect bounds = new(x - 23, y - 22, 51, 41);
@@ -215,7 +205,6 @@ internal sealed class XumiVision : IDisposable
     {
         foreach (var template in templates.Values)
             template.Dispose();
-        scores.Dispose();
-        gray.Dispose();
+        matcher.Dispose();
     }
 }

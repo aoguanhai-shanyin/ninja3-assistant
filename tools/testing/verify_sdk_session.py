@@ -29,6 +29,8 @@ def verify_calls(log, *, capture, down=0, up=0, pending=0):
             counts['connect'] != 1 or counts['disconnect'] != 1 or counts['invalid-disconnect'] or
             bool(counts['capture']) != capture or counts['down'] != down or counts['up'] != up):
         raise AssertionError(f'Unexpected SDK traffic: {lines[:15]} ... {lines[-4:]}')
+    if down and operations[operations.index('capture') + 1] != 'display':
+        raise AssertionError('The game display was not rechecked on the capture connection.')
     if up and not operations.index('capture') < operations.index('down') < operations.index('up'):
         raise AssertionError(f'Unexpected touch order: {operations}')
     print(dict(counts), flush=True)

@@ -9,6 +9,15 @@ import onnx
 from ninja3_assistant.vision.template_match import Template, build_model
 
 
+# A race may finish with the HUD still visible. Keep every higher priority
+# exit marker and all five obstacle maps in the in-race graph.
+RACE_TEMPLATES = {
+    'finish', 'result', 'spectate-back', 'summary-return',
+    'race-marker-current', 'race-distance', 'race-effect',
+    'spike', 'spike-needle', 'gate', 'plant', 'bomb',
+}
+
+
 def stage(assets, destination, catalog, model):
     graph = model.graph
     initializers = {tensor.name: tuple(tensor.dims) for tensor in graph.initializer}
@@ -58,11 +67,16 @@ def main():
     stage(args.assets, args.destination, catalog, model)
 
     profiles = json.loads(Path(__file__).with_name("weekend_activity_templates.json").read_text(encoding="utf-8"))
-    for profile, entries in profiles.items():
+    racing = [entry for entry in catalog if entry[0] in RACE_TEMPLATES]
+    if {entry[0] for entry in racing} != RACE_TEMPLATES:
+        raise ValueError("Missing weekend race control or obstacle template")
+    destinations = [(args.destination.parent / name, entries) for name, entries in profiles.items()]
+    destinations.append((args.destination / "racing", racing))
+    for destination, entries in destinations:
         # The shared graph format has a page-scores output and separate location maps.
         templates = [Template(name, asset, tuple(box), threshold, region_scale=scale[0] if scale else 1,
                               locate=bool(scale)) for name, asset, box, threshold, *scale in entries]
-        stage(args.assets, args.destination.parent / profile, entries, build_model(templates))
+        stage(args.assets, destination, entries, build_model(templates))
 
 
 if __name__ == "__main__":

@@ -26,11 +26,11 @@ internal static class TeamBattleHud
     internal static bool DisabledWeapon(Mat rgba, ScreenPoint point)
     {
         // The disabled icon can have a bright outer ring too. Its white slash crosses the whole icon.
-        int lit = 0;
+        int missing = 0;
         for (int offset = -27; offset <= 27; offset += 9)
-            if (WeekendVision.Minimum(rgba.At<Vec4b>(point.Y - offset, point.X + offset)) >= 175)
-                lit++;
-        return lit >= 6;
+            if (WeekendVision.Minimum(rgba.At<Vec4b>(point.Y - offset, point.X + offset)) < 175 &&
+                ++missing == 2) return false;
+        return true;
     }
 
     private static unsafe ScreenPoint? PickedCard(Mat rgba, ScreenPoint center)
@@ -38,22 +38,29 @@ internal static class TeamBattleHud
         // A picked-up card has both a dark ring and bright artwork. Dark scenery alone is not enough.
         int stride = checked((int)rgba.Step());
         byte* origin = (byte*)rgba.Ptr(center.Y) + center.X * 4;
-        int rim = 0;
+        int rim = 0, misses = 0;
         foreach (var ray in CardRim)
         {
             int dark = 0;
             foreach (var offset in ray)
-                if (Maximum(origin + offset.Y * stride + offset.X * 4) < 43) dark++;
-            if (dark >= 3) rim++;
+            {
+                var p = origin + offset.Y * stride + offset.X * 4;
+                if (p[0] < 43 && p[1] < 43 && p[2] < 43 && ++dark == 3) break;
+            }
+            if (dark >= 3)
+            {
+                if (++rim == 40) break;
+            }
+            else if (++misses > CardRim.Length - 40) return null;
         }
-        if (rim < 40) return null;
 
         int lit = 0;
         for (int dy = -24; dy <= 24; dy += 3)
             for (int dx = -24; dx <= 24; dx += 3)
-                if (Maximum(origin + dy * stride + dx * 4) >= 138) lit++;
-        return lit >= 65 ? center : null;
-
-        static int Maximum(byte* p) => Math.Max(p[0], Math.Max(p[1], p[2]));
+            {
+                var p = origin + dy * stride + dx * 4;
+                if ((p[0] >= 138 || p[1] >= 138 || p[2] >= 138) && ++lit == 65) return center;
+            }
+        return null;
     }
 }

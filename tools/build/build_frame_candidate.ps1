@@ -151,10 +151,10 @@ try {
         'family-war/preparation.png', 'family-war/single-format.png',
         'family-war/lock-title.png', 'family-war/lock-window.png', 'family-war/join-slot.png'
     )
-    # Snow recognition assets evolve together; ship the entire declared profile.
+    # Snow and shared ninjutsu cues evolve together. Ship the entire declared profile.
     $assetManifest = Get-Content -LiteralPath (Join-Path $root 'assets/asset-manifest.json') -Raw | ConvertFrom-Json
     $assets += $assetManifest.files | ForEach-Object { $_.path } |
-        Where-Object { ($_ -like 'warm-snow/*.png' -or $_ -eq 'ninjutsu-owl-expanded.png') -and $_ -notin $assets }
+        Where-Object { ($_ -like 'warm-snow/*.png' -or $_ -like 'ninjutsu-*.png') -and $_ -notin $assets }
     $assets += [IO.Directory]::EnumerateFiles((Join-Path $root 'assets/intelligence-battle'), '*.png') |
         ForEach-Object { "intelligence-battle/$([IO.Path]::GetFileName($_))" }
     $assets += [IO.Directory]::EnumerateFiles((Join-Path $root 'assets/xumi'), '*.png') |

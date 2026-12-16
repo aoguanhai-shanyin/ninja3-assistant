@@ -59,9 +59,12 @@ internal sealed class TouchLoop : IDisposable
     public void MeasureImmediateFrom(FrameStamp frame) => Interlocked.Exchange(ref measureFrom, frame.CapturedAt);
     public TimingSummary MeasuredImmediate() => measuredImmediate.Snapshot();
 
-    public TouchLoop(ITouchDevice device)
+    private readonly RunDiagnostics? diagnostics;
+
+    public TouchLoop(ITouchDevice device, RunDiagnostics? diagnostics = null)
     {
         this.device = device;
+        this.diagnostics = diagnostics;
         thread = new Thread(Run) { Name = "Touch execution", IsBackground = true };
         thread.Start();
     }
@@ -412,6 +415,7 @@ internal sealed class TouchLoop : IDisposable
             if (step.HoldMs > 0)
                 finger.ReleaseAt = Math.Min(step.Release, completed + Qpc.Milliseconds(step.HoldMs));
             Interlocked.Increment(ref executed);
+            diagnostics?.Pressed(plan.Frame, id, step, dispatch);
             sdk.Record(dispatch, completed);
             waiting.Record(plan.SubmittedAt, dispatch);
             if (step.Immediate)

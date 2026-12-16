@@ -8,6 +8,7 @@ internal readonly record struct WeekendPeak(string Kind, Rect Bounds, float Conf
 internal sealed record WeekendScores(IReadOnlySet<string> Markers, WeekendPeak[] Peaks)
 {
     public bool Has(string marker) => Markers.Contains(marker);
+    public bool Racing => Has("race-marker-current") || Has("race-distance") || Has("race-effect");
     public int Count(string marker) => Peaks.Count(peak => peak.Kind == marker);
 }
 
@@ -24,11 +25,13 @@ internal sealed class WeekendModel : IDisposable
     private readonly string[] names;
     private readonly OrtValue[] inputs;
     private readonly Mat gray = new();
+    private readonly Mat previousGray = new();
     private readonly Mat normalized = new();
     private float[] peakScratch = [];
     private readonly RunOptions run = new();
     private FrameStamp? frame;
     private WeekendScores? current;
+    private WeekendModel? racing;
 
     public string Backend { get; }
 
@@ -50,6 +53,25 @@ internal sealed class WeekendModel : IDisposable
         area.X >= region.X && area.Y >= region.Y && area.Right <= region.Right && area.Bottom <= region.Bottom;
 
     public static async Task<WeekendModel> Open(string directory, bool offlineCpu)
+    {
+        var model = await OpenGraph(directory, offlineCpu);
+        try
+        {
+            // Older packages only have the full graph. Prewarm both graphs
+            // before the realtime frame loop when the race profile is present.
+            string profile = Path.Combine(directory, "racing");
+            if (Directory.Exists(profile))
+                model.racing = await OpenGraph(profile, offlineCpu);
+            return model;
+        }
+        catch
+        {
+            model.Dispose();
+            throw;
+        }
+    }
+
+    private static async Task<WeekendModel> OpenGraph(string directory, bool offlineCpu)
     {
         string location = Path.Combine(directory, "weekend-matcher.json");
         var manifest = JsonSerializer.Deserialize(File.ReadAllText(location), WorkerDataJson.Default.Manifest)
@@ -88,31 +110,74 @@ internal sealed class WeekendModel : IDisposable
         }
     }
 
-    public unsafe WeekendScores Read(FrameStamp stamp, Mat image, bool rgba)
+    public WeekendScores Read(FrameStamp stamp, Mat image, bool rgba)
     {
         if (frame == stamp && current is { } known)
             return known;
-        if (image.Width != FrameLoop.Width || image.Height != FrameLoop.Height)
-            throw new ArgumentException("竞速识别需要 1280×720 画面。", nameof(image));
         Cv2.CvtColor(image, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
-        gray.ConvertTo(normalized, MatType.CV_32FC1, 1d / 255);
+        return ReadGray(stamp, gray);
+    }
+
+    internal WeekendScores ReadCourse(FrameStamp stamp, Mat prepared, bool inRace)
+    {
+        if (inRace && racing is not null)
+        {
+            var course = racing.ReadGray(stamp, prepared);
+            if (course.Racing) return course;
+        }
+        // A transition must be classified on this very frame, even if it costs
+        // a second inference. Never use a menu observation from the last race.
+        return ReadGray(stamp, prepared);
+    }
+
+    internal bool HasResult(FrameStamp stamp) => frame == stamp && current is not null;
+
+    internal unsafe WeekendScores ReadGray(FrameStamp stamp, Mat prepared)
+    {
+        if (prepared.Width != FrameLoop.Width || prepared.Height != FrameLoop.Height ||
+            prepared.Type() != MatType.CV_8UC1)
+            throw new ArgumentException("竞速识别需要 1280×720 灰度画面。", nameof(prepared));
+        if (current is not null && (frame == stamp || SameInputs(prepared)))
+        {
+            frame = stamp;
+            return current;
+        }
         for (int i = 0; i < regions.Length; i++)
         {
             Region region = regions[i];
             int width = region.Size[0], height = region.Size[1];
-            using var source = new Mat(normalized, new Rect(region.Box[0], region.Box[1], region.Box[2], region.Box[3]));
+            using var source = new Mat(prepared, new Rect(region.Box[0], region.Box[1], region.Box[2], region.Box[3]));
             fixed (float* address = inputs[i].GetTensorMutableDataAsSpan<float>())
             {
                 using var target = Mat.FromPixelData(height, width, MatType.CV_32FC1, (nint)address);
                 if (source.Width == width && source.Height == height)
-                    source.CopyTo(target);
+                    source.ConvertTo(target, MatType.CV_32FC1, 1d / 255);
                 else
-                    Cv2.Resize(source, target, new(width, height), interpolation: InterpolationFlags.Area);
+                {
+                    source.ConvertTo(normalized, MatType.CV_32FC1, 1d / 255);
+                    Cv2.Resize(normalized, target, new(width, height), interpolation: InterpolationFlags.Area);
+                }
             }
         }
-        current = Run();
+        var result = Run();
+        prepared.CopyTo(previousGray);
+        current = result;
         frame = stamp;
         return current;
+    }
+
+    private bool SameInputs(Mat prepared)
+    {
+        var rows = prepared.AsRows<byte>();
+        var prior = previousGray.AsRows<byte>();
+        foreach (var region in regions)
+        {
+            int[] box = region.Box;
+            for (int y = box[1]; y < box[1] + box[3]; y++)
+                if (!rows[y].Slice(box[0], box[2]).SequenceEqual(prior[y].Slice(box[0], box[2])))
+                    return false;
+        }
+        return true;
     }
 
     private WeekendScores Run()
@@ -173,6 +238,8 @@ internal sealed class WeekendModel : IDisposable
 
     public void Dispose()
     {
+        racing?.Dispose();
+        previousGray.Dispose();
         gray.Dispose();
         normalized.Dispose();
         run.Dispose();

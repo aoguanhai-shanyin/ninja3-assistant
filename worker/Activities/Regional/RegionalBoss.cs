@@ -510,45 +510,60 @@ internal static class RegionalBossChat
 // The shared victory wording is reused without the training-specific boss-name templates.
 internal sealed class RegionalBossResultReader : IDisposable
 {
-    private readonly Mat[] victory;
-    private readonly Mat defeat;
-    private readonly Mat gray = new(), scores = new();
+    private const int Block = 5;
+    private readonly Banner[] victory, defeat;
+    private readonly Mat gray = new(), scores = new(), small = new();
 
     public RegionalBossResultReader(string assets)
     {
         using var original = Cv2.ImRead(Path.Combine(assets, "hayabusa-victory.png"), ImreadModes.Grayscale);
-        defeat = Cv2.ImRead(Path.Combine(assets, "hayabusa-defeat.png"), ImreadModes.Grayscale);
-        if (original.Empty() || defeat.Empty()) throw new InvalidDataException("缺少首领成功或失败结算模板。");
-        victory = new[] { 1d, .85, 1.15 }.Select(scale => original.Resize(default, scale, scale)).ToArray();
+        var failed = Cv2.ImRead(Path.Combine(assets, "hayabusa-defeat.png"), ImreadModes.Grayscale);
+        if (original.Empty() || failed.Empty()) throw new InvalidDataException("缺少首领成功或失败结算模板。");
+        defeat = [new(failed)];
+        victory = new[] { 1d, .85, 1.15 }.Select(scale => new Banner(original.Resize(default, scale, scale))).ToArray();
     }
 
-    public bool Victory(Mat rgba, Mat? frameGray = null)
+    public bool Victory(Mat rgba, Mat? frameGray = null) =>
+        Read(rgba, frameGray, new Rect(300, 180, 800, 400), victory, .90);
+
+    public bool Defeat(Mat rgba, Mat? frameGray = null) =>
+        Read(rgba, frameGray, new Rect(350, 10, 600, 200), defeat, .94);
+
+    private bool Read(Mat rgba, Mat? frameGray, Rect area, Banner[] banners, double threshold)
     {
         if (frameGray is null) Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
-        using var patch = new Mat(frameGray ?? gray, new Rect(300, 180, 800, 400));
-        return victory.Any(template => Matches(patch, template, .90));
+        using var patch = new Mat(frameGray ?? gray, area);
+        TemplatePreview.Prepare(patch, small, Block);
+        var bounds = new Rect(0, 0, area.Width, area.Height);
+        foreach (var banner in banners)
+        {
+            if (banner.Image.Width > area.Width || banner.Image.Height > area.Height ||
+                !banner.Preview.MayMatch(small, bounds, scores, threshold)) continue;
+            Cv2.MatchTemplate(patch, banner.Image, scores, TemplateMatchModes.CCoeffNormed);
+            Cv2.MinMaxLoc(scores, out _, out double score);
+            if (score >= threshold) return true;
+        }
+        return false;
     }
 
-    public bool Defeat(Mat rgba, Mat? frameGray = null)
+    private sealed class Banner(Mat image) : IDisposable
     {
-        if (frameGray is null) Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
-        using var patch = new Mat(frameGray ?? gray, new Rect(350, 10, 600, 200));
-        return Matches(patch, defeat, .94);
-    }
+        internal readonly Mat Image = image;
+        internal readonly TemplatePreview Preview = new(image, Block);
 
-    private bool Matches(Mat patch, Mat template, double threshold)
-    {
-        if (template.Width > patch.Width || template.Height > patch.Height) return false;
-        Cv2.MatchTemplate(patch, template, scores, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(scores, out _, out double score);
-        return score >= threshold;
+        public void Dispose()
+        {
+            Preview.Dispose();
+            Image.Dispose();
+        }
     }
 
     public void Dispose()
     {
         foreach (var image in victory) image.Dispose();
-        defeat.Dispose();
+        foreach (var image in defeat) image.Dispose();
         gray.Dispose();
         scores.Dispose();
+        small.Dispose();
     }
 }

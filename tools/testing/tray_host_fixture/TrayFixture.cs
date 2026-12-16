@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 
 namespace Ninja3Assistant;
 
@@ -7,16 +8,29 @@ internal static class TrayFixture
     private static async Task<int> Main(string[] args)
     {
         if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "Ninja3Worker", StringComparison.OrdinalIgnoreCase))
-            return FakeWorker();
+            return FakeWorker(args.Contains("--fixture-combat"));
         return await DriveAsync(args);
     }
 
-    private static int FakeWorker()
+    private static int FakeWorker(bool combat)
     {
+        int count = 1, target = 60;
+        void Sample()
+        {
+            string mode = combat ? "combat" : "work";
+            const string sample =
+                """{"event":"metrics","value":{"recognitionHz":12,"targetCaptureHz":TARGET,""" +
+                """ "live":{"captureHz":20,"recognitionHz":19.5,"cpuPercent":3.4,"memoryMiB":286,"count":COUNT,"context":"MODE"},""" +
+                """ "diagnostics":{"task":"模拟任务","attempts":2,"recoveries":1,"saved":2},"capture":{"p95Ms":3},""" +
+                """ "inferenceWait":{"p95Ms":1},"inference":{"p95Ms":5},"decision":{"p95Ms":2},""" +
+                """ "touch":{"executed":4,"sdk":{"p95Ms":2},"immediateLatency":{"p95Ms":11,"p99Ms":16}}}}""";
+            string json = sample.Replace("MODE", mode).Replace("TARGET", target.ToString()).Replace("COUNT", count.ToString());
+            Console.WriteLine(json);
+        }
         Console.OutputEncoding = Encoding.UTF8;
         Console.WriteLine("""{"event":"window-ready","value":true}""");
         Console.WriteLine("""{"event":"status","value":"TRAY_FIXTURE_RUNNING"}""");
-        Console.WriteLine("""{"event":"metrics","value":{"recognitionHz":19.5,"touch":{"executed":4}}}""");
+        Sample();
         using var heartbeat = new CancellationTokenSource();
         var pulse = Task.Run(async () =>
         {
@@ -24,13 +38,21 @@ internal static class TrayFixture
             try
             {
                 while (await timer.WaitForNextTickAsync(heartbeat.Token))
-                    Console.WriteLine("""{"event":"metrics","value":{"recognitionHz":19.5,"touch":{"executed":4}}}""");
+                    Sample();
             }
             catch (OperationCanceledException) { }
         });
         while (Console.ReadLine() is { } input)
         {
-            if (input.Contains("pause", StringComparison.Ordinal))
+            if (input.Contains("frame-budget", StringComparison.Ordinal))
+            {
+                using var command = JsonDocument.Parse(input);
+                count = command.RootElement.GetProperty("count").GetInt32();
+                int battles = command.RootElement.GetProperty("battles").GetInt32();
+                target = combat ? 60 : 60 / (count + battles);
+                Sample();
+            }
+            else if (input.Contains("pause", StringComparison.Ordinal))
                 Console.WriteLine("""{"event":"state","value":"paused"}""");
             else if (input.Contains("resume", StringComparison.Ordinal))
                 Console.WriteLine("""{"event":"state","value":"running"}""");
@@ -76,10 +98,33 @@ internal static class TrayFixture
                 await AssistantHostPipe.CallAsync(new("start", key, "run", ["--mode", "run"],
                     Path.Combine(AppContext.BaseDirectory, "no-mumu"), 9000, "Tray fixture", InitialCompleted: 2));
                 var run = await WaitForAsync(s => s.Pid > 0 && !s.WaitingForGameWindow && s.Rate == 19.5 && s.Completed == 2);
+                if (run.Performance is not { Input95: 11, Input99: 16, MemoryMiB: 286, Recovered: 1 }) return 7;
                 var unchangedSnapshot = await AssistantHostPipe.CallAsync(new("snapshot"));
                 var unchanged = await AssistantHostPipe.CallAsync(new("snapshot", KnownRevision: unchangedSnapshot.Revision));
                 if (unchanged.Revision == unchangedSnapshot.Revision && unchanged.Sessions is not null) return 2;
                 Console.WriteLine(run.Pid);
+                break;
+            case "multiple":
+                const string otherKey = "tray-fixture|9001";
+                await AssistantHostPipe.CallAsync(new("start", otherKey, "run", ["--mode", "run", "--fixture-combat"],
+                    Path.Combine(AppContext.BaseDirectory, "no-mumu"), 9001, "Tray fixture 2"));
+                try
+                {
+                    await WaitForAsync(s => s.Performance is { Active: 2, TargetHz: 20 });
+                    var other = (await AssistantHostPipe.CallAsync(new("snapshot"))).Sessions!.Single(s => s.Key == otherKey);
+                    if (other.Performance is not { Context: "combat", TargetHz: 60 }) return 8;
+                    await AssistantHostPipe.CallAsync(new("command", Key: otherKey, Command: "pause", ExpectedPid: other.Pid));
+                    await WaitForAsync(s => s.Performance is { Active: 1, TargetHz: 60 });
+                    await AssistantHostPipe.CallAsync(new("command", Key: otherKey, Command: "resume", ExpectedPid: other.Pid));
+                    await WaitForAsync(s => s.Performance is { Active: 2, TargetHz: 20 });
+                }
+                finally
+                {
+                    var second = (await AssistantHostPipe.CallAsync(new("snapshot"))).Sessions!.Single(s => s.Key == otherKey);
+                    await AssistantHostPipe.CallAsync(new("command", Key: otherKey, Command: "stop", ExpectedPid: second.Pid));
+                }
+                await WaitForAsync(s => s.Performance is { Active: 1, TargetHz: 60 });
+                Console.WriteLine("multi-instance-ok");
                 break;
             case "pause-resume":
                 var existing = await WaitForAsync(s => s.Pid > 0);
@@ -93,7 +138,7 @@ internal static class TrayFixture
                 await AssistantHostPipe.CallAsync(new("command", Key: key, Command: "pause", ExpectedPid: pid));
                 var paused = await WaitForAsync(s => s.Paused);
                 var incremental = await AssistantHostPipe.CallAsync(new("snapshot", KnownRevision: existing.Revision));
-                if (incremental.Sessions?.Single().Log?.Last().Contains("已暂停") != true || paused.Pid != pid) return 4;
+                if (incremental.Sessions?.Single(s => s.Key == key).Log?.Last().Contains("已暂停") != true || paused.Pid != pid) return 4;
                 await AssistantHostPipe.CallAsync(new("command", Key: key, Command: "resume", ExpectedPid: pid));
                 var resumed = await WaitForAsync(s => !s.Paused && s.Pid == pid && s.Revision > paused.Revision);
                 Console.WriteLine(resumed.Pid);

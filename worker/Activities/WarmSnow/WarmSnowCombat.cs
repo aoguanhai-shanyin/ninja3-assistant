@@ -28,6 +28,12 @@ internal sealed class WarmSnowCombat(string assets, bool multiplayer = false) : 
     internal void Decide(GameScreen frame, TouchLoop touch, Mat rgba, WarmSnowBattleControls controls,
         Action<string>? status = null, bool holdNinjutsu = false)
     {
+        // The generic reader may not know this event's HUD. Only its confirmed
+        // pair of movement controls can promote an unknown frame to combat.
+        if (frame.Scene == GameScene.Unknown && controls.Left != default && controls.Right != default &&
+            controls.Left != controls.Right)
+            frame = frame with { Scene = GameScene.Battle };
+        if (!frame.Is(GameScene.Battle)) return;
         long now = frame.Frame.CapturedAt;
         Ninjutsu.ObserveCharacter(rgba, now);
         // Ninjutsu owns finger 3; weapons and school skills arbitrate finger 4

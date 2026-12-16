@@ -22,6 +22,7 @@ internal sealed class WorkerCommands : IDisposable
 
     public CancellationToken Stopping => stopped.Token;
     internal Action<JsonElement>? TrainingAction { get; set; }
+    internal Action<FrameBudget>? BudgetChanged { get; set; }
 
     // Control has already paused its touch loop. Only this handoff can enable it.
     public void Activate(Action<string> handle)
@@ -106,6 +107,16 @@ internal sealed class WorkerCommands : IDisposable
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("command", out var command) &&
                 command.ValueKind == JsonValueKind.String)
             {
+                if (command.GetString() == "frame-budget" && active is not null && BudgetChanged is { } adjust)
+                {
+                    if (Integer("slot") is { } slot && Integer("count") is { } count && Integer("battles") is { } battles &&
+                        new FrameBudget(slot, count, battles) is { IsValid: true } next) adjust(next);
+                    else publish("command_error", "多实例帧率分配参数无效。");
+                    return null;
+
+                    int? Integer(string key) => root.TryGetProperty(key, out var node) && node.ValueKind == JsonValueKind.Number &&
+                        node.TryGetInt32(out var value) ? value : null;
+                }
                 if (command.GetString() == "hayabusa_action" && active is not null && TrainingAction is { } receive)
                 {
                     receive(root);

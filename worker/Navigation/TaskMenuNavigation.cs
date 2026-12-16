@@ -36,6 +36,10 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private (BountyInvitation Invite, Task<bool> Pressed, long At)? accepting;
     private GameScene previous;
     private long nextTap;
+    private long returnAfter, observeUntil;
+    private ScreenPoint? returnButton;
+    private int returnAttempts;
+    private bool verifyAgain, returnPressed, recovering;
     private Task<bool>? returnPress;
     private const string Arrived = "已确认到达";
     private string returnOutcome = "未尝试返回";
@@ -44,6 +48,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     public BountyInvitation? AcceptedInvite { get; private set; }
     public bool HasIncomingInvitation => reject.HasValue || accepting is not null;
     public bool AwaitingKnownPage => back is null && screen.Scene is GameScene.Unknown or GameScene.Battle;
+    internal bool ObservingReturn => Qpc.Now < observeUntil;
     public string EntryDiagnostic => $"页面={screen.Scene}，可验证退出={(back.HasValue ? "有" : "无")}，邀请={(HasIncomingInvitation ? "有" : "无")}";
     public string ReturnDiagnostic => returnOutcome;
     public bool HasEnteredGame => chatPanel || reject.HasValue || screen.Scene is not (GameScene.Unknown or GameScene.Login or GameScene.NetworkError);
@@ -216,7 +221,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             GameScene.CurseRefinement or GameScene.Shop or GameScene.LimitedShop or GameScene.DailyShop or
             GameScene.BountyShop or GameScene.ShopPurchase or GameScene.VillageTrial)
         {
-            var menu = reader.ReadUpright(frame, rgba);
+            var menu = reader.ReadPreparedUpright(frame, rgba);
             if (menu.Scene == screen.Scene && menu.Back is { } exit)
             {
                 screen = menu;
@@ -245,7 +250,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             reader.IsTrainingMenu() ? new(frame, GameScene.TrainingSetup, Back: new(65, 50)) :
             reader.IsReverseBoard() ? new(frame, GameScene.BountyBoard) :
             hall ? new(frame, GameScene.Hall) :
-            reader.DailyBountyScreen(reader.ReadUpright(frame, rgba)));
+            reader.DailyBountyScreen(reader.ReadPreparedUpright(frame, rgba)));
         back = screen.Scene switch
         {
             GameScene.Hall or GameScene.DailyBounty or GameScene.BountyOrders or GameScene.BountyMenu or
@@ -288,7 +293,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
 
     private GameScreen? ActivityMenu(FrameStamp frame)
     {
-        var page = xumi.Read(frame, rgba, hall: false);
+        var page = xumi.ReadPrepared(frame, rgba, hall: false, reader.PreparedMatcher);
         GameScene xumiScene = page.Phase switch
         {
             XumiPhase.Tasks => GameScene.XumiTasks, XumiPhase.Lobby => GameScene.XumiLobby,
@@ -303,7 +308,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             return new(frame, GameScene.DuelArena, Back: new(75, 55));
         if (reader.Match("daily-cleanup/friend-list") is not null)
             return new(frame, GameScene.Friends, Back: new(55, 46));
-        var workshop = reader.ReadWorkshop(rgba);
+        var workshop = reader.ReadPreparedWorkshop();
         if (workshop != WorkshopPanel.None)
             return new(frame, GameScene.CreativeWorkshop, Back: workshop switch
             {
@@ -382,7 +387,35 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         return null;
     }
 
-    public bool ReturnToHome(FrameStamp frame, TouchLoop touch, TaskMenuDestination destination = TaskMenuDestination.Home)
+    internal void ResetReturn()
+    {
+        previous = GameScene.Unknown;
+        returnButton = null;
+        returnPress = null;
+        observeUntil = returnAfter = returnAttempts = 0;
+        verifyAgain = returnPressed = recovering = false;
+        returnOutcome = "未尝试返回";
+    }
+
+    internal bool RefreshUnknownPage()
+    {
+        if (recovering || screen.Scene != GameScene.Unknown || back.HasValue || HasIncomingInvitation) return false;
+        knownTitle = null;
+        titleRequest = null;
+        verifyAgain = recovering = true;
+        return true;
+    }
+
+    // A positive press on a confirmation or result must never trigger a second
+    // click. Only stable menu exits can be retried after re-reading the button.
+    internal static bool CanRetryReturn(GameScene scene) => scene is
+        GameScene.Hall or GameScene.RankTasks or GameScene.Friends or GameScene.RiceInbox or GameScene.Mailbox or
+        GameScene.PetPatrol or GameScene.TrainingSetup or GameScene.LandladyQuiz or GameScene.IntelligenceTasks or
+        GameScene.IntelligenceLobby or GameScene.BountyMenu or GameScene.BountyOrders or GameScene.DailyBounty or
+        GameScene.AbyssAdventure or GameScene.FamilyHall or GameScene.WeekendRaceLobby;
+
+    public bool ReturnToHome(FrameStamp frame, TouchLoop touch, TaskMenuDestination destination = TaskMenuDestination.Home,
+        Action<string>? status = null)
     {
         AcceptedInvite = null;
         if (screen.Frame != frame)
@@ -390,9 +423,15 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         if (returnOutcome == Arrived) returnOutcome = "未尝试返回";
         long now = Qpc.Now;
         if (destination == TaskMenuDestination.FamilyAbyss && reject.HasValue) return false;
-        if (HandleIncoming(frame, touch)) return AcceptedInvite is null;
+        if (HandleIncoming(frame, touch))
+        {
+            verifyAgain = true;
+            return AcceptedInvite is null;
+        }
         if (screen.Is(GameScene.Unknown) && back is null && titleRequest is { } reading &&
             reading.Generation == frame.Generation)
+            // Waiting for the second OCR result must not restart the scene
+            // generation. Its evidence is checked against the current frame.
             return true;
         bool atDestination = chatPanel ? destination == TaskMenuDestination.RegionalBoss :
             screen.Is(GameScene.Home) || destination switch
@@ -413,37 +452,62 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         };
         if (atDestination)
         {
+            if (recovering && screen.Scene is not (GameScene.Unknown or GameScene.Battle))
+                status?.Invoke($"恢复成功 · 任务导航 · 已确认到达 {screen.Scene}。");
             nextTap = 0;
-            previous = GameScene.Unknown;
-            returnPress = null;
+            ResetReturn();
             returnOutcome = Arrived;
             return false;
         }
         if (returnPress is { IsCompleted: true } completed)
         {
-            returnOutcome = completed.IsCompletedSuccessfully && completed.Result
-                ? "返回已按下，尚未确认离开" : "返回未执行";
+            returnPressed = completed.IsCompletedSuccessfully && completed.Result;
+            if (!returnPressed) observeUntil = 0;
+            returnOutcome = returnPressed ? "返回已按下，尚未确认离开" : "返回未执行";
             returnPress = null;
         }
-        if (back is not { } button)
+        if (back is not { } button || screen.Scene is GameScene.Battle or GameScene.NetworkError or GameScene.Login ||
+            screen.Scene == GameScene.Unknown && !chatPanel)
+        {
+            verifyAgain = true;
             return true;
-        if (previous != screen.Scene)
+        }
+        if (previous != screen.Scene || returnButton != button)
         {
             previous = screen.Scene;
+            returnButton = button;
             returnPress = null;
+            observeUntil = returnAfter = returnAttempts = 0;
+            returnPressed = false;
+            verifyAgain = true;
+        }
+        if (frame.CapturedAt < returnAfter || returnPress is not null || returnAttempts >= 3 ||
+            returnPressed && !CanRetryReturn(screen.Scene))
+            return true;
+        if (verifyAgain)
+        {
             returnOutcome = "已定位返回，等待新帧";
-            nextTap = 0;
-            touch.ChangeScene(frame);
+            if (touch.ChangeScene(frame))
+            {
+                verifyAgain = false;
+                if (CanRetryReturn(screen.Scene)) observeUntil = now + Qpc.Milliseconds(250);
+            }
             return true;
         }
-        if (now < nextTap || returnPress is not null)
-            return true;
         var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (screen.TapAt(button, touch, holdMs: 65, pressed: receipt))
         {
             returnPress = receipt.Task;
             returnOutcome = "返回已排队";
-            nextTap = now + Qpc.Milliseconds(750);
+            if (returnAttempts > 0)
+            {
+                recovering = true;
+                status?.Invoke($"自动恢复 · 任务导航 · 已重新确认 {screen.Scene} 返回按钮，第 {returnAttempts}/2 次重试。");
+            }
+            returnAttempts++;
+            verifyAgain = true;
+            returnAfter = now + Qpc.Milliseconds(750 * returnAttempts);
+            if (CanRetryReturn(screen.Scene)) observeUntil = now + Qpc.Milliseconds(750);
         }
         else
             returnOutcome = $"返回未入队，帧龄={(Qpc.Now - frame.CapturedAt) * 1000 / System.Diagnostics.Stopwatch.Frequency}ms";

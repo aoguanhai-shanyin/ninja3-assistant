@@ -29,7 +29,7 @@ internal static class TestProgram
                     "verify-abyss", "verify-family-abyss-battle", "verify-family-abyss-schedule", "verify-xumi",
                     "verify-xumi-combat", "verify-weekend", "verify-hayabusa", "verify-activity-plugins",
                     "verify-activity-settlement", "verify-output", "verify-sdk-session", "verify-network",
-                    "verify-invite"
+                    "verify-invite", "verify-vision-performance", "verify-combat-performance"
                 });
                 return 0;
             }
@@ -44,6 +44,14 @@ internal static class TestProgram
                     break;
                 case "verify-output":
                     Emit("verification", ProtocolOutputReplay.Verify());
+                    break;
+                case "verify-vision-performance":
+                    Emit("verification", VisionPerformanceReplay.Verify(Required("--repository"), assets,
+                        Number("--rounds", 5), Option("--suite") ?? "all"));
+                    break;
+                case "verify-combat-performance":
+                    Emit("verification", await CombatPerformanceReplay.Verify(Required("--repository"), assets,
+                        Number("--rounds", 5), Option("--suite") ?? "all", args.Contains("--offline-cpu")));
                     break;
                 case "verify-sdk-session":
                     SdkSessionVerification.Run(Required("--folder"), RequiredIndex(), args.Contains("--starting"), args.Contains("--cancel-start"));
@@ -76,7 +84,7 @@ internal static class TestProgram
                     break;
                 case "verify-activity-settlement":
                     Emit("verification", await ActivitySettlementReplay.Verify(Required("--activity"),
-                        Option("--repository") ?? Environment.CurrentDirectory, assets));
+                        Option("--repository") ?? Environment.CurrentDirectory, assets, Option("--plugin")));
                     break;
                 case "verify-preset":
                     Emit("verification", await SimulationReplay.VerifyPreset(Required("--before"), Required("--after"), assets));

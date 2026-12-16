@@ -77,7 +77,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
-        reader.SetWeekendFrame(frame, rgba);
+        reader.SetWeekendFrame(frame);
         uprightGray = reader.PrepareUprightGray(rgba);
         page = Page.Unknown;
         action = pointsLabel = null;
@@ -120,8 +120,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
             (queued || reader.Match("weekend-brawl/track-flag", dimmed: true) is not null ||
                 ropeUp is not null && WeekendRopeTraversal.HasRope(uprightGray));
         // A pressed or effect-covered control can miss its template during a confirmed match.
-        bool partial = !normal && queued && Enumerable.Range(60, 5).Count(y =>
-            WeekendVision.Share(rgba, new(421, y, 409, 1), static p => WeekendVision.Minimum(p) > 216, step: 2) >= .75) >= 2 &&
+        bool partial = !normal && queued && HasProgressBar() &&
             (visibleJump || slide is { } low && BrightControl(low) ||
                 BrightControl(new(1090, 630)) && BrightControl(new(190, 630)));
         if (normal || partial)
@@ -133,6 +132,16 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
 
         bool BrightControl(ScreenPoint point) => WeekendVision.Share(rgba, new(point.X - 24, point.Y - 24, 48, 48),
             static p => WeekendVision.Minimum(p) > 195, step: 2) >= .10;
+
+        bool HasProgressBar()
+        {
+            int rows = 0;
+            for (int y = 60; y < 65; y++)
+                if (WeekendVision.Share(rgba, new(421, y, 409, 1),
+                    static p => WeekendVision.Minimum(p) > 216, step: 2) >= .75 && ++rows >= 2)
+                    return true;
+            return false;
+        }
         if (reader.OptionalBrawl("relay-title") is not null && reader.OptionalBrawl("relay-skip") is { } skip)
             (page, action) = (Page.Relay, skip);
         else if (reader.OptionalBrawl("trail-finish") is not null && reader.OptionalBrawl("trail-return") is { } back)
@@ -485,8 +494,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         // Purchasable tiles have an orange fish badge. Grey badges have no saturated component.
         const int left = 170, top = 225;
         using var strip = new Mat(rgba, new Rect(left, top, 870, 60));
-        using var bgr = strip.CvtColor(ColorConversionCodes.RGBA2BGR);
-        using var hsv = bgr.CvtColor(ColorConversionCodes.BGR2HSV);
+        using var hsv = strip.CvtColor(ColorConversionCodes.RGB2HSV);
         using var gold = new Mat();
         Cv2.InRange(hsv, new Scalar(10, 130, 150), new Scalar(38, 255, 255), gold);
         Cv2.FindContours(gold, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);

@@ -21,6 +21,7 @@ internal interface IBountyActivity : IActivity, IActivityCheckpoint
 {
     string CompletionMessage { get; }
     bool HasExpandedInvitation { get; }
+    bool CanRecheckInterruptedScene => false;
     bool WaitingForInvitation { get; }
     bool MayRecruitWhenIdle { get; }
     bool RewardQuotaExhausted { get; }

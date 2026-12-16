@@ -78,8 +78,10 @@ internal static partial class ActivitySettlementReplay
             (++frames <= 12 ? queued : hops == 0 ? above : hops == 1 ? below : ground).AsSpan().CopyTo(pixels);
         }
     }
-    public static async Task<object> Verify(string activity, string repository, string assets)
+    public static async Task<object> Verify(string activity, string repository, string assets, string? plugin = null)
     {
+        if (plugin is not null && activity is not ("family-boss-roster" or "warm-snow-safe-room"))
+            throw new ArgumentException($"This replay does not load a strategy DLL: {activity}");
         const string runs = "tests/fixtures/runtime/intelligence-simulation/runs/";
         const string old = runs + "20261116-181439-683900/";
         const string recent = runs + "20261123-103048-947400/";
@@ -879,7 +881,7 @@ internal static partial class ActivitySettlementReplay
                     using var image = Cv2.ImRead(Path.Combine(repository, frames + file));
                     if (image.Empty()) throw new InvalidDataException(file);
                     Cv2.CvtColor(image, rgba, ColorConversionCodes.BGR2RGBA);
-                    reader.SetWeekendFrame(new(++sequence, 1, Qpc.Now), rgba);
+                    reader.SetWeekendFrame(new(++sequence, 1, Qpc.Now));
                     reader.PrepareUprightGray(rgba);
                     baseline.PrepareUprightGray(rgba);
                     foreach (string label in new[] { "intro", "enter", "lobby-title", "lobby-ranks" })
@@ -1322,6 +1324,56 @@ internal static partial class ActivitySettlementReplay
                 using var familyBoss = new FamilyBoss(assets, ocr, false, _ => { });
                 return await Run(familyBoss, familyBoss.Completion,
                     [new(reward, 608, 594, 12), new(reward, Compose: image => image.SetTo(Scalar.Black))], false);
+            }
+            case "warm-snow-safe-room":
+            {
+                const string frames = "tests/fixtures/warm-snow/";
+                Func<string, Action<string>, bool, IActivity> factory = WarmSnowDaily.Create;
+                using var file = LoadPlugin("warm_snow", ref factory);
+                using var snow = factory(assets, _ => { }, true);
+                var replay = await Run(snow, snow.Completion, [
+                    new(frames + "rest-statue-stairs-171651.png", 915, 472, WaitSeconds: 5, ExpireFirstPress: true),
+                    new(frames + "boss-portal-144608221.png", 753, 366, WaitSeconds: 5),
+                    new("tests/fixtures/evidence/2026-12-10/season-update/185-chapter-boss-confirm.png", 639, 465),
+                    new(frames + "084423-0844-snow185-inprogress.png", 922, 453),
+                    new(frames + "135737-185-v20-same-run-confirm.png", 922, 453),
+                    new(frames + "091624-0916-auto-relic-equipped.png", 1117, 438),
+                    new(frames + "091701-0917-right-edge-check.png", 892, 438),
+                    new(frames + "124002-1240-watch-1.png", 936, 476),
+                    new(frames + "124114-1241-185-close-final-modal-for-handoff.png", 936, 476),
+                    new(frames + "152-merchant.jpg")], false);
+                return new { verified = true, version = ActivityPlugins.VersionOf(factory), replay };
+            }
+            case "family-boss-roster":
+            {
+                const string frames = "tests/fixtures/evidence/2026-12-13/family-boss-152/";
+                var messages = new List<string>();
+                Func<string, OcrQueue, bool, Action<string>, IFamilyBossActivity> factory = FamilyBoss.Create;
+                using var file = LoadPlugin("family-boss", ref factory);
+                using var boss = factory(assets, ocr, false, messages.Add);
+                long before = ocr.Submissions;
+                // A clipped seventh invite covers the bottom edge. Rows three and four are in battle.
+                var replay = await Run(boss, boss.Completion, [
+                    new(frames + "waiting.png", 387, 338),
+                    new(frames + "members.jpg", 1211, 133, ExpireFirstPress: true),
+                    new(frames + "members-next.jpg", 1211, 232),
+                    new(frames + "members.jpg", 1211, 530),
+                    new(frames + "members-next.jpg", 750, 350),
+                    // Four players in a five-player room. Resume with the fourth distinct invite.
+                    new("tests/fixtures/evidence/2026-12-15/family-boss-1/141328353.png", 1145, 338, WaitSeconds: 6),
+                    new(frames + "members.jpg", 1211, 629),
+                    new(frames + "members-next.jpg", 750, 350),
+                    new(frames + "waiting.png")], false);
+                int confirmed = messages.Count(message => message.Contains("已向在线族员发送", StringComparison.Ordinal));
+                if (confirmed != 4 || boss.WeeklyRecheckAt is not null || ocr.Submissions != before)
+                    throw new InvalidOperationException($"Expected four acknowledged invites without OCR, got {confirmed}.");
+                // A green departure button takes precedence even when empty slots are visible.
+                var departure = await Run(boss, boss.Completion, [
+                    new("tests/fixtures/evidence/2026-12-06/family-boss-152-live/152-room-ready.png", 1108, 664, 15),
+                    new(frames + "waiting.png")], false);
+                if (!messages.Any(message => message.Contains("已提交出发", StringComparison.Ordinal)))
+                    throw new InvalidOperationException("The captain did not start a ready room.");
+                return new { verified = true, version = ActivityPlugins.VersionOf(factory), confirmed, replay, departure };
             }
             case "family-boss-create":
             {
@@ -2197,7 +2249,8 @@ internal static partial class ActivitySettlementReplay
                 using (var guest = new DailyBounty(assets, ocr, 'S', null, false, false, invitedMatch: true))
                 {
                     const string guestRoom = "tests/fixtures/runtime/daily-cleanup/runs/20261119-143120-219100-bounty-S/0056-bounty_room-tap.png";
-                    checks.Add(await Run(guest, guest.Completion, [new(evidence + "instance1-isolated-183525.png", 640, 542),
+                    checks.Add(await Run(guest, guest.Completion, [new(guestRoom, 1115, 660, 35),
+                        new(evidence + "instance1-isolated-183525.png", 640, 542),
                         new(guestRoom, 65, 50), new(leave, 810, 525), new(board, 65, 50),
                         new(recording + "182920.511.png", 65, 50), new(evidence + "instance1-isolated-175003.png")], true));
                 }
@@ -2972,6 +3025,21 @@ internal static partial class ActivitySettlementReplay
                         new(recent + "000000-home-home.png")], true);
             default:
                 throw new ArgumentException($"Unknown settlement recording: {activity}");
+        }
+
+        ActivityPluginFile<T>? LoadPlugin<T>(string id, ref T factory) where T : Delegate
+        {
+            if (plugin is null) return null;
+            string? status = null;
+            var file = new ActivityPluginFile<T>(id, plugin, message => status = message);
+            T resolved = file.Resolve(factory);
+            if (resolved == factory)
+            {
+                file.Dispose();
+                throw new InvalidOperationException(status ?? $"Could not load {id} from {plugin}.");
+            }
+            factory = resolved;
+            return file;
         }
 
         async Task<object> Run(IFramePolicy policy, Task completion, ReplayStep[] steps, bool expectCompletion,

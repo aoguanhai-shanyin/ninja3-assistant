@@ -80,13 +80,14 @@ def main():
         stage_existing_worker(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sources)
         return
     stage = Path(sys.argv[1]).resolve()
-    for profile in ('weekend-brawl-hud', 'weekend-brawl-ui', 'weekend-oni-ui'):
+    for profile in ('weekend-brawl-hud', 'weekend-brawl-ui', 'weekend-oni-ui', 'weekend-matcher/racing'):
         for entry in ('template-match.onnx', 'weekend-matcher.json'):
             if not (stage / 'worker/assets' / profile / entry).is_file():
                 raise FileNotFoundError(f'{profile}/{entry}')
     for relative in ('Ninja3Assistant.exe', 'Ninja3AssistantHost.exe', 'Ninja3Assistant.pri', 'MainWindow.xbf', 'App.xbf',
                      'worker/Ninja3Worker.exe', 'worker/Ninja3Worker.dll', 'worker/coreclr.dll',
                      'worker/clrjit.dll', 'worker/Ninja3Worker.runtimeconfig.json', 'NinjaTouch.exe',
+                     'worker/assets/ninjutsu-purple-chain.png', 'worker/assets/ninjutsu-owl-expanded.png',
                      'worker/assets/weekend-obstacles/spike.png', 'worker/assets/weekend-brawl/jump-rabbit.png',
                      'worker/assets/weekend-rope/platform-grass.png', 'worker/assets/weekend-rope/platform-snow.png',
                      'worker/assets/hayabusa-boards.json', 'worker/assets/rank-s-board.onnx',

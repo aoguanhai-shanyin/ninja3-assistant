@@ -9,7 +9,8 @@ internal enum NinjutsuMode { Bounty, Abyss, Oni, Brawl, Race, WarmSnow, Hayabusa
 internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, BloodShadowLayout? layout = null) : IDisposable
 {
     private CharacterNinjutsu? character;
-    private Task<bool>? primaryPress;
+    private Task<bool>? primaryPress, followUpPress;
+    private BattleFrameOrder frames;
     private ScreenPoint? relocatedReady;
     private long? readySince;
     private long lastReadyFrame, lastCast, lastFollowUp;
@@ -59,6 +60,9 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
     internal void Update(GameScreen screen, TouchLoop touch, ScreenPoint? ready, ScreenPoint? followUp,
         Mat? rgba = null, bool rewardQuotaExhausted = false, Action<string>? status = null, Action<Task<bool>>? submitted = null)
     {
+        long previous = frames.Generation;
+        if (!screen.Is(GameScene.Battle) || !frames.Advance(screen.Frame, touch)) return;
+        if (previous != 0 && previous != screen.Frame.Generation) Reset();
         if (!UsesHudFollowUp) followUp = null;
         long now = Qpc.Now;
         long captured = screen.Frame.CapturedAt;
@@ -70,8 +74,16 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
         }
         else if (followUp is not null || captured - lastReadyFrame >= Qpc.Milliseconds(500))
             readySince = null;
+        // The quota wait measures observed readiness, even on a slow frame.
+        // Only fresh evidence can drive branches, presses or their cancellation.
+        if (now - captured > Qpc.Milliseconds(200)) return;
         bool delay = readySince is { } since && captured - since < Qpc.Milliseconds(10_000);
         int interval = mode is NinjutsuMode.Bounty ? 100 : mode is NinjutsuMode.Race ? 550 : mode is NinjutsuMode.Hayabusa ? 125 : 230;
+
+        // Never replace an unacknowledged press with another action on the
+        // same finger. Missing HUD evidence can still revoke the current plan.
+        if ((ready.HasValue || followUp.HasValue) && (primaryPress is { IsCompleted: false } ||
+            followUpPress is { IsCompleted: false } || character?.HasPendingPress == true)) return;
 
         if (followUp is null && rgba is not null && assets is not null && (character is not null || ready is not null) &&
             Characters().Update(screen, rgba, touch, delay ? null : ready, status,
@@ -91,6 +103,7 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
                 Submit(screen, touch, stage, Finger, Hold) is { } pressed)
             {
                 lastCast = lastFollowUp = now;
+                followUpPress = pressed;
                 submitted?.Invoke(pressed);
                 if (mode == NinjutsuMode.Brawl) primaryPress = pressed;
                 status?.Invoke($"已提交忍术连段 ({stage.X},{stage.Y})。");
@@ -98,7 +111,7 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
         }
         else if (ready is { } point)
         {
-            if (delay || primaryPress is { IsCompleted: false } ||
+            if (delay ||
                 SinglePrimary && primaryPress is { IsCompletedSuccessfully: true, Result: true } ||
                 mode != NinjutsuMode.Bounty && now - lastCast < Qpc.Milliseconds(interval))
                 return;
@@ -130,7 +143,7 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
 
     internal void Reset()
     {
-        primaryPress = null;
+        primaryPress = followUpPress = null;
         relocatedReady = null;
         readySince = null;
         lastReadyFrame = lastCast = lastFollowUp = 0;

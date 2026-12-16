@@ -12,6 +12,39 @@ build/worker-tests/Ninja3Worker.Tests.exe --mode verify-family-abyss-schedule
 
 最后一条命令只检查家族深渊调度，无需游戏截图。测试程序的 `--help` 列出全部回放模式。指定正式或候选 Worker 做回放时，使用 `python -m tools.testing.worker_replay --worker <Worker.exe> --mode <回放模式>`。整包构建会把对应的测试程序保存到 `build/ninja3-net11/replay/<Worker SHA-256>/`。工具优先查找该目录，其次使用 `build/worker-tests/Ninja3Worker.Tests.exe`，也接受 `--runner <路径>`，并校验两边 `Ninja3Worker.dll` 的 SHA-256。各活动的模式、素材和参数见[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)。
 
+## 离线识别性能对照
+
+在同一机器上分别构建基线和候选版本，使用同一份 [VisionPerformanceReplay](Ninja3Worker.Tests/Replays/VisionPerformanceReplay.cs)、本地模板和固定截图。若基线还没有这一入口，在独立源码副本中只补入该回放文件和测试程序的模式登记。按[开发流程](../CONTRIBUTING.md)发布 Worker 与测试程序后，在项目根目录运行以下命令。
+
+```powershell
+python -m tools.testing.worker_replay --worker build/core-worker/Ninja3Worker.exe --runner build/worker-tests/Ninja3Worker.Tests.exe --mode verify-vision-performance --repository . --assets assets --rounds 5
+```
+
+默认依次测量以下三组，也可用 `--suite` 单独选择。计时排除读盘、初始化和首轮预热。每组检查输出，缺图或结果不符会失败。回执包含样本数、平均耗时和 P50、P95，单位均为毫秒。对比时保持进程配置和轮数一致，交替运行两版，按同一指标计算加速比。
+
+| 参数 | 每轮输入与计时范围 |
+| --- | --- |
+| `--suite navigation` | 日常读取 6 张截图，跨活动导航读取其中 5 张，每张连续输入两次。包含翻转、灰度转换和页面识别。分别列出切换截图、原图再次确认和两者合计的耗时。 |
+| `--suite regional` | 3 张不同战斗帧轮换 8 遍，用已准备的灰度图检查战败和胜利横幅。覆盖战斗中尚未结算的常见路径。 |
+| `--suite cards` | 依次读取 16 张不同的家族深渊配卡面板，检查卡槽、库存及自动装备按钮。 |
+
+`--rounds 5` 每次计时 310 次。对比整批耗时，用日常合计、菜单合计、地区结算和配卡各自的 `count × meanMs` 求和，避免重复统计切页和重复帧。两版可按基线、新版、新版、基线，再反过来的顺序各跑四次。若在基准进程中设置 `DOTNET_TieredCompilation=0`，两版都使用这一设置。
+
+这些指标只衡量离线识别。样本比例由这批回放决定。实机采集频率、触控延迟、切换页面所需时间和整套日常耗时需单独验证。
+
+### 忍术、武器、连携和周末活动
+
+[CombatPerformanceReplay](Ninja3Worker.Tests/Replays/CombatPerformanceReplay.cs) 使用相同的计时单位和预热规则。将 `$worker` 指向已构建的候选包内的 Worker。使用包内资源，确保两个版本都带有 `ninjutsu-purple-chain.png`，对比时给旧版指定同一份候选资源。旧版只会加载完整竞速模型。
+
+```powershell
+python -m tools.testing.worker_replay --worker $worker --mode verify-combat-performance --repository . --rounds 5
+```
+
+- `--suite combat` 在 10 张技能画面上检查手指 3 的模拟按下坐标，`dispatch` 从画面打时间戳计至模拟设备收到按下。每轮另有 8 张画面轮换 20 次，分别测 8 槽、连携单槽和 8 帧武器二段序列。每条序列都检查首击和两次二段提议的时点。测量不包含模拟器采集、真实触控或游戏动画。
+- `--suite weekend` 交替输入 4 张竞速画面，每张再输入一次并使用新时间戳。分开统计变化帧和重复帧的识别，计时外核对从比赛切到结算、大厅、资料页的首帧。乱斗使用进入队列后的 12 张战斗帧，计入画面翻转和界面识别。回执会标明推理后端。可显式指定 `--offline-cpu`，对比时两版应使用相同的后端。
+
+省略 `--suite` 时两组都会运行。各组的采样单位不同，分别比较耗时。缺图、按钮不符、计时轮漏按或多按都会让回放失败。
+
 ## 常用回放模式
 
 在仓库根目录执行 `build/worker-tests/Ninja3Worker.Tests.exe --mode <模式>`。按案例传入 `--repository .` 和 `--assets <识别资源目录>`。
@@ -46,7 +79,7 @@ python -m tools.testing.run_portable_tests
 
 这些测试覆盖任务规划、活动状态机、实时帧与动作计划、取消、预算组合选牌、未知卡证据归档、策略及模拟输入，无需游戏素材和模拟器。
 
-Windows 提交验证使用 `python -m tools.testing.verify`。它编译 NinjaTouch，将 Worker 和测试程序分别发布到 `build/core-worker/`、`build/worker-tests/`，运行 xUnit、帧循环、慢输出、家族深渊调度和模拟 SDK 回归，再运行便携 Python 测试和原生输入协议模拟测试。插件检查覆盖替换、拒绝与卸载，并针对这个 Worker 编译、绑定全部活动 DLL，输出到 `build/core-activities/`。
+Windows 提交验证使用 `python -m tools.testing.verify`。它编译 NinjaTouch，将 Worker 和测试程序分别发布到 `build/core-worker/`、`build/worker-tests/`，运行 xUnit、帧循环、慢输出、家族深渊调度和模拟 SDK 回归，再运行便携 Python 测试和原生输入协议模拟测试。插件检查覆盖替换、拒绝与卸载，并针对这个 Worker 编译、绑定全部活动 DLL，输出到 `build/core-activities/<Worker MVID>/`。
 
 GitHub Actions 还运行 `python -m tools.testing.lint_csharp`、`python -m ruff check src tests tools` 和 `python -m tools.build.check_assets --tracked-only`。从准备开发环境到打包验收的步骤见[开发指南](../CONTRIBUTING.md)。
 

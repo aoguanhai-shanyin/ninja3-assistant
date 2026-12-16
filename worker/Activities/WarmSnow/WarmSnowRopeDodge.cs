@@ -19,7 +19,7 @@ internal sealed class WarmSnowRopeDodge
         if (lastFlip != 0 && at - lastFlip < Qpc.Milliseconds(360)) return controls.OnRope;
         Threat threat = Read(rgba, controls);
         if (threat == Threat.None) return false;
-        ScreenPoint target = controls.BelowRope ? controls.Right : controls.Left;
+        ScreenPoint target = controls.BelowRope ? controls.UpButton : controls.DownButton;
         if (!TryFlip(screen, touch, target)) return false;
         Submitted = threat;
         return true;
@@ -33,7 +33,7 @@ internal sealed class WarmSnowRopeDodge
         TryFlip(screen, touch, target);
 
     internal static ScreenPoint? KeepAboveTarget(WarmSnowBattleControls? controls) =>
-        controls is { OnRope: true, BelowRope: true } hud ? hud.Right : null;
+        controls is { OnRope: true, BelowRope: true } hud ? hud.UpButton : null;
 
     private bool TryFlip(GameScreen screen, TouchLoop touch, ScreenPoint target)
     {

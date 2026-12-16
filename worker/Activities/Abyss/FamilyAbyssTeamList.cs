@@ -84,14 +84,15 @@ internal static class FamilyAbyssTeamList
             !Ink(-12, -12) && !Ink(12, 12);
     }
 
-    private static unsafe bool FullCount(Mat rgba, int left)
+    private static bool FullCount(Mat rgba, int left)
     {
         // 10/10 has five separate strokes across the numeric band. A grey/missing plus is rejected separately.
         Span<bool> columns = stackalloc bool[125];
         columns.Clear();
+        var pixels = rgba.AsRows<Vec4b>();
         for (int y = 669; y <= 693; y++)
         {
-            var row = new ReadOnlySpan<Vec4b>((Vec4b*)rgba.Ptr(y) + left + 162, columns.Length);
+            var row = pixels[y].Slice(left + 162, columns.Length);
             for (int x = 0; x < columns.Length; x++) columns[x] |= White(row[x]);
         }
         int runs = 0;
@@ -124,9 +125,13 @@ internal static class FamilyAbyssTeamList
         using var gray = portrait.CvtColor(ColorConversionCodes.RGBA2GRAY);
         using var small = gray.Resize(new Size(9, 8), interpolation: InterpolationFlags.Area);
         ulong hash = 0;
+        var rows = small.AsRows<byte>();
         for (int y = 0; y < 8; y++)
+        {
+            var row = rows[y];
             for (int x = 1; x <= 8; x++)
-                hash = (hash << 1) | (small.At<byte>(y, x) > small.At<byte>(y, x - 1) ? 1UL : 0UL);
+                hash = (hash << 1) | (row[x] > row[x - 1] ? 1UL : 0UL);
+        }
         return hash;
     }
 }

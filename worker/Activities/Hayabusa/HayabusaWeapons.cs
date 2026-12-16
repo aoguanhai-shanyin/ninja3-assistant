@@ -1,3 +1,7 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using OpenCvSharp;
 
 namespace Ninja3Worker;
@@ -222,33 +226,18 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
     {
         if (image.Channels() != 4 || slot.X < 46 || slot.X + 46 >= image.Width || slot.Y < 82 || slot.Y + 48 >= image.Height)
             return false;
-        if (WeekendVision.Share(image, new(slot.X + 25, slot.Y + 22, 12, 23),
-                White) is < .12 or > .53 ||
-            WeekendVision.Share(image, new(slot.X + 21, slot.Y + 19, 24, 29), static p =>
-                WeekendVision.Maximum(p) < 75) < .50)
-            return false;
+        var rows = image.AsRows<Vec4b>();
+        if (!HasChargeBadge(rows, slot)) return false;
 
         // The timer moves vertically as the icon pulses after the first cast.
         // Verify its short white outline and cyan interior together in the slot ROI.
         Span<int> rim = stackalloc int[33];
         Span<int> cyan = stackalloc int[33];
         Span<int> brightRun = stackalloc int[33];
-        rim.Clear();
-        cyan.Clear();
-        brightRun.Clear();
         for (int row = 0; row < rim.Length; row++)
         {
-            int y = slot.Y - 82 + row;
-            int run = 0;
-            for (int x = slot.X - 44; x <= slot.X + 31; x += 2)
-            {
-                var pixel = image.At<Vec4b>(y, x);
-                if (White(pixel)) rim[row]++;
-                run = WeekendVision.Maximum(pixel) >= 180 ? run + 1 : 0;
-                if (run > brightRun[row]) brightRun[row] = run;
-                if (pixel.Item2 >= 165 && pixel.Item1 >= 115 &&
-                    pixel.Item2 - pixel.Item0 >= 50 && pixel.Item1 - pixel.Item0 >= 42) cyan[row]++;
-            }
+            var line = rows[slot.Y - 82 + row].Slice(slot.X - 44, 80);
+            (rim[row], cyan[row], brightRun[row]) = TimerRow(line);
         }
         for (int row = 0; row + 9 < rim.Length; row++)
         {
@@ -273,9 +262,75 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 brightRun[end] < 24) return true;
         }
         return false;
+    }
 
-        static bool White(Vec4b pixel) => WeekendVision.Minimum(pixel) >= 178 &&
-            WeekendVision.Maximum(pixel) - WeekendVision.Minimum(pixel) <= 65;
+    private static bool HasChargeBadge(MatRowAccessor<Vec4b> rows, ScreenPoint slot)
+    {
+        int white = 0;
+        for (int y = slot.Y + 22; y < slot.Y + 45; y++)
+        {
+            // The white glyph spans 12 pixels, only four lanes of the second vector.
+            var line = MemoryMarshal.Cast<Vec4b, uint>(rows[y].Slice(slot.X + 25, 16));
+            white += BitOperations.PopCount(Classify(Vector256.Create<uint>(line)).White);
+            white += BitOperations.PopCount(Classify(Vector256.Create<uint>(line[8..])).White & 0x0fu);
+        }
+        if (white / (12d * 23) is < .12 or > .53) return false;
+        int dark = 0;
+        for (int y = slot.Y + 19; y < slot.Y + 48; y++)
+        {
+            var line = MemoryMarshal.AsBytes(rows[y].Slice(slot.X + 21, 24));
+            for (int x = 0; x < line.Length; x += Vector256<byte>.Count)
+            {
+                var low = Vector256.LessThan(Vector256.Create<byte>(line[x..]), Vector256.Create((byte)75));
+                var rgb = Vector256.Create(0x00ffffffu);
+                dark += BitOperations.PopCount(Vector256.Equals(low.AsUInt32() & rgb, rgb).ExtractMostSignificantBits());
+            }
+        }
+        return dark >= 24 * 29 / 2;
+    }
+
+    // One bit per RGBA pixel. Inlining also lets the badge skip the two timer-only masks.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static (uint White, uint Cyan, uint Lit) Classify(Vector256<uint> pixels)
+    {
+        var mask = Vector256.Create(255u);
+        var r = pixels & mask;
+        var g = (pixels >> 8) & mask;
+        var b = (pixels >> 16) & mask;
+        var low = Vector256.Min(r, Vector256.Min(g, b));
+        var high = Vector256.Max(r, Vector256.Max(g, b));
+        var pale = Vector256.GreaterThanOrEqual(low, Vector256.Create(178u)) &
+            Vector256.LessThanOrEqual(high - low, Vector256.Create(65u));
+        var blue = Vector256.GreaterThanOrEqual(b, Vector256.Max(Vector256.Create(165u), r + Vector256.Create(50u))) &
+            Vector256.GreaterThanOrEqual(g, Vector256.Max(Vector256.Create(115u), r + Vector256.Create(42u)));
+        var lit = Vector256.GreaterThanOrEqual(high, Vector256.Create(180u));
+        return (pale.ExtractMostSignificantBits(), blue.ExtractMostSignificantBits(), lit.ExtractMostSignificantBits());
+    }
+
+    private static (int White, int Cyan, int BrightRun) TimerRow(Span<Vec4b> line)
+    {
+        // Narrow each pair of RGBA pixels to its first pixel, preserving the
+        // original stride of two. Only the first 38 samples belong to the timer.
+        var pairs = MemoryMarshal.Cast<Vec4b, ulong>(line);
+        ulong bright = 0;
+        int whiteCount = 0, cyanCount = 0;
+        for (int i = 0; i < 40; i += 8)
+        {
+            var pixels = Vector256.Narrow(Vector256.Create<ulong>(pairs[i..]), Vector256.Create<ulong>(pairs[(i + 4)..]));
+            var (white, cyan, lit) = Classify(pixels);
+            uint valid = i == 32 ? 0x3fu : 0xffu;
+            whiteCount += BitOperations.PopCount(white & valid);
+            cyanCount += BitOperations.PopCount(cyan & valid);
+            bright |= (ulong)(lit & valid) << i;
+        }
+        // Each intersection shortens every contiguous run by one.
+        int run = 0;
+        while (bright != 0)
+        {
+            bright &= bright >> 1;
+            run++;
+        }
+        return (whiteCount, cyanCount, run);
     }
 
     // Include the charge badge: spending one charge may leave the main button ready.
@@ -310,12 +365,27 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
 
     internal static bool HasCenteredCooldown(Mat image, ScreenPoint center)
     {
-        using var label = image.SubMat(new Rect(center.X - 32, center.Y - 23, 65, 47));
+        var bounds = new Rect(center.X - 32, center.Y - 23, 65, 47);
+        // A contour starting at or above row 13 and ending at or below
+        // row 32 must have ink on every intervening row, even for a hollow zero.
+        if (image.Type() == MatType.CV_8UC4)
+        {
+            var rows = image.AsRows<Vec4b>();
+            for (int y = 13; y <= 32; y++)
+            {
+                bool ink = false;
+                foreach (var pixel in rows[bounds.Y + y].Slice(bounds.X, bounds.Width))
+                    if (pixel is { Item0: >= 202, Item1: >= 202, Item2: >= 202 }) { ink = true; break; }
+                if (!ink) return false;
+            }
+        }
+        using var label = image.SubMat(bounds);
         using var mask = new Mat();
         Cv2.InRange(label, new Scalar(202, 202, 202, 0), Scalar.All(255), mask);
         Cv2.FindContours(mask, out Point[][] strokes, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
         foreach (var stroke in strokes)
         {
+            if (stroke.Length < 3) continue;
             var glyph = Cv2.BoundingRect(stroke);
             if (glyph.Y is >= 7 and <= 13 && glyph.Bottom is >= 33 and <= 39 &&
                 glyph.Height is >= 21 and <= 30 && glyph.Width is >= 5 and <= 23 &&
@@ -328,7 +398,7 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
     {
         int stride = checked((int)image.Step()), channels = image.Channels();
         byte* origin = (byte*)image.Ptr(center.Y) + center.X * channels;
-        int edges = 0;
+        int edges = 0, misses = 0;
         foreach (var ray in rays)
         {
             int rim = 255, adjacent = 0;
@@ -339,7 +409,11 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 if (i is >= 3 and <= 8) rim = Math.Min(rim, v);
                 else adjacent = Math.Max(adjacent, v);
             }
-            if (rim < 75 && adjacent - rim > 48) edges++;
+            if (rim < 75 && adjacent - rim > 48)
+            {
+                if (++edges >= 25) return true;
+            }
+            else if (++misses > rays.Length - 25) return false;
         }
         return edges >= 25;
     }
@@ -350,22 +424,35 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
     {
         int stride = checked((int)image.Step()), channels = image.Channels();
         byte* origin = (byte*)image.Ptr(center.Y) + center.X * channels;
-        int lit = 0;
+        int lit = 0, misses = 0;
         foreach (Point[] ray in rays)
         {
-            int dark = 255, bright = 0;
-            for (int i = 0; i < ray.Length; i++)
+            // A ray needs one neutral, bright outer pixel and one inner
+            // pixel at least 45 levels darker. Most cold slots have no rim.
+            int bright = 0;
+            for (int i = 3; i < ray.Length; i++)
             {
                 byte* pixel = origin + ray[i].Y * stride + ray[i].X * channels;
-                int high = Math.Max(pixel[0], Math.Max(pixel[1], pixel[2]));
-                if (i < 3) dark = Math.Min(dark, high);
-                else
+                if (pixel[0] < 185 || pixel[1] < 185 || pixel[2] < 185) continue;
+                int low = Math.Min(pixel[0], Math.Min(pixel[1], pixel[2]));
+                if (Math.Max(pixel[0], Math.Max(pixel[1], pixel[2])) - low <= 55)
+                    bright = Math.Max(bright, low);
+            }
+            bool ready = false;
+            for (int i = 0; bright != 0 && i < 3; i++)
+            {
+                byte* pixel = origin + ray[i].Y * stride + ray[i].X * channels;
+                if (Math.Max(pixel[0], Math.Max(pixel[1], pixel[2])) <= bright - 45)
                 {
-                    int low = Math.Min(pixel[0], Math.Min(pixel[1], pixel[2]));
-                    if (high - low <= 55) bright = Math.Max(bright, low);
+                    ready = true;
+                    break;
                 }
             }
-            if (bright >= 185 && bright - dark >= 45) lit++;
+            if (ready)
+            {
+                if (++lit >= 25) return true;
+            }
+            else if (++misses > rays.Length - 25) return false;
         }
         return lit >= 25;
     }

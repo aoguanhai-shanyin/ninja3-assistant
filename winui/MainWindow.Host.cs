@@ -78,6 +78,7 @@ public sealed partial class MainWindow
                 session.Device = snapshot.Device;
                 session.Probe = snapshot.Probe;
                 session.Rate = snapshot.Rate;
+                session.Performance = snapshot.Performance;
                 session.Clicks = snapshot.Clicks;
                 session.IntervalMs = snapshot.IntervalMs;
                 if (logsChanged)

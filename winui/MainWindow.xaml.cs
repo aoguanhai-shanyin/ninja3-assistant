@@ -141,6 +141,7 @@ public sealed partial class MainWindow : Window
         public string Device { get; set; } = "识别设备：尚未检测";
         public string Probe { get; set; } = "";
         public double? Rate { get; set; }
+        public RuntimeStats? Performance { get; set; }
         public long? Clicks { get; set; } = 0;
         public double? IntervalMs { get; set; }
         public Queue<string> Log { get; } = new();
@@ -1015,6 +1016,7 @@ public sealed partial class MainWindow : Window
             session.WaitingForGameWindow = mode == "run";
             session.Paused = session.Stopping = session.CommandPending = false;
             session.Rate = null;
+            session.Performance = null;
             session.Clicks = 0;
             session.IntervalMs = null;
             session.State = mode == "probe" ? "正在检测" : "正在启动";
@@ -1099,10 +1101,14 @@ public sealed partial class MainWindow : Window
                     if (session.Paused && !wasPaused) ShowMessage("已暂停，继续后会重新识别当前画面。", session);
                     else if (!session.Paused && wasPaused) ShowMessage("正在继续，重新识别当前画面…", session);
                     break;
+                case "diagnostic":
+                    AddLog(value.GetString() ?? "", session);
+                    break;
                 case "metrics":
+                    session.Performance = RuntimeStats.Read(value);
                     if (value.TryGetProperty("recognitionHz", out var rate))
                     {
-                        session.Rate = rate.GetDouble();
+                        session.Rate = session.Performance?.RecognitionHz ?? rate.GetDouble();
                         session.Clicks = value.GetProperty("touch").GetProperty("executed").GetInt64();
                     }
                     else
@@ -1232,6 +1238,28 @@ public sealed partial class MainWindow : Window
         ActualIntervalText.Text = session?.IntervalMs is { } interval
             ? "最近连点：" + interval.ToString("F0") + " 毫秒" : "最近连点：--";
         CountText.Text = (session?.Completed ?? _restoredCount).ToString();
+        if (session?.Performance is not { } stats)
+        {
+            PerformanceHeading.Text = "性能监控";
+            PerformanceDetail.Text = "任务开始后显示采集、识别和输入耗时。";
+            return;
+        }
+        string context = stats.Context switch
+        {
+            "combat" => "战斗", "regionalWatch" => "地区监听", "responsive" => "即时响应", _ => "日常"
+        };
+        string title = session.Running ? session.Paused ? "已暂停" : context : "上次运行";
+        PerformanceHeading.Text = $"性能监控   ·   {title}   ·   画面到输入 P95  {Delay(stats.Input95)}";
+        PerformanceDetail.Text =
+            $"{stats.TaskName ?? context}    {stats.Active} 个运行实例    目标 {stats.TargetHz} FPS\n" +
+            $"采集 {Rate(stats.CaptureHz)} FPS    识别 {Rate(stats.RecognitionHz)} FPS    CPU {Rate(stats.Cpu)}%    内存 {stats.MemoryMiB} MiB\n" +
+            $"P95    采集 {Delay(stats.Capture)}    排队 {Delay(stats.Queue)}    识别 {Delay(stats.Recognition)}    决策 {Delay(stats.Decision)}\n" +
+            $"画面到按下    P95 {Delay(stats.Input95)}    P99 {Delay(stats.Input99)}    触控调用 P95 {Delay(stats.Sdk)}\n" +
+            $"覆盖旧帧 {stats.Replaced}    采集失败 {stats.CaptureFailures}    输入过期 {stats.Expired}\n" +
+            $"恢复尝试 {stats.Attempts}    成功 {stats.Recovered}    保存回放 {stats.Saved}    保存失败 {stats.SaveErrors}";
+
+        static string Rate(double? value) => value?.ToString("F1") ?? "—";
+        static string Delay(int? value) => value switch { null => "—", > 1000 => ">1 秒", _ => $"{value} ms" };
     }
 
     private void RenderSelectedSession()

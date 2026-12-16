@@ -5,11 +5,17 @@ namespace Ninja3Worker;
 internal sealed class CharacterNinjutsu : IDisposable
 {
     private enum Ninja { Unknown, Weili, Hayabusa, Pepper, Blood }
-    private readonly Dictionary<Ninja, Mat[]> primary;
+    private const int Block = 2;
+    private sealed class Primary(Mat[] icons)
+    {
+        internal readonly Mat[] Icons = icons;
+        internal readonly TemplatePreview[] Previews = [.. icons.Select(icon => new TemplatePreview(icon, Block))];
+    }
+    private readonly Dictionary<Ninja, Primary> primary;
     private readonly Mat[] sword, upper, first, second;
     private readonly double upperReadyBrightness;
     private readonly BloodShadowLayout layout;
-    private readonly Mat gray = new(), small = new(), scores = new();
+    private readonly Mat gray = new(), small = new(), scores = new(), preview = new();
     private Ninja ninja;
     private int taps, scanSlot;
     private long nextAction, unchargedSince, nextIdentification, bloodCastAt;
@@ -19,23 +25,24 @@ internal sealed class CharacterNinjutsu : IDisposable
     private (ScreenPoint First, ScreenPoint Second)? pair;
     internal bool LowerPrimary => ninja == Ninja.Pepper;
     internal bool HasInput => press is not null || taps > 0;
+    internal bool HasPendingPress => press is { IsCompleted: false };
     internal bool AwaitingBloodBranch(long now) =>
         ninja == Ninja.Blood && (taps > 0 || bloodPrimaryPress) && bloodCastAt > 0 &&
         now - bloodCastAt <= Qpc.Milliseconds(11_000);
 
     internal bool UsesHudFollowUp => ninja is Ninja.Unknown or Ninja.Hayabusa;
 
-    internal bool IsPepper(Mat rgba, ScreenPoint point) => Identify(rgba, point, .85, 8) == Ninja.Pepper;
+    internal bool IsPepper(Mat rgba, ScreenPoint point) => Identify(rgba, point, .85, 8, onlyPepper: true) == Ninja.Pepper;
 
     public CharacterNinjutsu(string assets, BloodShadowLayout layout)
     {
         this.layout = layout;
         primary = new()
         {
-            [Ninja.Weili] = Load("weili", scales: true),
-            [Ninja.Hayabusa] = Load("hayabusa", scales: true),
-            [Ninja.Pepper] = Load("pepper", scales: true),
-            [Ninja.Blood] = Load("blood", scales: true)
+            [Ninja.Weili] = new(Load("weili", scales: true)),
+            [Ninja.Hayabusa] = new(Load("hayabusa", scales: true)),
+            [Ninja.Pepper] = new(Load("pepper", scales: true)),
+            [Ninja.Blood] = new(Load("blood", scales: true))
         };
         sword = Load("weili-sword");
         upper = Load("pepper-upper");
@@ -84,28 +91,50 @@ internal sealed class CharacterNinjutsu : IDisposable
             var area = Around(slot, 36);
             using var patch = new Mat(rgba, area);
             Cv2.CvtColor(patch, gray, ColorConversionCodes.RGBA2GRAY);
-            if (Best(gray, primary[Ninja.Blood], out var match) < threshold) return null;
-            var center = new ScreenPoint(area.X + match.X, area.Y + match.Y);
-            return Math.Abs(center.X - slot.X) <= tolerance && Math.Abs(center.Y - slot.Y) <= tolerance
+            TemplatePreview.Prepare(gray, preview, Block);
+            return MatchPrimary(primary[Ninja.Blood], slot, area, threshold, tolerance, out var center) >= threshold
                 ? center : null;
         }
     }
 
-    private Ninja Identify(Mat rgba, ScreenPoint point, double best, int tolerance)
+    private Ninja Identify(Mat rgba, ScreenPoint point, double best, int tolerance, bool onlyPepper = false)
     {
         var box = Around(point, 44);
         using var area = new Mat(rgba, box);
         Cv2.CvtColor(area, gray, ColorConversionCodes.RGBA2GRAY);
+        TemplatePreview.Prepare(gray, preview, Block);
+        double pepper = onlyPepper ? MatchPrimary(primary[Ninja.Pepper], point, box, best, tolerance, out _) : 0;
+        if (onlyPepper && pepper <= best) return Ninja.Unknown;
         Ninja detected = Ninja.Unknown;
         foreach (var (character, icons) in primary)
         {
-            double score = Best(gray, icons, out var center);
-            if (score <= best || Math.Abs(point.X - box.X - center.X) > tolerance ||
-                Math.Abs(point.Y - box.Y - center.Y) > tolerance) continue;
+            double score = onlyPepper && character == Ninja.Pepper ? pepper :
+                MatchPrimary(icons, point, box, best, tolerance, out _);
+            if (score <= best) continue;
             detected = character;
             best = score;
         }
         return detected;
+    }
+
+    // Only a peak close to the gauge can be accepted. A plausible icon must
+    // still win across *all* scales and positions, including off-center peaks.
+    private double MatchPrimary(Primary group, ScreenPoint point, Rect box, double threshold, int tolerance,
+        out ScreenPoint center)
+    {
+        for (int i = 0; i < group.Icons.Length; i++)
+        {
+            Mat icon = group.Icons[i];
+            if (icon.Width > box.Width || icon.Height > box.Height) continue;
+            var region = new Rect(point.X - box.X - icon.Width / 2 - tolerance, point.Y - box.Y - icon.Height / 2 - tolerance,
+                icon.Width + 2 * tolerance, icon.Height + 2 * tolerance).Intersect(new(0, 0, box.Width, box.Height));
+            if (!group.Previews[i].MayMatch(preview, region, scores, threshold)) continue;
+            double best = Best(gray, group.Icons, out var winner);
+            center = new(box.X + winner.X, box.Y + winner.Y);
+            return Math.Abs(point.X - center.X) <= tolerance && Math.Abs(point.Y - center.Y) <= tolerance ? best : 0;
+        }
+        center = default;
+        return 0;
     }
 
     // A true result reserves only the ninjutsu button. Weapons, links and cards still run this frame.
@@ -228,9 +257,8 @@ internal sealed class CharacterNinjutsu : IDisposable
             var bounds = Around(p, 40);
             using var area = new Mat(rgba, bounds);
             Cv2.CvtColor(area, gray, ColorConversionCodes.RGBA2GRAY);
-            if (Best(gray, icons, out var found) < .85) return null;
-            var center = new ScreenPoint(bounds.X + found.X, bounds.Y + found.Y);
-            return Math.Abs(p.X - center.X) <= 15 && Math.Abs(p.Y - center.Y) <= 15 ? center : null;
+            TemplatePreview.Prepare(gray, preview, Block);
+            return MatchPrimary(icons, p, bounds, .85, 15, out var center) >= .85 ? center : null;
         }
     }
 
@@ -340,8 +368,10 @@ internal sealed class CharacterNinjutsu : IDisposable
 
     public void Dispose()
     {
-        foreach (var icon in primary.Values.SelectMany(items => items).Concat(sword).Concat(upper).Concat(first).Concat(second))
+        foreach (var projection in primary.Values.SelectMany(group => group.Previews)) projection.Dispose();
+        foreach (var icon in primary.Values.SelectMany(group => group.Icons).Concat(sword).Concat(upper).Concat(first).Concat(second))
             icon.Dispose();
+        preview.Dispose();
         gray.Dispose();
         small.Dispose();
         scores.Dispose();

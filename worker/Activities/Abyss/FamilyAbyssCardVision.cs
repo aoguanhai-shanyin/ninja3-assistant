@@ -20,9 +20,42 @@ internal sealed class FamilyAbyssCardVision : IDisposable
 
     private static readonly View Unknown = new(PageKind.Unknown, [], []);
     private static readonly int[] Centers = [120, 329, 537, 745, 954, 1162];
-    private readonly List<(Kind Kind, Mat Image)> icons = [];
+    private const int IconWidth = 16, IconHeight = 12, SearchWidth = 18, SearchHeight = 14;
+    private const double IconThreshold = .88;
+    private readonly List<Icon> icons = [];
     private readonly Dictionary<string, Mat> buttons = [];
     private readonly Mat gray = new(), iconSearch = new(), small = new(), scores = new();
+    private readonly PixelCache<(Kind Special, ulong Hash)> artworkCache = new(12);
+    private readonly PixelCache<DetailAction> autoCache = new(2), detailCache = new(2);
+
+    // Keep complete grayscale crops for one panel and the two possible button
+    // labels. A moving card can reuse its artwork but never its position or grade.
+    private sealed class PixelCache<T>(int capacity) where T : struct
+    {
+        private readonly (byte[] Pixels, T Result)[] entries = new (byte[], T)[capacity];
+        private int next;
+
+        public bool TryGet(ReadOnlySpan<byte> pixels, out T value)
+        {
+            foreach (var entry in entries)
+                if (pixels.SequenceEqual(entry.Pixels))
+                {
+                    value = entry.Result;
+                    return true;
+                }
+            value = default;
+            return false;
+        }
+
+        public void Add(ReadOnlySpan<byte> pixels, T value)
+        {
+            ref var entry = ref entries[next];
+            entry.Pixels ??= new byte[pixels.Length];
+            pixels.CopyTo(entry.Pixels);
+            entry.Result = value;
+            next = (next + 1) % entries.Length;
+        }
+    }
 
     public FamilyAbyssCardVision(string assets)
     {
@@ -40,7 +73,7 @@ internal sealed class FamilyAbyssCardVision : IDisposable
                 {
                     // Purple group variants can cover the upper right of the icon with a 群 badge.
                     using var artwork = new Mat(icon, new Rect(0, 16, 64, 48));
-                    icons.Add((kind, artwork.Resize(new Size(16, 12), interpolation: InterpolationFlags.Area)));
+                    icons.Add(new(kind, artwork.Resize(new Size(IconWidth, IconHeight), interpolation: InterpolationFlags.Area)));
                 }
             }
         }
@@ -120,16 +153,23 @@ internal sealed class FamilyAbyssCardVision : IDisposable
         return new(PageKind.Panel, slots, inventory.ToArray(), Auto: Button(bgra, "auto", new(1090, 351, 117, 40)));
     }
 
-    private unsafe Card ReadCard(Mat image, int x, int y, Grade grade)
+    private Card ReadCard(Mat image, int x, int y, Grade grade)
     {
         using var search = new Mat(image, new Rect(x - 36, y - 36, 72, 72));
         Cv2.CvtColor(search, gray, ColorConversionCodes.BGRA2GRAY);
+        var crop = gray.AsSpan<byte>();
+        if (artworkCache.TryGet(crop, out var known))
+            return new(x, grade, known.Special, known.Hash);
         using var artwork = new Mat(gray, new Rect(0, 16, 72, 56));
-        Cv2.Resize(artwork, iconSearch, new Size(18, 14), interpolation: InterpolationFlags.Area);
+        Cv2.Resize(artwork, iconSearch, new Size(SearchWidth, SearchHeight), interpolation: InterpolationFlags.Area);
         Kind special = Kind.Ordinary;
-        double best = .88;
+        double best = IconThreshold;
+        var pixels = iconSearch.AsSpan<byte>();
+        Span<float> searchValues = stackalloc float[SearchWidth * SearchHeight];
+        for (int i = 0; i < pixels.Length; i++) searchValues[i] = pixels[i];
         foreach (var icon in icons)
         {
+            if (!icon.MayMatch(searchValues)) continue;
             double score = Match(iconSearch, icon.Image);
             if (score > best) { best = score; special = icon.Kind; }
         }
@@ -137,24 +177,69 @@ internal sealed class FamilyAbyssCardVision : IDisposable
         Cv2.Resize(center, small, new Size(8, 8), interpolation: InterpolationFlags.Area);
         double mean = Cv2.Mean(small).Val0;
         ulong hash = 0;
-        for (int row = 0; row < 8; row++)
-        {
-            var pixels = new ReadOnlySpan<byte>((void*)small.Ptr(row), 8);
-            for (int col = 0; col < 8; col++)
-                hash = (hash << 1) | (pixels[col] >= mean ? 1UL : 0UL);
-        }
+        foreach (byte pixel in small.AsSpan<byte>())
+            hash = (hash << 1) | (pixel >= mean ? 1UL : 0UL);
+        artworkCache.Add(crop, (special, hash));
         return new(x, grade, special, hash);
+    }
+
+    // Each 18x14 strip has just nine possible alignments with a 16x12 icon.
+    // Reject clear negatives by normalized correlation before paying for a
+    // full OpenCV match. Keep OpenCV's original threshold and tie-breaking
+    // for potential hits, including all low-contrast and ambiguous patches.
+    private sealed class Icon(Kind kind, Mat image)
+    {
+        public Kind Kind => kind;
+        public Mat Image => image;
+        private const int Count = IconWidth * IconHeight;
+        private readonly float[] pixels = Array.ConvertAll(image.AsSpan<byte>().ToArray(), b => (float)b);
+        private readonly double mean = Cv2.Mean(image).Val0;
+        private readonly double squares = Cv2.Norm(image, NormTypes.L2SQR);
+
+        public bool MayMatch(ReadOnlySpan<float> search)
+        {
+            const double minEnergy = Count * 4; // Fall back below two gray levels of standard deviation.
+            const double minimum = IconThreshold - .08; // Allow for OpenCV's floating-point roundoff.
+            double iconEnergy = squares - Count * mean * mean;
+            if (iconEnergy < minEnergy || IconWidth % Vector<float>.Count != 0) return true;
+            for (int top = 0; top <= SearchHeight - IconHeight; top++)
+            for (int left = 0; left <= SearchWidth - IconWidth; left++)
+            {
+                // Even 192 * 255² fits exactly in a single-precision significand.
+                Vector<float> dot = default, sum = default, square = default;
+                for (int row = 0; row < IconHeight; row++)
+                {
+                    var patch = search.Slice((top + row) * SearchWidth + left, IconWidth);
+                    for (int x = 0; x < IconWidth; x += Vector<float>.Count)
+                    {
+                        var p = new Vector<float>(patch[x..]);
+                        dot += p * new Vector<float>(pixels, row * IconWidth + x);
+                        sum += p;
+                        square += p * p;
+                    }
+                }
+                double total = Vector.Sum(sum);
+                double energy = Vector.Sum(square) - total * total / Count;
+                if (energy < minEnergy || Vector.Sum(dot) - total * mean >= minimum * Math.Sqrt(energy * iconEnergy))
+                    return true;
+            }
+            return false;
+        }
     }
 
     private DetailAction Button(Mat bgra, string prefix, Rect glyph)
     {
         using var search = new Mat(bgra, new Rect(glyph.X - 2, glyph.Y - 2, glyph.Width + 4, glyph.Height + 4));
         Cv2.CvtColor(search, gray, ColorConversionCodes.BGRA2GRAY);
+        var cache = prefix == "auto" ? autoCache : detailCache;
+        var pixels = gray.AsSpan<byte>();
+        if (cache.TryGet(pixels, out var action)) return action;
         if (buttons.TryGetValue(prefix + "-equip", out var equip) && equip.Size() == glyph.Size && Match(gray, equip) > .90)
-            return DetailAction.Equip;
-        if (buttons.TryGetValue(prefix + "-remove", out var remove) && remove.Size() == glyph.Size && Match(gray, remove) > .90)
-            return DetailAction.Remove;
-        return DetailAction.None;
+            action = DetailAction.Equip;
+        else if (buttons.TryGetValue(prefix + "-remove", out var remove) && remove.Size() == glyph.Size && Match(gray, remove) > .90)
+            action = DetailAction.Remove;
+        cache.Add(pixels, action);
+        return action;
     }
 
     private double Match(Mat image, Mat template)

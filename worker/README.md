@@ -20,6 +20,31 @@ Worker 从 MuMu 的已安装应用中识别 `com.pandadastudio.ninjamustdie3` �
 
 离线回放用 `--repository <目录>` 指定包含 `tests/fixtures/` 的根目录，识别资源仍由 `--assets` 指定。截图、账号相关样例和录制日志只在本地留存，清理 `data/` 不会移除这些回放输入。
 
+## 采集调度与恢复
+
+托盘宿主根据实际运行、未暂停的新版日常 Worker 分配错开的采集时段。单实例使用原配置。多开时，普通工作帧率上限为 `max(1, floor(60 / (活跃实例数 + 战斗实例数)))`，只降低高于上限的工作帧率。地区监听、战斗和短时间的即时响应沿用各自的帧率。退出或暂停后会重新分配。旧 Worker 仍能上报基础指标。
+
+`metrics.live` 是最近两次采样之间的采集、识别频率及进程资源用量，首次 CPU 样本为空。原有顶层频率和耗时分位数仍按全程计算。采集、排队、识别、决策、SDK 调用是不同的采样分布，不能直接相加得到总耗时。即时输入延迟用 `touch.immediateLatency`，定时计划的迟到量用 `touch.scheduledLateness`。未采到的耗时显示为横线。
+
+邮箱和雪落菜单在按下确认后短暂提高帧率，仅在同代次的两个新帧都确认预期页面后提前继续。领取、支付、战斗和结算仍需各自的确认条件。导航长时间未知时刷新证据，只对已重新确认的安全返回控件做有限重试。超时将未完成任务交回调度器。原有任务进度文件及保存规则保持不变。
+
+日常任务遇到截图失败会立即撤销触控并丢弃旧帧。中断超过 250 毫秒后，脚本逐步降低重试频率，超过两秒后每秒重试一次。此时需要重新核对游戏显示屏，并在同一次运行中连续取得两帧有效画面才恢复操作。连续失败达到 60 秒会报告原因并停止输入，诊断工具保留原有 8 秒期限。此过程不重开模拟器，也不重新执行整组任务。
+
+## 离线异常回放
+
+正式日常 Worker 在 `%LOCALAPPDATA%\Ninja3Assistant\incidents\<实例编号>-<目录摘要>\` 中按实例保存 `.n3case`。这是 ZIP 文件，包含 `case.json`、触发帧，以及可用的前后帧。记录中含有最近的状态、实际按下坐标、帧序号、策略版本和性能指标。模板查询保留最后 16 项的阈值及命中坐标，只在获得实际相关系数时记录分数。采集缓冲区被复用前复制少量样本，编码和落盘在后台执行。每个实例同时最多写入一份，常规异常在 30 秒内最多记录一次。每个实例保留最新的 10 份且总计不超过 64 MiB，需长期保存的用例请另存。
+
+在仓库根目录用新 Worker 运行以下命令。用运行记录里的实际路径选择要复查的文件。
+
+```powershell
+$worker = '.\dist\Ninja3Assistant\worker\Ninja3Worker.exe'
+$case = Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\Ninja3Assistant\incidents" -Filter '*.n3case' -Recurse -File |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+& $worker --mode incident-replay --case $case.FullName
+```
+
+回放只识别图片，不连接模拟器，不发出输入。根据任务选择通用导航、邮件、商店、家族首领、地区首领、悬赏、雪落单人或多人识别。它会对比场景和候选位置，结果变化、图片哈希不符或无法建立识别基准时返回非零退出码。默认基准由保存时的识别器生成，可能包含原有误判。已核实触发帧是首领门时，可追加 `--expect Portal` 单独断言该帧的新场景，其余帧仍对照原基准。完整活动流程、输入时序和真实游戏效果另行验证。
+
 ## 独立更新 C# 活动策略
 
 每个活动标识可以安装一个 DLL。同一实现支持多个标识时也可分别发布，例如普通悬赏 `bounty`、S 级 `bounty_s` 和受邀悬赏 `bounty-invite`。构建工具的帮助列出完整标识，`SOURCES` 表列出每个 DLL 包含的 C# 文件相对于 `worker/` 的路径。源码分组见[目录规范](../docs/DIRECTORY_LAYOUT.md)。
@@ -31,9 +56,13 @@ python -m tools.build.build_activity mail --install
 python -m tools.build.build_activity --all
 ```
 
-默认目标是 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。使用 `--worker <exe>` 可针对候选包编译，`--dotnet <exe>` 可指定 .NET 11 SDK。已校验的 DLL 默认写入 `build/activities/<id>.dll`。针对不同 Worker 构建时，可用 `--output-dir <目录>` 分开保存。Windows 核心验证使用 `build/core-activities/`。`--install` 原子替换当前用户的 `%LOCALAPPDATA%/Ninja3Assistant/activities/<id>.dll`，该用户运行的所有实例都可以读取它。DLL 以 Worker 的权限执行，应使用自己构建或信任的代码。
+默认目标是 `dist/Ninja3Assistant/worker/Ninja3Worker.exe`。使用 `--worker <exe>` 可针对候选包编译，`--dotnet <exe>` 可指定 .NET 11 SDK。已校验的 DLL 默认写入 `build/activities/<id>.dll`。针对不同 Worker 构建时，可用 `--output-dir <目录>` 分开保存。Windows 核心验证使用 `build/core-activities/<Worker MVID>/`。DLL 以 Worker 的权限执行，应使用自己构建或信任的代码。
 
-Worker 在每次创建活动时检查对应文件，校验活动标识、宿主程序集的 ModuleVersionId、依赖及 `Create` 工厂签名，再切换到新版本。已开始的战斗、停驻待恢复的任务和已提交的输入计划继续由原活动处理。独立战斗模式在下一次启动该模式时加载。坏文件或不兼容的版本会在状态日志中报告，当前进程沿用最近成功加载的版本；新进程可以使用内置版本。删除覆盖文件可在下一次创建任务时恢复内置版本。策略开始执行后的业务异常仍由任务原有重试逻辑处理。
+新版 `--mode activity-abi` 会报告 `activity-layout` 为 `mvid-v1`。`--install` 按宿主程序集的 ModuleVersionId 将文件原子替换到 `%LOCALAPPDATA%/Ninja3Assistant/activities/<MVID>/<id>.dll`。同一用户的同一构建共享覆盖，上一份可用策略保存在对应的 `previous/` 目录。旧 Worker 仍用平铺目录。新 Worker 未指定版本时也可加载兼容的平铺 DLL。
+
+新建活动时会检查活动标识、宿主版本、依赖以及 `Create` 工厂签名。已开战和停驻的活动继续用原对象。若新版覆盖损坏，运行中的进程继续使用已加载的可用版本，冷启动时尝试上一份兼容覆盖，再回到内置版本。业务错误依旧通过活动调度重试。
+
+用 `python -m tools.build.build_activity mail --versions` 查看冷启动选择及哈希，或用 `--all --versions` 列出全部活动。将单活动命令的 `--versions` 替换为 `--rollback` 可校验并切回前一份覆盖，换成 `--builtin` 可指定内置版本并屏蔽旧平铺文件。隔离验证请使用 `--activity-directory <临时目录>`。
 
 调度、帧、触控、识别模型与跨程序集的进度类型由 Worker 提供，活动可替换自己的 C# 流程和包内辅助代码。新增活动时，在 [Activities/Activities.cs](Activities/Activities.cs) 注册标识和强类型 `Create` 工厂，将实现路径加入构建工具的 `SOURCES`，调度入口通过注册的工厂创建实例。`--all` 会比对两侧标识，并逐一编译和绑定。
 

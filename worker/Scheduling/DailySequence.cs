@@ -12,6 +12,13 @@ internal interface IActivityCheckpoint
     void Resume();
 }
 
+// Only an activity with its own positive screen evidence can reclaim a run in place.
+internal interface IInvitationResume : IFramePolicy
+{
+    bool RecognizesOwnScene { get; }
+    void ResumeAfterInvitation(long elapsed);
+}
+
 // Policies that settle and restart in one decision observe dispatch pressure before
 // opening another round. The policy still owns the safe exit and homepage check.
 internal interface IDeferredActivityHandoff : IActivityCheckpoint
@@ -92,14 +99,20 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     private bool reportedWait;
     private bool hasSeenTaskMenu;
     private bool invitationOverlay;
+    private (Work Work, long Since)? interruptedForInvite;
+    private FrameStamp? interruptedScene;
     private bool waitingForWork;
     private bool reportedDayComplete;
 
     public bool Empty => entries.Count == 0 && resumeFamilyBossInvitation is null && resumeInvitation is null;
     public int CaptureRate => active?.Policy.CaptureRate ?? FrameLoop.MenuRate;
-    public CaptureContext CaptureMode => invitationOverlay || active is null && navigation?.HasIncomingInvitation == true
+    public CaptureContext CaptureMode => invitationOverlay || active is null &&
+        (navigation?.HasIncomingInvitation == true || navigation?.ObservingReturn == true)
         ? CaptureContext.Responsive : active?.Policy.CaptureMode ?? CaptureContext.Work;
     public Task Completion => completion.Task;
+    internal (string? Label, object? Policy, string? Hint) DiagnosticContext =>
+        (current?.Label ?? navigating?.Label ?? equipping?.Label, active?.Policy,
+            active is null && (navigating is not null || equipping is not null) ? navigation?.EntryDiagnostic : null);
     internal bool KeepPreparedSquad => current is { Squad: > 0 } work && navigation?.NeedsSquad(work.Squad) == false;
     internal bool CanAcceptFamilyBossInvitation => resumeFamilyBossInvitation is not null && preparing is null && finishing is null &&
         (active?.Policy.CanReceiveBountyInvite == true || active is null && (hasSeenTaskMenu || waitingForWork));
@@ -131,6 +144,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     public void WaitForLogin()
     {
         navigating = null;
+        navigation?.ResetReturn();
         hasSeenTaskMenu = false;
         StopEquipping();
     }
@@ -162,12 +176,16 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
         invitationOverlay = false;
+        interruptedScene = null;
         if (active is not { } entry)
         {
             if (waitingForWork)
                 navigation?.RecognizeIdleInvitation(stamp, pixels);
             else if (preparing is null && finishing is null)
+            {
                 navigation?.Recognize(stamp, pixels);
+                if (navigation?.HasIncomingInvitation != true) CheckInterruptedScene(stamp, pixels);
+            }
             return;
         }
         if (activityError is not null)
@@ -185,8 +203,19 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             if (checkInvite && entry.Policy is IBountyActivity { HasExpandedInvitation: true } &&
                 navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss, confirmedButtons: true) == true)
                 invitationOverlay = true;
+            else if (checkInvite && entry.Policy is IBountyActivity { CanRecheckInterruptedScene: true })
+                CheckInterruptedScene(stamp, pixels);
         }
         catch (Exception error) { activityError = error; }
+    }
+
+    private void CheckInterruptedScene(FrameStamp stamp, ReadOnlySpan<byte> pixels)
+    {
+        // Let the accepted popup and its background clear before checking for the original run.
+        if (interruptedForInvite is not { } paused || stamp.CapturedAt - paused.Since < Qpc.Milliseconds(1500) ||
+            paused.Work.Parked?.Policy is not IInvitationResume policy) return;
+        policy.Recognize(stamp, pixels);
+        if (policy.RecognizesOwnScene) interruptedScene = stamp;
     }
 
     public void Decide(FrameStamp stamp, TouchLoop touch)
@@ -194,6 +223,23 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         DateTimeOffset wall = clock?.Invoke() ?? DateTimeOffset.UtcNow;
         long now = Qpc.Now;
         DateOnly today = DailyProgress.GameDay(wall);
+        if (day == today && interruptedScene == stamp && interruptedForInvite is { } paused &&
+            paused.Work.Parked is { Policy: IInvitationResume } original)
+        {
+            if (!touch.ChangeScene(stamp)) return;
+            // Discard an unconfirmed guest without saving any bounty progress. The original
+            // policy will decide on the next frame under the new input generation.
+            string reason = active is null ? "" : $"{current!.Label}未确认入队，";
+            active?.Resources.Dispose();
+            navigating = null;
+            navigation?.ResetReturn();
+            StopEquipping();
+            current = paused.Work;
+            current.Interrupted = false;
+            ResumeParked(current, original);
+            status($"{reason}已识别{current.Label}画面，继续原任务。");
+            return;
+        }
         if (active is { } entry)
         {
             // Let a fight or a purchase settle. Discard yesterday's policy at the first safe menu.
@@ -358,6 +404,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     item.LastAttemptDay = null;
                 }
                 navigating = null;
+                interruptedForInvite = null;
                 StopEquipping();
                 idleSquadRetryAt = 0;
                 waitingForWork = false;
@@ -422,7 +469,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         bool needsSquad = navigation?.NeedsSquad(next.Squad) == true;
         var entryDestination = needsSquad ? TaskMenuDestination.Home : destination;
         if (navigation?.PreparingSquad != true &&
-            navigation?.ReturnToHome(stamp, touch, entryDestination) == true)
+            navigation?.ReturnToHome(stamp, touch, entryDestination, status) == true)
         {
             hasSeenTaskMenu |= navigation.AtTaskMenu;
             if (!hasSeenTaskMenu) return;
@@ -435,7 +482,9 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             else if (stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(40_000))
             {
                 next.LastRun = ++sequence;
-                Retry(next, new TimeoutException($"等待任务入口超时（目标={entryDestination}，{navigation.EntryDiagnostic}，返回={navigation.ReturnDiagnostic}）。"));
+                Retry(next, new TimeoutException($"等待任务入口超时（目标={entryDestination}，{navigation.EntryDiagnostic}，返回={navigation.ReturnDiagnostic}）。"),
+                    navigationFailure: true);
+                navigation.ResetReturn();
                 navigating = null;
             }
             else if (navigation.AwaitingKnownPage && !reportedWait && stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(3000))
@@ -443,6 +492,9 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 status($"正在等待可识别的任务入口，尚未开始{next.Label}。");
                 reportedWait = true;
             }
+            else if (reportedWait && stamp.CapturedAt - navigationWait >= Qpc.Milliseconds(8_000) &&
+                navigation.RefreshUnknownPage())
+                status($"自动恢复 · 任务导航 · {next.Label}入口暂未识别，已清除旧标题并等待新画面。");
             return;
         }
         navigating = null;
@@ -468,13 +520,22 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         next.Interrupted = false;
         current = next;
         if (next.Parked is { } parked)
-        {
-            next.Parked = null;
-            active = parked;
-            if (parked.Policy is IActivityCheckpoint { Parked: true } checkpoint) checkpoint.Resume();
-        }
+            ResumeParked(next, parked);
         else
             preparing = Task.Run<Entry?>(next.Start);
+
+        void ResumeParked(Work work, Entry parked)
+        {
+            work.Parked = null;
+            active = parked;
+            if (interruptedForInvite is { } interruption && interruption.Work == work &&
+                parked.Policy is IInvitationResume policy)
+            {
+                interruptedForInvite = null;
+                policy.ResumeAfterInvitation(now - interruption.Since);
+            }
+            else if (parked.Policy is IActivityCheckpoint { Parked: true } checkpoint) checkpoint.Resume();
+        }
 
         bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) &&
             (!item.AfterOtherTasks || !entries.Any(other => other != item &&
@@ -498,7 +559,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 navigation.NeedsSquad(invitationSquad) && now >= idleSquadRetryAt)
             {
                 waitingForWork = false;
-                if (navigation.PreparingSquad || !navigation.ReturnToHome(stamp, touch))
+                if (navigation.PreparingSquad || !navigation.ReturnToHome(stamp, touch, status: status))
                 {
                     try { navigation.PrepareSquad(stamp, touch, invitationSquad, "待接悬赏邀请", status); }
                     catch (Exception error)
@@ -511,7 +572,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 return;
             }
             if (!waitingForWork)
-                waitingForWork = !stayOnline || navigation?.ReturnToHome(stamp, touch) != true;
+                waitingForWork = !stayOnline || navigation?.ReturnToHome(stamp, touch, status: status) != true;
         }
 
         bool HandleInvitation()
@@ -528,13 +589,14 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     {
                         current!.Parked = active;
                         current.Interrupted = true;
+                        if (active.Policy is IInvitationResume) interruptedForInvite = (current, now);
                     }
                     else
                         active.Resources.Dispose();
                     active = null;
                 }
                 string source = invite.Source == BountySocialGoal.Friend ? "好友" : "族员";
-                status($"已同意{source}的{invite.Grade}级悬赏邀请，正在等待进入队伍。");
+                status($"已同意{source}的{invite.Grade}级悬赏邀请，等待核实队伍和等级。");
                 current = new Work($"{invite.Grade}级悬赏邀请", () => resumeInvitation(invite.Grade), extras: false,
                     eligible: null, recheckAt: null, checkDailyBeforeOpening: false, squad: invitationSquad);
                 preparing = Task.Run<Entry?>(current.Start);
@@ -549,7 +611,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         navigation?.CancelSquadPreparation();
     }
 
-    private void Retry(Work item, Exception error)
+    private void Retry(Work item, Exception error, bool navigationFailure = false)
     {
         if (!entries.Contains(item))
         {
@@ -562,7 +624,8 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         item.LastAttemptDay = null;
         item.RetryAt = Qpc.Now + (retryDelay ?? Qpc.Milliseconds(item.Label == "家族首领"
             ? (int)FamilyBoss.RetryInterval.TotalMilliseconds : 15_000));
-        status($"{item.Label} · {error.Message} · 保留进度，稍后重试");
+        string prefix = navigationFailure ? "恢复失败 · 任务导航 · " : "";
+        status($"{prefix}{item.Label} · {error.Message} · 保留进度，稍后重试");
     }
 
     private static (Exception? Error, DateTimeOffset? RecheckAt) Finish(Entry entry)

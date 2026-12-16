@@ -1,27 +1,23 @@
+using OpenCvSharp;
+
 namespace Ninja3Worker;
 
 internal readonly record struct WarmSnowBattleControls(bool OnRope, ScreenPoint Left, ScreenPoint Right,
     ScreenPoint SchoolButton, bool BelowRope = false, bool SchoolReady = false, bool SchoolCooling = false,
-    ScreenPoint? FlightReady = null, bool FlightDark = false, bool Guanri = false, bool FreeFlight = false)
+    ScreenPoint? FlightReady = null, bool FlightDark = false, bool Guanri = false, bool FreeFlight = false,
+    bool ReversedRopeButtons = false)
 {
-    public static WarmSnowBattleControls? ReadMultiplayer(GameScreenReader reader, OpenCvSharp.Mat rgba)
-    {
-        // A multiplayer school icon may be covered or use a different cosmetic.
-        // The caller already identified the multiplayer HUD; still require both motion controls.
-        if (Read(reader, rgba) is { } full) return full;
-        if (reader.Match("warm-snow/motion-down") is { } down)
-        {
-            var up = reader.Match("warm-snow/motion-up");
-            var right = up ?? reader.Match("warm-snow/motion-jump");
-            if (right is { } r) return new(true, down, r, default, up.HasValue);
-        }
-        if (reader.Match("warm-snow/motion-slide") is { } slide &&
-            reader.Match("warm-snow/motion-jump") is { } jump)
-            return new(false, slide, jump, default);
-        return null;
-    }
+    internal ScreenPoint DownButton => ReversedRopeButtons ? Right : Left;
+    internal ScreenPoint UpButton => ReversedRopeButtons ? Left : Right;
 
-    public static WarmSnowBattleControls? Read(GameScreenReader reader, OpenCvSharp.Mat rgba)
+    // The caller has already identified the multiplayer HUD, where the school icon may be covered.
+    public static WarmSnowBattleControls? ReadMultiplayer(GameScreenReader reader, Mat rgba) =>
+        Read(reader, rgba, requireSchool: false);
+
+    public static WarmSnowBattleControls? Read(GameScreenReader reader, Mat rgba) =>
+        Read(reader, rgba, requireSchool: true);
+
+    private static WarmSnowBattleControls? Read(GameScreenReader reader, Mat rgba, bool requireSchool)
     {
         // Require the event-specific school icon plus a matched pair of
         // movement icons. Either half can disappear during transitions.
@@ -46,7 +42,7 @@ internal readonly record struct WarmSnowBattleControls(bool OnRope, ScreenPoint 
                     p.Item0 >= 125 && p.Item0 - p.Item2 >= 45, step: 2) >= .075 ? new(308, 535) : null;
             flightDark = flight is null;
         }
-        if (schoolIcon is null && flight is null && !flightDark) return null;
+        if (requireSchool && schoolIcon is null && flight is null && !flightDark) return null;
         var school = schoolIcon.GetValueOrDefault();
         if (reader.Match("warm-snow/motion-down") is { } down)
         {
@@ -58,6 +54,12 @@ internal readonly record struct WarmSnowBattleControls(bool OnRope, ScreenPoint 
         }
         if (reader.Match("warm-snow/motion-slide") is { } slide &&
             reader.Match("warm-snow/motion-jump") is { } jump) return new(false, slide, jump, school, SchoolReady: schoolReady, SchoolCooling: schoolCooling, FlightReady: flight, FlightDark: flightDark, Guanri: guanri, FreeFlight: freeFlight);
+        // In the shadow phase the runner is above the rope with up on the left and down
+        // on the right. An isolated up arrow cannot distinguish this from a normal lower lane.
+        if (reader.Match("warm-snow/left-up") is { } leftUp &&
+            reader.Match("warm-snow/right-down") is { } rightDown)
+            return new(true, leftUp, rightDown, school, false, schoolReady, schoolCooling, flight, flightDark,
+                guanri, freeFlight, ReversedRopeButtons: true);
         return null;
     }
 }

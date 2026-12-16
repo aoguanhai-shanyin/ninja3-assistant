@@ -165,14 +165,13 @@ internal sealed class GameScreenReader : IDisposable
     private const string RegionalRoomFailed = "regional-boss/join-room-failed";
     // Bounds of all the join-feedback template search areas below, including the started tail.
     private static readonly Rect RegionalFeedbackArea = new(420, 220, 445, 116);
-    private sealed record Template(Mat Image, Rect Search, double Threshold, double? MaxError, Mat? Mask);
-
-    private readonly Dictionary<string, Template> templates = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ScreenTemplate> templates = new(StringComparer.Ordinal);
+    private readonly ScreenMatcher matcher = new();
+    internal ScreenMatcher PreparedMatcher => matcher;
     private readonly Mat matches = new();
-    private readonly Mat difference = new();
-    private readonly Mat gray = new();
+    private Mat gray => matcher.Gray;
     private readonly WeekendActivityModels? weekendModels;
-    private (FrameStamp Stamp, Mat Upright)? weekendFrame;
+    private FrameStamp? weekendFrame;
     private readonly Mat? regionalFeedbackPrevious, regionalFeedbackUpright, regionalFeedbackGray;
     private bool regionalFeedbackBottomUp, regionalFeedbackIncludesBounty;
     private JoinFeedback regionalFeedbackResult;
@@ -355,8 +354,13 @@ internal sealed class GameScreenReader : IDisposable
                 Add("warm-snow/warning-go", new(642, 434, 235, 73), .90, 30);
                 Add("warm-snow/motion-slide", new(144, 586, 119, 80), .89, 34);
                 Add("warm-snow/motion-jump", new(1045, 572, 99, 105), .89, 34);
-                Add("warm-snow/motion-down", new(143, 583, 97, 95), .89, 34);
-                Add("warm-snow/motion-up", new(1045, 582, 94, 91), .89, 34);
+                Rect ropeLeft = new(143, 583, 97, 95), ropeRight = new(1045, 582, 94, 91);
+                Add("warm-snow/motion-down", ropeLeft, .89, 34);
+                Add("warm-snow/motion-up", ropeRight, .89, 34);
+                // The shadow effect darkens the reversed arrows. Keep an absolute brightness
+                // limit and require a stronger shape match on both sides of this layout.
+                Add("warm-snow/motion-up", ropeLeft, .96, 44, alias: "warm-snow/left-up");
+                Add("warm-snow/motion-down", ropeRight, .96, 44, alias: "warm-snow/right-down");
                 AddFixedExitTemplate("warm-snow/skill-flight-ready", new(272, 495, 76, 80), .93);
                 AddFixedExitTemplate("warm-snow/skill-flight-dark", new(272, 495, 76, 80), .93);
                 AddFixedExitTemplate("warm-snow/guanri-flight", new(278, 494, 62, 35), .92);
@@ -853,13 +857,13 @@ internal sealed class GameScreenReader : IDisposable
         if (pixels.Width == FrameLoop.Width && pixels.Height == FrameLoop.Height &&
             PresetSwitch.IsVisible(pixels, rgba: false))
             return new(frame, GameScene.DefaultPreset);
-        Cv2.CvtColor(pixels, gray, ColorConversionCodes.BGR2GRAY);
+        matcher.Prepare(pixels, rgba: false);
         return ReadBattleObjects(ReadGray(frame, pixels, rgba: false), pixels, rgba: false);
     }
 
     public BountyBoard? ReadBountyBoard(FrameStamp frame, Mat upright, IBountyRankMatcher rank, bool reverse, bool rgba)
     {
-        Cv2.CvtColor(upright, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
+        matcher.Prepare(upright, rgba);
         if (reverse ? Match("board-title") is null :
             !BountyMatches("order-title") && !BountyMatches("order-locked-title"))
             return null;
@@ -952,16 +956,16 @@ internal sealed class GameScreenReader : IDisposable
 
     private bool HasJoinFeedback(string name, Mat source, Point origin)
     {
-        Template template = templates[name];
+        ScreenTemplate template = templates[name];
         Rect area = template.Search;
         area.X -= origin.X;
         area.Y -= origin.Y;
-        return Match(source, template, area) is not null;
+        return matcher.MatchOriginal(source, template, area) is not null;
     }
 
     public IntelligenceScreen ReadIntelligence(FrameStamp frame, Mat upright, IntelligencePortraits portraits, bool rgba)
     {
-        Cv2.CvtColor(upright, gray, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
+        matcher.Prepare(upright, rgba);
         if (lastIntelligence.Phase == IntelligencePhase.Placement &&
             !intelligenceEvidence.Empty() && SamePlacement(upright))
             return lastIntelligence with { Frame = frame };
@@ -1135,15 +1139,15 @@ internal sealed class GameScreenReader : IDisposable
         return ReadBattleObjects(ReadGray(frame, upright, rgba: true), upright, rgba: true);
     }
 
-    internal Mat PrepareUprightGray(Mat upright)
-    {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
-        return gray;
-    }
+    internal Mat PrepareUprightGray(Mat upright) => matcher.Prepare(upright);
+
+    internal GameScreen ReadPreparedUpright(FrameStamp frame, Mat upright) =>
+        PresetSwitch.IsVisible(upright, rgba: true) ? new(frame, GameScene.DefaultPreset) :
+        ReadBattleObjects(ReadGray(frame, upright, rgba: true), upright, rgba: true);
 
     public bool ReadHall(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return IsHall();
     }
 
@@ -1367,14 +1371,16 @@ internal sealed class GameScreenReader : IDisposable
     private static unsafe bool FamilyWelcomeVisible(Mat pixels, bool rgba)
     {
         int channels = pixels.Channels(), red = rgba ? 0 : 2, blue = rgba ? 2 : 0;
+        const int required = 980 * 220 * 9 / 10;
         int dark = 0;
         for (int y = 260; y < 480; y++)
         {
             byte* p = (byte*)pixels.Ptr(y) + 150 * channels;
             for (int x = 150; x < 1130; x++, p += channels)
                 if (Math.Max(Math.Max(p[0], p[1]), p[2]) < 25) dark++;
+            if (dark + (479 - y) * 980 < required) return false;
         }
-        return dark >= .9 * 980 * 220 && GoldLine(210) && GoldLine(505);
+        return GoldLine(210) && GoldLine(505);
 
         bool GoldLine(int top)
         {
@@ -1408,7 +1414,7 @@ internal sealed class GameScreenReader : IDisposable
     internal (WarmSnowDailyPage Page, WarmSnowBattleControls? Controls, WarmSnowRunPage Run) ReadWarmSnowFrame(
         Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool preferCombat, bool explore = false, bool skipRoomRelic = false, bool skipBlankPortal = false, bool? difficultyVerified = null)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         if (preferCombat && WarmSnowBattleControls.Read(this, upright) is { } battle) return (default, battle, default);
         var page = WarmSnowDailyPage.Read(this, upright);
         if (page.Panel != WarmSnowPanel.Unknown) return (page, null, default);
@@ -1419,38 +1425,38 @@ internal sealed class GameScreenReader : IDisposable
     internal (WarmSnowMultiScreen, WarmSnowBattleControls?) ReadWarmSnowMultiplayer(Mat upright,
         bool mayChooseBook = false, bool readFinalBoss = true, bool confirmedFinalBoss = false)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return WarmSnowMultiplayer.Read(this, upright, mayChooseBook, readFinalBoss, confirmedFinalBoss);
     }
 
     internal WarmSnowRunPage ReadWarmSnowRun(Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool explore = false, bool? difficultyVerified = null)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return WarmSnowRunPage.Read(this, upright, relics, kills, preserveEmptyGear, explore, difficultyVerified: difficultyVerified);
     }
 
     internal WarmSnowBattleControls? ReadWarmSnowBattle(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return WarmSnowBattleControls.Read(this, upright);
     }
 
     internal WarmSnowDailyPage ReadWarmSnowDaily(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return WarmSnowDailyPage.Read(this, upright);
     }
 
     internal ScreenPoint? ReadWinterGift(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return Match("daily-cleanup/winter-signin-gift") is not null
             ? Match("daily-cleanup/winter-signin-reward-confirm") : null;
     }
 
     internal bool ReadWinterSignIn(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return TenDaySignInPage.Matches(this, upright, rgba: true);
     }
 
@@ -1499,7 +1505,7 @@ internal sealed class GameScreenReader : IDisposable
         Match("invite-accept-large") is not null ? Match("invite-decline-large") : null;
     public ScreenPoint? DeclineTeamInvitation(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return DeclineTeamInvitation();
     }
     public bool ShowsBountySettlementOrReward() => IsBountySettlement() ||
@@ -1518,7 +1524,7 @@ internal sealed class GameScreenReader : IDisposable
     public ScreenPoint? FindVillageTrialCard() => Match("daily-cleanup/trial-hall-title") is { } title ? new(title.X, 400) : null;
     public LoginPage? ReadLoginPage(FrameStamp frame, Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return LoginPage.Read(frame, this);
     }
     public static unsafe bool MayShowResourceUpdate(Mat bottomUpRgba)
@@ -1540,19 +1546,19 @@ internal sealed class GameScreenReader : IDisposable
 
     public ScreenPoint? ReadRestartUpdate(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return Match("startup-restart-title") is not null && Match("startup-restart-message") is not null
             ? Match("startup-restart-button") : null;
     }
     public ScreenPoint? ReadResourceUpdate(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return Match("startup-update-title") is not null && Match("startup-update-download") is not null
             ? Match("startup-update-confirm") : null;
     }
     public bool ReadLoginHome(Mat upright, bool allowDailyVariant = false)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return IsLoginHome(allowDailyVariant);
     }
     internal bool IsLoginHome(bool allowDailyVariant = false) => Match("intelligence/navigation-home") is not null &&
@@ -1560,12 +1566,12 @@ internal sealed class GameScreenReader : IDisposable
             allowDailyVariant && Match("daily-cleanup/home") is not null);
     public ScreenPoint? ReadFamilyBossDecline(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return Match("invite-family-boss-title") is not null ? DeclineTeamInvitation() : null;
     }
     internal GameScreen? ReadFamilyBossPage(FrameStamp frame, Mat? upright = null)
     {
-        if (upright is not null) Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        if (upright is not null) PrepareUprightGray(upright);
         if (Match("result-confirm") is { } confirm && Match("family-boss/victory") is not null)
             return new(frame, GameScene.Settlement, Back: confirm, ConfirmResult: confirm);
         return Match("family-boss/board-title") is not null
@@ -1579,12 +1585,17 @@ internal sealed class GameScreenReader : IDisposable
 
     public ScreenPoint? ReadAbyssResultContinue(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         return Match("abyss/result-continue");
     }
     internal WorkshopPanel ReadWorkshop(Mat upright)
     {
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
+        return ReadPreparedWorkshop();
+    }
+
+    internal WorkshopPanel ReadPreparedWorkshop()
+    {
         if (Match("workshop/tasks") is not null) return WorkshopPanel.Tasks;
         if (Match("workshop/detail") is not null && Match("workshop/solo") is not null) return WorkshopPanel.Details;
         if (Match("workshop/title") is null) return WorkshopPanel.None;
@@ -1676,7 +1687,7 @@ internal sealed class GameScreenReader : IDisposable
     public GameScreen ReadDailyBounty(FrameStamp frame, Mat upright)
     {
         if (PresetSwitch.IsVisible(upright, rgba: true)) return new(frame, GameScene.DefaultPreset);
-        Cv2.CvtColor(upright, gray, ColorConversionCodes.RGBA2GRAY);
+        PrepareUprightGray(upright);
         if (ReadBountyDefeat(frame) is { } defeat) return defeat;
         if (ReadReward(frame) is { } reward) return reward;
         var page = ReadBountyPage(GameScene.Unknown);
@@ -1794,12 +1805,26 @@ internal sealed class GameScreenReader : IDisposable
 
     internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false)
     {
-        Template template = templates[name];
+        // Only the live recognition thread records the tail of template queries.
+        var trace = RunDiagnostics.FrameMatches;
+        if (trace is null) return MatchCore(name, searchArea, threshold, dimmed);
+        matcher.ClearScore();
+        var point = MatchCore(name, searchArea, threshold, dimmed);
+        trace.Record(name, threshold ?? templates[name].Threshold, matcher.LastScore, point);
+        return point;
+    }
+
+    private ScreenPoint? MatchCore(string name, Rect? searchArea, double? threshold, bool dimmed)
+    {
+        ScreenTemplate template = templates[name];
         Rect area = searchArea ?? template.Search;
         if (weekendModels?.For(name, area) is { } model && weekendFrame is { } frame)
         {
             double minimum = threshold ?? template.Threshold;
-            foreach (var peak in model.Read(frame.Stamp, frame.Upright, rgba: true).Peaks)
+            // Every model candidate is verified against this same grayscale area.
+            // A proven negative saves launching the entire group for a missing menu.
+            if (!model.HasResult(frame) && !matcher.MayMatch(template, area, minimum, dimmed)) return null;
+            foreach (var peak in model.ReadGray(frame, gray).Peaks)
             {
                 if (peak.Kind != name || peak.Bounds.X < area.X || peak.Bounds.Y < area.Y ||
                     peak.Bounds.Right > area.Right || peak.Bounds.Bottom > area.Bottom)
@@ -1810,12 +1835,12 @@ internal sealed class GameScreenReader : IDisposable
                 const int refine = 4;
                 int x = Math.Max(area.X, peak.Bounds.X - refine), y = Math.Max(area.Y, peak.Bounds.Y - refine);
                 int right = Math.Min(area.Right, peak.Bounds.Right + refine), bottom = Math.Min(area.Bottom, peak.Bounds.Bottom + refine);
-                if (Match(gray, template, new Rect(x, y, right - x, bottom - y), minimum, dimmed) is { } point)
+                if (matcher.MatchOriginal(gray, template, new Rect(x, y, right - x, bottom - y), minimum, dimmed) is { } point)
                     return point;
             }
             return null;
         }
-        return Match(gray, template, area, threshold, dimmed);
+        return matcher.Match(template, area, threshold, dimmed);
     }
 
     private ScreenPoint? FindHomeFriends() => FindHomeCaption(FriendsCaption, 27, "daily-cleanup/friend-home");
@@ -1831,64 +1856,18 @@ internal sealed class GameScreenReader : IDisposable
         return point with { Y = point.Y - (hasCaption ? above : legacyAbove) };
     }
 
-    internal void SetWeekendFrame(FrameStamp stamp, Mat upright) => weekendFrame = (stamp, upright);
-
-    private ScreenPoint? Match(Mat source, Template template, Rect area, double? threshold = null, bool dimmed = false)
-    {
-        using var search = new Mat(source, area);
-        int width = template.Image.Width;
-        int height = template.Image.Height;
-        if (search.Width < width || search.Height < height)
-            return null;
-        if (template.Mask is { } mask)
-        {
-            Cv2.MatchTemplate(search, template.Image, matches, TemplateMatchModes.CCoeffNormed, mask);
-            RemoveNonFinite();
-        }
-        else
-            Cv2.MatchTemplate(search, template.Image, matches, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(matches, out _, out double max, out _, out Point at);
-        if (max < (threshold ?? template.Threshold))
-            return null;
-        if (!dimmed && template.MaxError is { } tolerance)
-        {
-            using var candidate = new Mat(search, new Rect(at.X, at.Y, width, height));
-            Cv2.Absdiff(candidate, template.Image, difference);
-            double error = template.Mask is { } foreground
-                ? Cv2.Mean(difference, foreground).Val0 : Cv2.Mean(difference).Val0;
-            if (error > tolerance)
-                return null;
-        }
-        return new(area.X + at.X + width / 2, area.Y + at.Y + height / 2);
-    }
-
-    private unsafe void RemoveNonFinite()
-    {
-        int width = matches.Width;
-        int height = matches.Height;
-        for (int y = 0; y < height; y++)
-        {
-            float* row = (float*)matches.Ptr(y);
-            for (int x = 0; x < width; x++)
-                if (!float.IsFinite(row[x]))
-                    row[x] = -1;
-        }
-    }
+    internal void SetWeekendFrame(FrameStamp stamp) => weekendFrame = stamp;
 
     public void Dispose()
     {
         foreach (var template in templates.Values)
-        {
-            template.Mask?.Dispose();
-            template.Image.Dispose();
-        }
-        gray.Dispose();
+            template.Dispose();
+        matcher.Dispose();
         regionalFeedbackPrevious?.Dispose();
         regionalFeedbackUpright?.Dispose();
         regionalFeedbackGray?.Dispose();
         intelligenceEvidence.Dispose();
         guidance?.Dispose();
-        difference.Dispose();
         matches.Dispose();
     }
 }

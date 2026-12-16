@@ -6,6 +6,8 @@ namespace Ninja3Worker;
 internal sealed unsafe partial class MuMuCapture : IFrameSource, IDisposable
 {
     private readonly delegate* unmanaged[Cdecl]<int, void> disconnect;
+    private readonly delegate* unmanaged[Cdecl]<int, byte*, int, int> display;
+    private readonly byte[] package;
     private readonly delegate* unmanaged[Cdecl]<int, uint, int, int*, int*, byte*, int> capture;
     private nint library;
     private int connection;
@@ -25,14 +27,14 @@ internal sealed unsafe partial class MuMuCapture : IFrameSource, IDisposable
         {
             var connect = (delegate* unmanaged[Cdecl]<char*, int, int>)Export("nemu_connect");
             disconnect = (delegate* unmanaged[Cdecl]<int, void>)Export("nemu_disconnect");
-            var display = (delegate* unmanaged[Cdecl]<int, byte*, int, int>)Export("nemu_get_display_id");
+            display = (delegate* unmanaged[Cdecl]<int, byte*, int, int>)Export("nemu_get_display_id");
             capture = (delegate* unmanaged[Cdecl]<int, uint, int, int*, int*, byte*, int>)Export("nemu_capture_display");
             fixed (char* directory = root)
                 connection = connect(directory, index);
             if (connection <= 0)
                 throw new InvalidOperationException("无法连接 MuMu 实例。");
 
-            byte[] package = System.Text.Encoding.ASCII.GetBytes(gamePackage + '\0');
+            package = System.Text.Encoding.ASCII.GetBytes(gamePackage + '\0');
             fixed (byte* name = package)
             {
                 long deadline = Environment.TickCount64 + 60_000;
@@ -78,6 +80,13 @@ internal sealed unsafe partial class MuMuCapture : IFrameSource, IDisposable
     }
 
     private nint Export(string name) => NativeLibrary.GetExport(library, name);
+
+    public bool IsGameDisplay()
+    {
+        lock (SdkGate)
+        fixed (byte* name = package)
+            return display(connection, name, 0) == 0;
+    }
 
     public void Capture(Span<byte> pixels)
     {

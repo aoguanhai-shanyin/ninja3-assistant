@@ -22,10 +22,67 @@ internal static class ActivityPluginReplay
                 GC.WaitForPendingFinalizers();
             }
             if (retired.IsAlive) throw new InvalidOperationException("旧版活动策略仍被引用。");
+            VerifyVersionSelection(directory.FullName, first, second, incompatible);
             string saved = VerifyScheduledMail(directory.FullName, mail);
-            return new { verified = true, reloaded = true, rejected = true, unloaded = true, scheduledMail = saved };
+            return new { verified = true, reloaded = true, rejected = true, unloaded = true, versioned = true, scheduledMail = saved };
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    private static void VerifyVersionSelection(string directory, string first, string second, string incompatible)
+    {
+        const string id = "test-activity";
+        string legacy = Path.Combine(directory, id + ".dll");
+        string current = Path.Combine(directory, ActivityPlugins.HostId.ToString(), id + ".dll");
+        string previous = Path.Combine(directory, ActivityPlugins.HostId.ToString(), "previous", id + ".dll");
+        string foreign = Path.Combine(directory, Guid.Empty.ToString(), id + ".dll");
+        Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(foreign)!);
+        File.Copy(second, foreign);
+        File.Copy(first, legacy);
+        var messages = new List<string>();
+        using var live = Open();
+        var parked = live.Resolve(Create)();
+        string old = ActivityPlugins.VersionOf(parked());
+        Check(parked, 1);
+        File.Copy(second, current);
+        File.Copy(first, previous);
+        Check(live.Resolve(Create)(), 2);
+        Check(parked, 1);
+        if (ActivityPlugins.VersionOf(parked()) != old || old.EndsWith(":builtin", StringComparison.Ordinal))
+            throw new InvalidOperationException("停驻的旧活动丢失了其实际版本。");
+        File.Copy(incompatible, current, true);
+        Check(live.Resolve(Create)(), 2);
+        using (var restarted = Open())
+        {
+            Check(restarted.Resolve(Create)(), 1);
+            int reports = messages.Count;
+            Check(restarted.Resolve(Create)(), 1);
+            if (messages.Count != reports) throw new InvalidOperationException("重复加载旧 ABI 的策略。");
+            File.Copy(second, current, true);
+            Check(restarted.Resolve(Create)(), 2);
+        }
+        File.WriteAllText(current, "broken");
+        File.Copy(incompatible, previous, true);
+        using (var restarted = Open()) Check(restarted.Resolve(Create)(), 0);
+        File.WriteAllText(Path.ChangeExtension(current, ".builtin"), "");
+        File.Delete(current);
+        Check(live.Resolve(Create)(), 0);
+        File.Delete(Path.ChangeExtension(current, ".builtin"));
+        Check(live.Resolve(Create)(), 1);
+        if (!File.ReadAllBytes(legacy).SequenceEqual(File.ReadAllBytes(first)) ||
+            !File.ReadAllBytes(foreign).SequenceEqual(File.ReadAllBytes(second)))
+            throw new InvalidOperationException("读取本版本覆盖改动了其他 Worker 的策略。");
+        File.Copy(second, current);
+        Check(live.Resolve(Create)(), 2);
+        File.Copy(incompatible, legacy, true);
+        File.Delete(current);
+        Check(live.Resolve(Create)(), 0);
+        int ignored = messages.Count;
+        Check(live.Resolve(Create)(), 0);
+        if (messages.Count != ignored) throw new InvalidOperationException("重复报告其他 Worker 的平铺版本。");
+
+        ActivityPluginFile<Func<Func<object>>> Open() => new(id, legacy, messages.Add, versioned: true);
     }
 
     private static string VerifyScheduledMail(string directory, string candidate)
@@ -88,11 +145,11 @@ internal static class ActivityPluginReplay
         File.Delete(path);
         Check(file.Resolve(Create)(), 0);
         return context;
+    }
 
-        static void Check(Func<object> read, int expected)
-        {
-            int actual = ProtocolJson.ToElement(read()).GetProperty("version").GetInt32();
-            if (actual != expected) throw new InvalidOperationException($"期望策略版本 {expected}，实际为 {actual}。");
-        }
+    private static void Check(Func<object> read, int expected)
+    {
+        int actual = ProtocolJson.ToElement(read()).GetProperty("version").GetInt32();
+        if (actual != expected) throw new InvalidOperationException($"期望策略版本 {expected}，实际为 {actual}。");
     }
 }

@@ -1,3 +1,4 @@
+using System.Runtime.Intrinsics;
 using OpenCvSharp;
 
 namespace Ninja3Worker;
@@ -20,9 +21,11 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
     private readonly Mat center = new();
     private readonly Mat contours = new();
     private readonly Mat spikeScores = new();
+    private readonly Mat spikeGrid = new();
     private readonly Mat seaHsv = new();
     private readonly Mat seaBgr = new();
-    private readonly (Mat Image, int OffsetX, int BaseY)[] spikeTemplates = LoadSpikes(spikeImage);
+    private const int SpikeBlock = 2;
+    private readonly Spike[] spikeTemplates = LoadSpikes(spikeImage);
     private readonly float[] scratch = new float[Columns];
     private readonly int[] wallSums = new int[FrameLoop.Width + 1];
     private int playerX = brawl ? 475 : 600, playerY = 350;
@@ -278,7 +281,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         }
     }
 
-    internal bool HasSkateLanding() => ContinuousRoomFloor || HasLandingDeck(ownedGray, playerX);
+    internal bool HasSkateLanding(Mat gray) => ContinuousRoomFloor || HasLandingDeck(gray, playerX);
 
     internal static unsafe bool HasLandingDeck(Mat gray, int runner)
     {
@@ -451,7 +454,17 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         }
     }
 
-    private static (Mat, int, int)[] LoadSpikes(string? path)
+    private sealed record Spike(Mat Image, int OffsetX, int BaseY) : IDisposable
+    {
+        internal TemplatePreview Preview { get; } = new(Image, SpikeBlock);
+        public void Dispose()
+        {
+            Preview.Dispose();
+            Image.Dispose();
+        }
+    }
+
+    private static Spike[] LoadSpikes(string? path)
     {
         if (path is null || !File.Exists(path)) return [];
         using var source = Cv2.ImRead(path, ImreadModes.Grayscale);
@@ -462,7 +475,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             Cv2.Resize(source, scaled, new Size(size.Item1, size.Item2));
             int x = size.Item1 * 24 / 100, y = size.Item2 * 44 / 100;
             using var crop = new Mat(scaled, new Rect(x, y, size.Item1 * 79 / 100 - x, size.Item2 * 94 / 100 - y));
-            return (crop.Clone(), x, size.Item2 - y);
+            return new Spike(crop.Clone(), x, size.Item2 - y);
         }).ToArray();
     }
 
@@ -471,11 +484,17 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         ScreenPoint? nearest = null;
         int left = runnerX + 12, right = Math.Min(1100, runnerX + 375);
         int top = Math.Max(150, floor - 160), bottom = Math.Min(625, floor + 30);
-        foreach (var (template, offsetX, baseY) in spikeTemplates)
+        if (spikeTemplates.Length == 0 || right <= left || bottom <= top) return null;
+        using var strip = new Mat(gray, new Rect(left, top, right - left, bottom - top));
+        TemplatePreview.Prepare(strip, spikeGrid, SpikeBlock);
+        foreach (var spike in spikeTemplates)
         {
+            var (template, offsetX, baseY) = spike;
             int y = Math.Max(top, floor - 23 - baseY);
             int end = Math.Min(bottom, floor + 33 - baseY + template.Height);
             if (right - left < template.Width || end - y < template.Height) continue;
+            if (!spike.Preview.MayMatch(spikeGrid, new Rect(0, y - top, right - left, end - y), spikeScores, .83))
+                continue;
             using var area = new Mat(gray, new Rect(left, y, right - left, end - y));
             Cv2.MatchTemplate(area, template, spikeScores, TemplateMatchModes.CCoeffNormed);
             Cv2.MinMaxLoc(spikeScores, out _, out double similarity, out _, out Point location);
@@ -547,32 +566,73 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         return (slice[(slice.Length - 1) / 2] + slice[slice.Length / 2]) / 2;
     }
 
+    // Build the same amber/lime mask as the scalar predicate in one pass.
+    // The last batch can overlap its predecessor, but never crosses a row.
+    internal static unsafe void PlayerMask(Mat region, Mat mask, bool brawl)
+    {
+        if (region.Type() != MatType.CV_8UC4)
+            throw new ArgumentException("Expected RGBA pixels.", nameof(region));
+        int width = region.Width, height = region.Height;
+        mask.Create(height, width, MatType.CV_8UC1);
+        var source = region.AsRows<Vec4b>();
+        var output = mask.AsRows<byte>();
+        for (int y = 0; y < height; y++)
+        {
+            var pixels = source[y];
+            var row = output[y];
+            if (Vector256.IsHardwareAccelerated && BitConverter.IsLittleEndian && width >= 8)
+            {
+                fixed (Vec4b* line = pixels)
+                fixed (byte* target = row)
+                for (int start = 0; start < width; start += 8)
+                {
+                    int x = Math.Min(start, width - 8);
+                    var rgba = Vector256.Load((int*)(line + x));
+                    var r = rgba & Vector256.Create(255);
+                    var g = (rgba >>> 8) & Vector256.Create(255);
+                    var b = (rgba >>> 16) & Vector256.Create(255);
+                    var keep = Vector256.GreaterThan(r, Vector256.Create(149)) &
+                        Vector256.GreaterThan(g, Vector256.Create(brawl ? 94 : 39)) &
+                        Vector256.LessThan(b, Vector256.Create(126));
+                    var tint = Vector256.GreaterThan(r * 20, g * 21) & Vector256.GreaterThan(g, b);
+                    if (brawl)
+                        tint |= Vector256.GreaterThanOrEqual(g, r) & Vector256.GreaterThan(r - b, Vector256.Create(49)) &
+                            Vector256.GreaterThan(g - b, Vector256.Create(64));
+                    else
+                        keep &= Vector256.LessThan(g, Vector256.Create(241));
+                    var match = (keep & tint).AsUInt32();
+                    var shorts = Vector128.Narrow(match.GetLower(), match.GetUpper());
+                    Vector128.Narrow(shorts, shorts).GetLower().Store(target + x);
+                }
+                continue;
+            }
+            for (int x = 0; x < width; x++)
+            {
+                var p = pixels[x];
+                bool color = p.Item0 >= 150 && p.Item2 <= 125 &&
+                    (brawl ? p.Item1 >= 95 : p.Item1 is >= 40 and <= 240);
+                bool amber = p.Item0 * 20 > p.Item1 * 21 && p.Item1 > p.Item2;
+                bool lime = brawl && p.Item1 >= p.Item0 && p.Item0 - p.Item2 >= 50 && p.Item1 - p.Item2 >= 65;
+                row[x] = color && (amber || lime) ? (byte)255 : (byte)0;
+            }
+        }
+    }
+
     private unsafe void TrackPlayer(Mat frame)
     {
         // Same-screen camera keeps the runner near center; scenery can imitate an HUD marker.
         if (cameraTerrain && !brawl) return;
         Rect area = brawl ? new(220, 112, 580, 438) : new(220, 160, 580, 430);
         using var roi = new Mat(frame, area);
-        Cv2.InRange(roi, new Scalar(150, brawl ? 95 : 40, 0, 0), new Scalar(255, brawl ? 255 : 240, 125, 255), orange);
-        for (int y = 0; y < area.Height; y++)
-        {
-            Vec4b* pixels = (Vec4b*)roi.Ptr(y);
-            byte* mask = (byte*)orange.Ptr(y);
-            for (int x = 0; x < area.Width; x++)
-            {
-                if (mask[x] == 0) continue;
-                Vec4b p = pixels[x];
-                bool amber = p.Item0 * 20 > p.Item1 * 21 && p.Item1 > p.Item2;
-                bool lime = brawl && p.Item1 >= p.Item0 && p.Item0 - p.Item2 >= 50 && p.Item1 - p.Item2 >= 65;
-                if (!amber && !lime) mask[x] = 0;
-            }
-        }
+        PlayerMask(roi, orange, brawl);
         int count = Cv2.ConnectedComponentsWithStats(orange, labels, stats, center);
+        var components = stats.AsRows<int>();
         double best = double.PositiveInfinity;
         ScreenPoint? found = null;
         for (int i = 1; i < count; i++)
         {
-            int x = stats.At<int>(i, 0), y = stats.At<int>(i, 1), w = stats.At<int>(i, 2), h = stats.At<int>(i, 3);
+            var box = components[i];
+            int x = box[0], y = box[1], w = box[2], h = box[3];
             if (w < 6 || w > (brawl ? 56 : 30) || h < 2 || h > (brawl ? 10 : 5) ||
                 w < h * 1.5 || y == 0 || y + h >= area.Height)
                 continue;
@@ -666,9 +726,10 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
 
     public void Dispose()
     {
-        foreach (var (image, _, _) in spikeTemplates) image.Dispose();
-        seaBgr.Dispose();
+        foreach (var spike in spikeTemplates) spike.Dispose();
+        spikeGrid.Dispose();
         seaHsv.Dispose();
+        seaBgr.Dispose();
         spikeScores.Dispose();
         contours.Dispose();
         center.Dispose();

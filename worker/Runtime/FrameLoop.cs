@@ -24,6 +24,7 @@ internal interface IFrameSource
 {
     // The MuMu SDK supplies bottom-up RGBA.
     void Capture(Span<byte> pixels);
+    bool IsGameDisplay() => true;
 }
 
 internal interface IFramePolicy
@@ -59,6 +60,10 @@ internal sealed class FrameLoop : IDisposable
     private readonly IFrameSource source;
     private readonly IFramePolicy policy;
     private readonly CaptureRates? captureRates;
+    private readonly RunDiagnostics? diagnostics;
+    private readonly RuntimePulse pulse = new();
+    private FrameBudget budget = FrameBudget.Solo;
+    private volatile CaptureContext context;
     private readonly TouchLoop touch;
     private readonly Thread capture;
     private readonly Thread recognition;
@@ -78,12 +83,15 @@ internal sealed class FrameLoop : IDisposable
     private readonly Timing inferenceTiming = new();
     private readonly Timing decisionTiming = new();
 
-    public FrameLoop(IFrameSource source, IFramePolicy policy, TouchLoop touch, CaptureRates? captureRates = null)
+    public FrameLoop(IFrameSource source, IFramePolicy policy, TouchLoop touch, CaptureRates? captureRates = null,
+        RunDiagnostics? diagnostics = null)
     {
         this.source = source;
         this.policy = policy;
         this.touch = touch;
         this.captureRates = captureRates;
+        this.diagnostics = diagnostics;
+        context = policy.CaptureMode;
         free.Push(new Frame());
         captureRate = Math.Clamp(captureRates?.For(policy.CaptureMode) ?? FullRate, 1, FullRate);
         capture = new Thread(() => Run(Capture)) { Name = "MuMu capture", IsBackground = true };
@@ -93,7 +101,12 @@ internal sealed class FrameLoop : IDisposable
     }
 
     public Exception? Fault => Volatile.Read(ref fault);
-    public int TargetCaptureRate => Volatile.Read(ref captureRate);
+    public int TargetCaptureRate => Volatile.Read(ref budget).Limit(Volatile.Read(ref captureRate), context);
+
+    internal void SetBudget(FrameBudget next)
+    {
+        if (next.IsValid && Interlocked.Exchange(ref budget, next) != next) rateChanged.Set();
+    }
 
     public async Task<byte[]> Snapshot(CancellationToken cancellation)
     {
@@ -110,7 +123,7 @@ internal sealed class FrameLoop : IDisposable
         }
     }
 
-    public object Metrics(object? ocr = null)
+    public object Metrics(object? ocr = null, bool live = false)
     {
         long received = Interlocked.Read(ref captured);
         long processed = Interlocked.Read(ref recognized);
@@ -126,7 +139,8 @@ internal sealed class FrameLoop : IDisposable
             dropRate = received == 0 ? 0 : (double)overwritten / received,
             capture = captureTiming.Snapshot(), inferenceWait = waitTiming.Snapshot(),
             inference = inferenceTiming.Snapshot(), decision = decisionTiming.Snapshot(),
-            touch = touch.Metrics(), ocr
+            touch = touch.Metrics(), ocr, diagnostics = diagnostics?.Metrics(),
+            live = live ? pulse.Sample(received, processed, context, Volatile.Read(ref budget)) : null
         };
     }
 
@@ -149,7 +163,12 @@ internal sealed class FrameLoop : IDisposable
     {
         using var timer = new DeadlineWait(stopping, rateChanged);
         long next = Qpc.Now;
+        FrameBudget? previousBudget = null;
+        long previousPeriod = 0;
         long unavailableSince = 0;
+        long? confirmingGeneration = null;
+        bool announced = false;
+        int recoverySeconds = diagnostics is null ? 8 : 60;
         while (!stopping.WaitOne(0))
         {
             if (touch.TryStamp(++sequence, out FrameStamp stamp))
@@ -167,6 +186,23 @@ internal sealed class FrameLoop : IDisposable
                 try
                 {
                     source.Capture(frame.Pixels);
+                    if (announced)
+                    {
+                        // A single good frame between SDK failures must not re-enable touch.
+                        if (!source.IsGameDisplay() || Qpc.Now - stamp.CapturedAt > Qpc.Milliseconds(500))
+                            throw new FrameCaptureUnavailableException("MuMu 尚未提供当前游戏的新画面。");
+                        if (confirmingGeneration != stamp.Generation || !touch.IsCurrent(stamp))
+                        {
+                            confirmingGeneration = stamp.Generation;
+                            lock (gate) free.Push(frame);
+                            next = Qpc.Now + Qpc.Milliseconds(50);
+                            timer.Until(next);
+                            continue;
+                        }
+                        diagnostics?.CaptureStatus("恢复成功 · MuMu 已连续取得两帧游戏画面。");
+                        announced = false;
+                        confirmingGeneration = null;
+                    }
                     unavailableSince = 0;
                 }
                 catch (FrameCaptureUnavailableException error)
@@ -181,14 +217,26 @@ internal sealed class FrameLoop : IDisposable
                             latest = null;
                         }
                     }
+                    confirmingGeneration = null;
                     if (unavailableSince == 0)
                     {
-                        unavailableSince = Qpc.Now;
+                        unavailableSince = stamp.CapturedAt;
                         touch.ChangeScene(stamp);
                     }
-                    else if (Qpc.Now - unavailableSince >= Qpc.Milliseconds(8000))
-                        throw new InvalidOperationException("MuMu 画面连续八秒未恢复。", error);
-                    next = Qpc.Now + Qpc.Milliseconds(35);
+                    long elapsed = Qpc.Now - unavailableSince;
+                    if (!announced && elapsed >= Qpc.Milliseconds(250))
+                    {
+                        announced = true;
+                        diagnostics?.CaptureStatus("自动恢复 · MuMu 画面中断，已撤销操作，等待游戏画面。" + error.Message);
+                    }
+                    if (elapsed >= Qpc.Milliseconds(recoverySeconds * 1000))
+                    {
+                        string message = $"MuMu 画面连续 {recoverySeconds} 秒未恢复。";
+                        diagnostics?.CaptureStatus("恢复失败 · " + message + error.Message);
+                        throw new InvalidOperationException(message, error);
+                    }
+                    int delay = elapsed >= Qpc.Milliseconds(2000) ? 1000 : announced ? 250 : 35;
+                    next = Qpc.Now + Qpc.Milliseconds(delay);
                     timer.Until(next);
                     continue;
                 }
@@ -209,15 +257,25 @@ internal sealed class FrameLoop : IDisposable
                 available.Set();
             }
             else
+            {
                 unavailableSince = 0;
+                confirmingGeneration = null;
+            }
             // A newly recognized battle must not wait out the previous work-frame period.
             long earliest = Qpc.Now;
             while (!stopping.WaitOne(0))
             {
-                long due = Math.Max(next + Stopwatch.Frequency / Volatile.Read(ref captureRate), earliest);
+                var share = Volatile.Read(ref budget);
+                var mode = context;
+                long period = Stopwatch.Frequency / share.Limit(Volatile.Read(ref captureRate), mode);
+                long due = Math.Max(next + period, earliest);
+                if (share.Count > 1 && mode == CaptureContext.Work &&
+                    (previousBudget != share || previousPeriod != period)) due = share.Align(due, period);
                 if (Qpc.Now >= due)
                 {
                     next = due;
+                    previousBudget = mode == CaptureContext.Work ? share : null;
+                    previousPeriod = period;
                     break;
                 }
                 timer.Until(due);
@@ -227,6 +285,8 @@ internal sealed class FrameLoop : IDisposable
 
     private void Recognize()
     {
+        if (diagnostics is not null) RunDiagnostics.FrameMatches = new();
+        Func<object> snapshot = () => Metrics();
         while (!stopping.WaitOne(0))
         {
             Frame? frame;
@@ -249,6 +309,7 @@ internal sealed class FrameLoop : IDisposable
                     continue;
                 }
                 waitTiming.Record(frame.Captured, start);
+                RunDiagnostics.FrameMatches?.Reset();
                 policy.Recognize(frame.Stamp, frame.Pixels);
                 long inferenceEnd = Qpc.Now;
                 inferenceTiming.Record(start, inferenceEnd);
@@ -257,10 +318,18 @@ internal sealed class FrameLoop : IDisposable
                     policy.Decide(frame.Stamp, touch);
                 else
                     Interlocked.Increment(ref discarded);
-                int rate = Math.Clamp(captureRates?.For(policy.CaptureMode) ?? policy.CaptureRate, 1, FullRate);
-                if (Interlocked.Exchange(ref captureRate, rate) != rate)
+                var previous = context;
+                context = policy.CaptureMode;
+                int rate = Math.Clamp(captureRates?.For(context) ?? policy.CaptureRate, 1, FullRate);
+                if (Interlocked.Exchange(ref captureRate, rate) != rate || previous != context)
                     rateChanged.Set();
                 decisionTiming.Record(inferenceEnd, Qpc.Now);
+                diagnostics?.Observe(frame.Stamp, frame.Pixels, snapshot);
+            }
+            catch (Exception error)
+            {
+                diagnostics?.Observe(frame.Stamp, frame.Pixels, snapshot, "帧处理失败 · " + error.GetType().Name);
+                throw;
             }
             finally
             {
@@ -276,6 +345,8 @@ internal sealed class FrameLoop : IDisposable
         available.Set();
         capture.Join();
         recognition.Join();
+        if ((Fault ?? touch.Fault) is { } failure)
+            diagnostics?.Fault("运行中断 · " + failure.GetType().Name, () => Metrics());
         Interlocked.Exchange(ref screenshot, null)?.TrySetCanceled();
         available.Dispose();
         rateChanged.Dispose();

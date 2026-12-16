@@ -12,12 +12,14 @@ internal static class WorkerScreenshot
         return Encode(pixels);
     }
 
-    public static string Encode(byte[] pixels)
+    public static string Encode(byte[] pixels) => Convert.ToBase64String(EncodePng(pixels));
+
+    internal static byte[] EncodePng(byte[] pixels)
     {
         using var upright = new Mat();
         GameScreenReader.CopyUpright(pixels, upright);
         using var image = upright.CvtColor(ColorConversionCodes.RGBA2BGR);
         Cv2.ImEncode(".png", image, out byte[] png);
-        return Convert.ToBase64String(png);
+        return png;
     }
 }

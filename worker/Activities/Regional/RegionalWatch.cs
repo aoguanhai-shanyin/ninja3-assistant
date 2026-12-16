@@ -51,38 +51,41 @@ internal sealed class RegionalWatch : IDisposable
         if (!regionSelected) return [];
         var area = bottomUp ? new Rect(Messages.X, rgba.Rows - Messages.Bottom, Messages.Width, Messages.Height) : Messages;
         using var messages = new Mat(rgba, area);
-        if (SamePixels(messages, MessagePixels, bottomUp)) return priorRecruitments;
-        Cv2.InRange(messages, new Scalar(201, 141, 0, 0), new Scalar(255, 255, 144, 255), mask);
+        Rect changed = ChangedRows(messages, MessagePixels, bottomUp);
+        if (changed.Height == 0) return priorRecruitments;
+        var captured = bottomUp ? new Rect(0, Messages.Height - changed.Bottom, changed.Width, changed.Height) : changed;
+        using var update = new Mat(messages, captured);
+        Cv2.InRange(update, new Scalar(201, 141, 0, 0), new Scalar(255, 255, 144, 255), mask);
         if (bottomUp) Cv2.Flip(mask, mask, FlipMode.X);
-        if (SameMask())
+        bool reuse = true;
+        if (!SameMask(changed))
         {
-            // The geometry and every input consulted by the last result must be identical.
-            // Pixels outside those regions can animate without triggering another search.
-            bool same = true;
+            priorMask.Create(Messages.Height, Messages.Width, MatType.CV_8UC1);
+            using var rows = new Mat(priorMask, changed);
+            mask.CopyTo(rows);
+            // A button can cross the changed band, so contours still run on the whole mask.
+            Cv2.FindContours(priorMask, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+            var current = contours.Select(Cv2.BoundingRect).Where(IsGoldButton).OrderByDescending(box => box.Y).ToArray();
+            reuse = buttons.AsSpan().SequenceEqual(current);
+            buttons = current;
+        }
+        // The candidate order and every input consulted by the last result must
+        // be identical. A gold decoration elsewhere can change independently.
+        if (reuse)
+        {
             foreach (Rect region in inspected)
-                if (!SamePixels(messages, region, bottomUp)) { same = false; break; }
-            if (same)
-            {
-                // Advance the pixel baseline when the cached result is still valid.
-                // The next identical frame now bypasses both the color filter and mask comparison.
-                SaveMessages(messages, bottomUp);
-                return priorRecruitments;
-            }
+                if (region.IntersectsWith(changed) && ChangedRows(messages, region, bottomUp).Height > 0)
+                {
+                    reuse = false;
+                    break;
+                }
         }
-        else
-        {
-            mask.CopyTo(priorMask);
-            Cv2.FindContours(mask, out Point[][] contours, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
-            buttons = contours.Select(Cv2.BoundingRect).Where(IsGoldButton).OrderByDescending(box => box.Y).ToArray();
-        }
-        SaveMessages(messages, bottomUp);
-        return priorRecruitments = ReadButtons(priorMessages);
-    }
-
-    private void SaveMessages(Mat messages, bool bottomUp)
-    {
-        if (bottomUp) Cv2.Flip(messages, priorMessages, FlipMode.X);
-        else messages.CopyTo(priorMessages);
+        priorMessages.Create(Messages.Height, Messages.Width, MatType.CV_8UC4);
+        using var target = new Mat(priorMessages, changed);
+        if (bottomUp) Cv2.Flip(update, target, FlipMode.X);
+        else update.CopyTo(target);
+        if (!reuse) priorRecruitments = ReadButtons(priorMessages);
+        return priorRecruitments;
     }
 
     private bool IsGoldButton(Rect box)
@@ -91,27 +94,31 @@ internal sealed class RegionalWatch : IDisposable
             box.Width < 3 * box.Height || box.Width > 5 * box.Height)
             return false;
         // The filled button has small corner cutouts and dark lettering, unlike gold chat decorations.
-        using var pixels = new Mat(mask, box);
+        using var pixels = new Mat(priorMask, box);
         return 10 * Cv2.CountNonZero(pixels) >= 7 * box.Width * box.Height;
     }
 
-    private unsafe bool SameMask()
+    private unsafe bool SameMask(Rect changed)
     {
-        int bytes = Messages.Width * Messages.Height;
+        int bytes = Messages.Width * changed.Height;
         return !priorMask.Empty() && new ReadOnlySpan<byte>((void*)mask.Data, bytes)
-            .SequenceEqual(new ReadOnlySpan<byte>((void*)priorMask.Data, bytes));
+            .SequenceEqual(new ReadOnlySpan<byte>((byte*)priorMask.Data + changed.Y * Messages.Width, bytes));
     }
 
-    private unsafe bool SamePixels(Mat messages, Rect area, bool bottomUp)
+    private unsafe Rect ChangedRows(Mat messages, Rect area, bool bottomUp)
     {
-        if (priorMessages.Empty()) return false;
+        if (priorMessages.Empty()) return area;
         byte* current = (byte*)messages.Data + area.X * 4, previous = (byte*)priorMessages.Data + area.X * 4;
         int rowBytes = area.Width * 4;
         long stride = messages.Step(), priorStride = priorMessages.Step();
-        for (int row = area.Top; row < area.Bottom; row++)
-            if (!new ReadOnlySpan<byte>(current + (bottomUp ? Messages.Height - 1 - row : row) * stride, rowBytes)
-                .SequenceEqual(new ReadOnlySpan<byte>(previous + row * priorStride, rowBytes))) return false;
-        return true;
+        int top = area.Top, bottom = area.Bottom;
+        while (top < bottom && Equal(top)) top++;
+        while (bottom > top + 1 && Equal(bottom - 1)) bottom--;
+        return new(area.X, top, area.Width, bottom - top);
+
+        bool Equal(int row) =>
+            new ReadOnlySpan<byte>(current + (bottomUp ? Messages.Height - 1 - row : row) * stride, rowBytes)
+                .SequenceEqual(new ReadOnlySpan<byte>(previous + row * priorStride, rowBytes));
     }
 
     private IReadOnlyList<Recruitment> ReadButtons(Mat messages)

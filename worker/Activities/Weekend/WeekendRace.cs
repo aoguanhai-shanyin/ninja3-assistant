@@ -237,10 +237,10 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             if (trialTripleSkate)
             {
                 if (recovering) recovering = false;
-                avoidance.Dodge(rgba, screen.Scores.Peaks, frame.CapturedAt);
+                avoidance.Dodge(rgba, screen.Scores.Peaks, frame.CapturedAt, vision.UprightGray);
                 bool possibleGap = avoidance.RaceGapAhead;
                 bool landing = !screen.Obscured && (screen.GroundSlideVisible && !possibleGap ||
-                    avoidance.HasSkateLanding());
+                    avoidance.HasSkateLanding(vision.UprightGray));
                 var action = triple.Update(frame, touch, now, possibleGap, landing);
                 if (action == RaceTripleSkate.Action.SlideAfterGap)
                     ProtocolOutput.Publish("status", "同屏竞速三跳：确认落脚点，立即下滑接下一轮。");
@@ -254,7 +254,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 now - crossingStarted >= Qpc.Milliseconds(320) && screen.GroundSlideVisible))
                 crossingStarted = crossingUntil = 0;
             ScreenPoint? dodge = respawnJump ? new(1090, 630) : crossingUntil == 0
-                ? avoidance.Dodge(rgba, screen.Scores.Peaks, frame.CapturedAt) : null;
+                ? avoidance.Dodge(rgba, screen.Scores.Peaks, frame.CapturedAt, vision.UprightGray) : null;
             if (dodge is { } point)
             {
                 combat.Movement.Stop(frame, touch);

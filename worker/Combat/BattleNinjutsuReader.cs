@@ -8,7 +8,15 @@ internal sealed class BattleNinjutsuReader : IDisposable
     private readonly Mat? expandedReadyHand, expandedOwl, purpleChain;
     private readonly Mat upperSkill = new(), compactUpperSkill = new(), chainSkill = new();
     private readonly Mat gray = new(), owlGray = new(), scores = new();
+    private readonly Mat small = new(), handSmall = new();
+    private readonly TemplatePreview lowerPreview, upperPreview, compactPreview, chainPreview, movedPreview;
+    private readonly TemplatePreview? handPreview;
+    private const int Block = 2, LocalBlock = 3;
     private readonly Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu;
+    private static readonly Rect LowerBounds = new(8, 282, 144, 145), UpperBounds = new(4, 3, 140, 123);
+    private static readonly Rect ChainBounds = new(6, 250, 170, 190);
+    private readonly Rect hudBounds;
+    private readonly GaugeCandidates gauges;
 
     public BattleNinjutsuReader(string assets, Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu = null)
         : this(assets, expandedReadyPrompt: false, alternateNinjutsu) { }
@@ -20,12 +28,21 @@ internal sealed class BattleNinjutsuReader : IDisposable
         Cv2.Resize(skill, upperSkill, default, .89, .89, InterpolationFlags.Area);
         Cv2.Resize(skill, compactUpperSkill, default, .78, .78, InterpolationFlags.Area);
         Cv2.Resize(skill, chainSkill, default, 1.11, 1.11, InterpolationFlags.Linear);
+        lowerPreview = new(skill, Block);
+        upperPreview = new(upperSkill, Block);
+        compactPreview = new(compactUpperSkill, Block);
+        chainPreview = new(chainSkill, Block);
+        movedPreview = new(chainSkill, LocalBlock);
         redSkill = Read("xumi/red-ninjutsu");
         if (expandedReadyPrompt)
         {
-            using var hand = Read("ninjutsu-hand");
-            expandedReadyHand = hand.Resize(default, 1.05, 1.05, InterpolationFlags.Linear);
+            using var original = Read("ninjutsu-hand");
+            expandedReadyHand = original.Resize(default, 1.05, 1.05, InterpolationFlags.Linear);
+            handPreview = new(expandedReadyHand, LocalBlock);
         }
+        hudBounds = new(0, 0, expandedReadyPrompt ? 200 : 176, expandedReadyPrompt ? 490 : 440);
+        gauges = new GaugeCandidates(Arc, UpperBounds, compactUpperSkill, LowerBounds, skill,
+            HandBounds, expandedReadyHand, ChainBounds, chainSkill, FeatherCenters);
         if (File.Exists(Path.Combine(assets, "ninjutsu-owl-expanded.png")))
             expandedOwl = Read("ninjutsu-owl-expanded");
         if (File.Exists(Path.Combine(assets, "ninjutsu-purple-chain.png")))
@@ -46,23 +63,26 @@ internal sealed class BattleNinjutsuReader : IDisposable
         if (frameGray is null)
         {
             // All primary and follow-up templates are in the left HUD.
-            using var hud = new Mat(rgba, new Rect(0, 0, expandedReadyHand is null ? 176 : 200, expandedReadyHand is null ? 440 : 490));
+            using var hud = new Mat(rgba, hudBounds);
             Cv2.CvtColor(hud, gray, ColorConversionCodes.RGBA2GRAY);
             frameGray = gray;
         }
-        var state = Read(rgba, frameGray, onRope, allowWhiteCharge);
+        var state = Read(rgba, frameGray, onRope, allowWhiteCharge, needVisibility: false);
         return (state.Ready, state.FollowUp);
     }
 
-    internal (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, Mat gray, bool onRope, bool allowWhiteCharge = false)
+    internal (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, Mat gray, bool onRope,
+        bool allowWhiteCharge = false) => Read(rgba, gray, onRope, allowWhiteCharge, needVisibility: true);
+
+    private (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, Mat gray, bool onRope,
+        bool allowWhiteCharge, bool needVisibility)
     {
         Rect redBounds = new(28, 39, 56, 46);
         if (Fraction(rgba, redBounds, static p => p.Item0 >= 120 && p.Item0 - p.Item1 >= 45 && p.Item0 - p.Item2 >= 45) >= .4)
         {
             using var patch = new Mat(gray, redBounds);
-            if (Match(patch, redSkill) >= .94)
+            if (Match(patch, redSkill, out Point at) >= .94)
             {
-                Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
                 using var candidate = new Mat(patch, new Rect(at, redSkill.Size()));
                 if (Cv2.Norm(candidate, redSkill, NormTypes.L1) / redSkill.Total() <= 28)
                     return (true, new(55, 60), null);
@@ -74,18 +94,33 @@ internal sealed class BattleNinjutsuReader : IDisposable
             return (point.HasValue, point, null);
         }
         if (ReadPurpleChain(rgba) is { } purple) return (true, null, purple);
+        // The bounty scene reader also needs uncharged but visible icons. Button-only
+        // callers can reject a HUD missing all three kinds of color evidence.
+        if (!needVisibility && !MayHaveBlueArt(rgba) && !gauges.MayHaveButton(rgba)) return default;
         var expanded = ReadExpandedButton(rgba);
+        if (expanded.FollowUp.HasValue && expandedReadyHand is not null)
+        {
+            // Both a gold arc and the instruction hand obscure white samples.
+            // Confirm a full primary before interpreting the gaps as a running timer.
+            var center = new ScreenPoint(82, 338);
+            if (AbyssVision.IsFullFamilyGauge(rgba, center.X, center.Y, 64) && AbyssVision.FamilyGaugeHasGold(rgba, center))
+                return (true, center, null);
+            if (ReadExpandedReadyPrompt(rgba, gray) is { } ready) return (true, ready, null);
+        }
         if (expanded.Visible) return expanded;
+        // Only the left HUD participates, including when callers supply a full gray frame.
+        using var hud = new Mat(gray, hudBounds);
+        TemplatePreview.Prepare(hud, small, Block);
         var primary = BlueSkill(onRope);
         if (!primary.Visible) primary = BlueSkill(!onRope);
         if (primary.Ready is not null) return (true, primary.Ready, null);
         if (ReadExpandedReadyPrompt(rgba, gray) is { } prompted) return (true, prompted, null);
         // The first cast moves and enlarges the button. Each lit feather beside it is a remaining charge.
-        using var chainArea = new Mat(gray, new Rect(6, 250, 170, 190));
-        if (Match(chainArea, chainSkill) >= .74)
+        if (chainPreview.MayMatch(small, ChainBounds, scores, .74))
         {
-            Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
-            var center = new ScreenPoint(6 + at.X + chainSkill.Width / 2, 250 + at.Y + chainSkill.Height / 2);
+            using var chainArea = new Mat(gray, ChainBounds);
+            if (Match(chainArea, chainSkill, out Point at) < .74) return (primary.Visible, null, null);
+            var center = new ScreenPoint(ChainBounds.X + at.X + chainSkill.Width / 2, ChainBounds.Y + at.Y + chainSkill.Height / 2);
             foreach (var feather in FeatherCenters)
             {
                 var core = new Rect(center.X + feather.X - 5, center.Y + feather.Y - 5, 11, 11);
@@ -98,15 +133,16 @@ internal sealed class BattleNinjutsuReader : IDisposable
 
         (bool Visible, ScreenPoint? Ready) BlueSkill(bool lower)
         {
-            Rect bounds = lower ? new(8, 282, 144, 145) : new(4, 3, 140, 123);
+            Rect bounds = lower ? LowerBounds : UpperBounds;
             Mat template = lower ? skill : upperSkill;
             using var patch = new Mat(gray, bounds);
-            if (Match(patch, template) < .72)
+            if (!(lower ? lowerPreview : upperPreview).MayMatch(small, bounds, scores, .72) ||
+                Match(patch, template, out Point at) < .72)
             {
-                if (lower || Match(patch, compactUpperSkill) < .88) return default;
+                if (lower || !compactPreview.MayMatch(small, bounds, scores, .88) ||
+                    Match(patch, compactUpperSkill, out at) < .88) return default;
                 template = compactUpperSkill;
             }
-            Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
             var center = new ScreenPoint(bounds.X + at.X + template.Width / 2, bounds.Y + at.Y + template.Height / 2);
             // The blue glyph stays visible after casting. Its gold outer arc disappears as the cast starts.
             return (true, HasCharge(rgba, center, lower ? 54 : 48, allowWhiteCharge) ? center : null);
@@ -130,8 +166,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
         var area = new Rect(37, 283, 96, 112);
         using var patch = new Mat(rgba, area);
         Cv2.CvtColor(patch, owlGray, ColorConversionCodes.RGBA2GRAY);
-        if (Match(owlGray, purpleChain) < .82) return null;
-        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
+        if (Match(owlGray, purpleChain, out Point at) < .82) return null;
         var point = new ScreenPoint(area.X + at.X + purpleChain.Width / 2,
             area.Y + at.Y + purpleChain.Height / 2);
         return Math.Abs(point.X - 82) <= 8 && Math.Abs(point.Y - 338) <= 8 ? point : null;
@@ -161,16 +196,13 @@ internal sealed class BattleNinjutsuReader : IDisposable
         var bounds = new Rect(45, 300, 75, 76);
         using var patch = new Mat(rgba, bounds);
         Cv2.CvtColor(patch, owlGray, ColorConversionCodes.RGBA2GRAY);
-        double score = Match(owlGray, expandedOwl);
+        double score = Match(owlGray, expandedOwl, out Point at);
         if (score < .50) return default;
-        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
         var point = new ScreenPoint(bounds.X + at.X + expandedOwl.Width / 2,
             bounds.Y + at.Y + expandedOwl.Height / 2);
         if (Math.Abs(point.X - expected.X) > 7 || Math.Abs(point.Y - expected.Y) > 7) return default;
 
-        bool activeArt = Fraction(rgba, new Rect(point.X - 25, point.Y - 26, 52, 53), static p =>
-            p.Item2 > 175 && p.Item1 > 105 && p.Item2 - p.Item0 > 40) >= .18;
-        if (!activeArt) return (true, null, null);
+        if (!HasBlueArt(rgba, point)) return (true, null, null);
         if (lit >= 31) return (true, score >= .91 ? point : null, null);
         return (true, null, point);
     }
@@ -180,29 +212,56 @@ internal sealed class BattleNinjutsuReader : IDisposable
     // expanded is enough; the neighboring feather artwork is not required.
     internal ScreenPoint? ReadMovedBlueContinuation(Mat rgba)
     {
+        if (!MayHaveBlueArt(rgba)) return null;
         var bounds = new Rect(15, 269, 134, 141);
         using var patch = new Mat(rgba, bounds);
         Cv2.CvtColor(patch, owlGray, ColorConversionCodes.RGBA2GRAY);
-        if (Match(owlGray, chainSkill) < .90) return null;
-        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point at);
+        TemplatePreview.Prepare(owlGray, small, LocalBlock);
+        // Only the preview can be restricted to a centered candidate: the full
+        // match must still reject a stronger peak outside the center tolerance.
+        var centers = new Rect(84 - 7 - bounds.X - chainSkill.Width / 2, 342 - 8 - bounds.Y - chainSkill.Height / 2,
+            chainSkill.Width + 14, chainSkill.Height + 16).Intersect(new(0, 0, bounds.Width, bounds.Height));
+        if (!movedPreview.MayMatch(small, centers, scores, .90) ||
+            Match(owlGray, chainSkill, out Point at) < .90) return null;
         var point = new ScreenPoint(bounds.X + at.X + chainSkill.Width / 2,
             bounds.Y + at.Y + chainSkill.Height / 2);
         if (Math.Abs(point.X - 84) > 7 || Math.Abs(point.Y - 342) > 8) return null;
-        return Fraction(rgba, new Rect(point.X - 25, point.Y - 26, 52, 53), static p =>
-            p.Item2 > 175 && p.Item1 > 105 && p.Item2 - p.Item0 > 40) >= .18 ? point : null;
+        return HasBlueArt(rgba, point) ? point : null;
     }
+
+    private static bool HasBlueArt(Mat rgba, ScreenPoint point) =>
+        Fraction(rgba, new Rect(point.X - 25, point.Y - 26, 52, 53), Blue) >= .18;
+
+    // Union of the 52 x 53 patches at every allowed expanded/moved center.
+    private static unsafe bool MayHaveBlueArt(Mat rgba)
+    {
+        if (rgba.Width < 118 || rgba.Height < 377 || rgba.Type() != MatType.CV_8UC4) return true;
+        int count = 0;
+        for (int y = 305; y < 377; y++)
+        {
+            Vec4b* row = (Vec4b*)rgba.Ptr(y);
+            for (int x = 50; x < 118; x++)
+                if (Blue(row[x])) count++;
+            if (count >= .18 * 52 * 53) return true;
+        }
+        return false;
+    }
+
+    private static bool Blue(Vec4b p) => p.Item2 > 175 && p.Item1 > 105 && p.Item2 - p.Item0 > 40;
+
+    private static readonly Rect HandBounds = new(68, 365, 129, 125);
 
     private ScreenPoint? ReadExpandedReadyPrompt(Mat rgba, Mat gray)
     {
-        if (expandedReadyHand is null) return null;
+        if (expandedReadyHand is null || handPreview is null) return null;
         // The hand points at the enlarged gauge, independent of the character art.
         // Both the hand and a charged arc are required; a charging icon or cast
         // animation with a white ring alone is not a new cast.
-        var bounds = new Rect(68, 365, 129, 125);
-        using var area = new Mat(gray, bounds);
-        if (Match(area, expandedReadyHand) < .76) return null;
-        Cv2.MinMaxLoc(scores, out _, out _, out _, out Point hand);
-        var gauge = new ScreenPoint(bounds.X + hand.X - 6, bounds.Y + hand.Y - 48);
+        using var area = new Mat(gray, HandBounds);
+        TemplatePreview.Prepare(area, handSmall, LocalBlock);
+        if (!handPreview.MayMatch(handSmall, new(0, 0, area.Width, area.Height), scores, .76) ||
+            Match(area, expandedReadyHand, out Point at) < .76) return null;
+        var gauge = new ScreenPoint(HandBounds.X + at.X - 6, HandBounds.Y + at.Y - 48);
         return HasCharge(rgba, gauge, 58, allowWhiteCharge: true) ||
             HasCharge(rgba, gauge, 63, allowWhiteCharge: true) ? gauge : null;
     }
@@ -250,17 +309,20 @@ internal sealed class BattleNinjutsuReader : IDisposable
         .Select(i => new Point((int)Math.Round(100 * Math.Cos(i * Math.Tau / 32)),
             (int)Math.Round(100 * Math.Sin(i * Math.Tau / 32)))).ToArray();
 
-    internal static bool HasCharge(Mat rgba, ScreenPoint center, int radius, bool allowWhiteCharge = false)
+    internal static unsafe bool HasCharge(Mat rgba, ScreenPoint center, int radius, bool allowWhiteCharge = false)
     {
-        int gold = 0, lit = 0;
+        int width = rgba.Width, height = rgba.Height;
+        long stride = rgba.Step();
+        byte* data = (byte*)rgba.Data;
+        int gold = 0, lit = 0, missing = 0;
         foreach (var ray in Arc)
         {
             bool illuminated = false;
             for (int r = radius - 5; r <= radius + 5; r += 2)
             {
                 int x = center.X + ray.X * r / 100, y = center.Y + ray.Y * r / 100;
-                if ((uint)x >= rgba.Width || (uint)y >= rgba.Height) continue;
-                var pixel = rgba.At<Vec4b>(y, x);
+                if ((uint)x >= width || (uint)y >= height) continue;
+                var pixel = ((Vec4b*)(data + y * stride))[x];
                 if (pixel.Item0 >= 155 && pixel.Item1 >= 95 && pixel.Item1 <= pixel.Item0 - 8 && pixel.Item2 <= pixel.Item1 - 62)
                 {
                     gold++;
@@ -271,16 +333,22 @@ internal sealed class BattleNinjutsuReader : IDisposable
                 illuminated |= low >= 195 && WeekendVision.Maximum(pixel) - low <= 50;
             }
             if (illuminated) lit++;
+            else if (++missing > Arc.Length - 28) break;
         }
+        GC.KeepAlive(rgba);
         return gold >= 8 && lit >= 28 || allowWhiteCharge && lit >= 31;
     }
 
-    internal static bool HasBoundedCharge(Mat rgba, ScreenPoint center, int radius, bool allowWhiteCharge)
+    internal static unsafe bool HasBoundedCharge(Mat rgba, ScreenPoint center, int radius, bool allowWhiteCharge)
     {
         if (!HasCharge(rgba, center, radius, allowWhiteCharge)) return false;
+        int width = rgba.Width, height = rgba.Height;
+        long stride = rgba.Step();
+        byte* data = (byte*)rgba.Data;
         int outlined = 0;
         foreach (var ray in Arc)
             if (Dark(ray, radius - 14, radius - 5) && Dark(ray, radius + 6, radius + 13)) outlined++;
+        GC.KeepAlive(rgba);
         return outlined >= 27;
 
         bool Dark(Point ray, int from, int to)
@@ -288,7 +356,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
             for (int r = from; r <= to; r++)
             {
                 int x = center.X + ray.X * r / 100, y = center.Y + ray.Y * r / 100;
-                if ((uint)x < rgba.Width && (uint)y < rgba.Height && WeekendVision.Maximum(rgba.At<Vec4b>(y, x)) < 65)
+                if ((uint)x < width && (uint)y < height && WeekendVision.Maximum(((Vec4b*)(data + y * stride))[x]) < 65)
                     return true;
             }
             return false;
@@ -307,16 +375,24 @@ internal sealed class BattleNinjutsuReader : IDisposable
         return count / (double)(bounds.Width * bounds.Height);
     }
 
-    private double Match(Mat patch, Mat template)
+    private double Match(Mat patch, Mat template, out Point at)
     {
         Cv2.MatchTemplate(patch, template, scores, TemplateMatchModes.CCoeffNormed);
-        Cv2.MinMaxLoc(scores, out _, out double value);
+        Cv2.MinMaxLoc(scores, out _, out double value, out _, out at);
         return double.IsFinite(value) ? value : 0;
     }
 
     public void Dispose()
     {
         expandedReadyHand?.Dispose();
+        handPreview?.Dispose();
+        lowerPreview.Dispose();
+        upperPreview.Dispose();
+        compactPreview.Dispose();
+        chainPreview.Dispose();
+        movedPreview.Dispose();
+        handSmall.Dispose();
+        small.Dispose();
         expandedOwl?.Dispose();
         purpleChain?.Dispose();
         foreach (var image in new[] { skill, redSkill, upperSkill, compactUpperSkill, chainSkill, gray, owlGray, scores })

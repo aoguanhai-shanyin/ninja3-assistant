@@ -13,16 +13,14 @@ internal readonly record struct BountyBattleScreen(FrameStamp Frame, BountyTerra
 
 internal sealed class BountyBattleReader : IDisposable
 {
-    private readonly Mat slide;
-    private readonly Mat jump;
-    private readonly Mat pressedSlide = new(), pressedJump = new();
+    private readonly HudButton slide, jump, rope;
     private readonly bool readGroundCoins;
-    private readonly Mat ropeDown;
-    private readonly Mat ropeUp = new();
     private readonly Mat bossPortrait;
     private readonly Mat bossLevel;
     private readonly Mat bossMask;
     private readonly Mat hayabusaName, hayabusaPortrait, shadowName, shadowPortrait;
+    private readonly TemplatePreview hayabusaPreview, shadowPreview;
+    private readonly Mat nameSmall = new();
     private readonly BattleNinjutsuReader ninjutsuReader;
     private readonly Mat gray = new();
     private readonly Mat mask = new();
@@ -33,22 +31,18 @@ internal sealed class BountyBattleReader : IDisposable
     public BountyBattleReader(string assets, Func<Mat, Mat, ScreenPoint?>? alternateNinjutsu = null, bool readGroundCoins = false)
     {
         this.readGroundCoins = readGroundCoins;
-        slide = Read("battle-slide", bright: true);
-        jump = Read("battle-jump", bright: true);
-        if (readGroundCoins)
-        {
-            // A pressed button contracts during the swipe. Its up/down silhouettes are both valid ground HUD.
-            Cv2.Resize(slide, pressedSlide, default, .94, .94);
-            Cv2.Resize(jump, pressedJump, default, .94, .94);
-        }
-        ropeDown = Read("battle-down", bright: true);
-        Cv2.Flip(ropeDown, ropeUp, FlipMode.X);
+        slide = GroundButton("battle-slide");
+        jump = GroundButton("battle-jump");
+        var down = Read("battle-down", bright: true);
+        rope = new(down, .88, down.Flip(FlipMode.X));
         bossPortrait = Read("bounty-combat/boss-portrait-frame");
         bossLevel = Read("bounty-combat/boss-level-label");
         hayabusaName = Read("hayabusa-name");
         hayabusaPortrait = Read("hayabusa-portrait");
         shadowName = Read("hayabusa-shadow-name");
         shadowPortrait = Read("hayabusa-shadow-portrait");
+        hayabusaPreview = new(hayabusaName, 2);
+        shadowPreview = new(shadowName, 2);
         bossMask = new Mat(bossPortrait.Size(), MatType.CV_8UC1, Scalar.Black);
         int height = bossMask.Height, width = bossMask.Width;
         for (int y = 0; y < height; y++)
@@ -59,6 +53,13 @@ internal sealed class BountyBattleReader : IDisposable
                     bossMask.Set(y, x, (byte)255);
             }
         ninjutsuReader = new(assets, alternateNinjutsu);
+
+        HudButton GroundButton(string name)
+        {
+            // A pressed button contracts during the swipe. Both sizes are valid ground HUD.
+            Mat image = Read(name, bright: true);
+            return new(image, .92, readGroundCoins ? image.Resize(default, .94, .94) : null);
+        }
 
         Mat Read(string name, bool bright = false)
         {
@@ -89,16 +90,25 @@ internal sealed class BountyBattleReader : IDisposable
             Cv2.CvtColor(rgba, gray, ColorConversionCodes.RGBA2GRAY);
             frameGray = gray;
         }
-        using var rope = new Mat(frameGray, new Rect(120, 565, 150, 135));
-        Cv2.InRange(rope, new Scalar(200), new Scalar(255), mask);
-        bool onRope = Match(mask, ropeDown) >= .88 || Match(mask, ropeUp) >= .88;
-        bool ground = !onRope && GroundButton(frameGray, new(80, 550, 230, 165), slide, pressedSlide) &&
-            GroundButton(frameGray, new(1010, 550, 180, 165), jump, pressedJump);
-        bool boss = bossSeen && (ground || onRope) || BossPortrait(rgba, frameGray) || BossBar(rgba);
-        var ninjutsu = bossSeen || boss || chargeThroughoutBattle && (ground || onRope)
-            ? ninjutsuReader.Read(rgba, frameGray, onRope, allowWhiteCharge: chargeThroughoutBattle) : default;
-        if (!ground && !onRope && !(boss && ninjutsu.Visible) && ninjutsu.FollowUp is null)
-            return new(frame, BountyTerrain.Unconfirmed, null);
+        bool onRope = rope.Visible(frameGray, new(120, 565, 150, 135), scores);
+        bool ground = !onRope && slide.Visible(frameGray, new(80, 550, 230, 165), scores) &&
+            jump.Visible(frameGray, new(1010, 550, 180, 165), scores);
+        bool controls = ground || onRope;
+        bool boss = bossSeen && controls || BossPortrait(rgba, frameGray) || BossBar(rgba);
+        (ScreenPoint? Ready, ScreenPoint? FollowUp) ninjutsu = default;
+        if (controls)
+        {
+            // The controls already confirm the battle, so no idle-icon search is needed.
+            if (boss || chargeThroughoutBattle)
+                ninjutsu = ReadNinjutsu(rgba, onRope, chargeThroughoutBattle, frameGray);
+        }
+        else
+        {
+            var icon = bossSeen || boss ? ninjutsuReader.Read(rgba, frameGray, onRope, chargeThroughoutBattle) : default;
+            if (!(boss && icon.Visible) && icon.FollowUp is null)
+                return new(frame, BountyTerrain.Unconfirmed, null);
+            ninjutsu = (icon.Ready, icon.FollowUp);
+        }
         bossSeen |= boss;
         return new(frame, bossSeen ? BountyTerrain.Boss : onRope ? BountyTerrain.Rope : BountyTerrain.Ground,
             ninjutsu.Ready, onRope, FollowUpNinjutsu: ninjutsu.FollowUp,
@@ -133,11 +143,68 @@ internal sealed class BountyBattleReader : IDisposable
         }
     }
 
-    private bool GroundButton(Mat gray, Rect bounds, Mat template, Mat pressed)
+    internal sealed class HudButton : IDisposable
     {
-        using var patch = new Mat(gray, bounds);
-        Cv2.InRange(patch, new Scalar(200), new Scalar(255), mask);
-        return Match(mask, template) >= .92 || readGroundCoins && Match(mask, pressed) >= .92;
+        private const int Block = 3;
+        private readonly Mat mask = new(), small = new();
+        private readonly double threshold;
+        private readonly Variant[] variants;
+        private (Variant Variant, Rect Area)? last;
+
+        internal HudButton(Mat image, double threshold, Mat? alternative = null)
+        {
+            this.threshold = threshold;
+            variants = alternative is null ? [Create(image)] : [Create(image), Create(alternative)];
+
+            Variant Create(Mat template)
+            {
+                Cv2.MeanStdDev(template, out _, out Scalar deviation);
+                double energy = deviation.Val0 * deviation.Val0 * template.Total();
+                return new(template, new(template, Block), energy * (1 - Math.Pow(threshold + .01, 2)));
+            }
+        }
+
+        internal bool Visible(Mat gray, Rect bounds, Mat scores)
+        {
+            using var patch = new Mat(gray, bounds);
+            Cv2.InRange(patch, new Scalar(200), new Scalar(255), mask);
+            if (last is { } hint && hint.Area.Right <= bounds.Width && hint.Area.Bottom <= bounds.Height)
+            {
+                // Only presence matters. Recheck every pixel at the last hit. Centering
+                // can only reduce the L2 error, which bounds the distance to the line
+                // through the centered patch: ||T||² (1 - correlation²). An error
+                // smaller than ||T||² also implies a positive dot product.
+                using var at = new Mat(mask, hint.Area);
+                if (Cv2.Norm(at, hint.Variant.Image, NormTypes.L2SQR) < hint.Variant.ErrorBudget)
+                    return true;
+            }
+            if (Cv2.CountNonZero(mask) == 0 && variants.All(v => v.ErrorBudget > 0)) return false;
+            TemplatePreview.Prepare(mask, small, Block);
+            foreach (var variant in variants)
+            {
+                if (!variant.Preview.MayMatch(small, new(0, 0, bounds.Width, bounds.Height), scores, threshold))
+                    continue;
+                Cv2.MatchTemplate(mask, variant.Image, scores, TemplateMatchModes.CCoeffNormed);
+                Cv2.MinMaxLoc(scores, out _, out double value, out _, out Point location);
+                if (!double.IsFinite(value) || value < threshold) continue;
+                last = (variant, new(location, variant.Image.Size()));
+                return true;
+            }
+            return false;
+        }
+
+        private sealed record Variant(Mat Image, TemplatePreview Preview, double ErrorBudget);
+
+        public void Dispose()
+        {
+            foreach (var variant in variants)
+            {
+                variant.Image.Dispose();
+                variant.Preview.Dispose();
+            }
+            mask.Dispose();
+            small.Dispose();
+        }
     }
 
     private double Match(Mat patch, Mat template, Mat? templateMask = null)
@@ -165,8 +232,12 @@ internal sealed class BountyBattleReader : IDisposable
                 Fraction(rgba, new(495, 82, 70, 3), static p => WeekendVision.Maximum(p) < 75) >= .9) return true;
         }
         using var name = new Mat(gray, new Rect(442, 32, 108, 42));
-        return Match(name, shadowName) >= .9 && Match(portrait, shadowPortrait) >= .9 ||
-            Match(name, hayabusaName) >= .9 && Match(portrait, hayabusaPortrait) >= .9;
+        TemplatePreview.Prepare(name, nameSmall, 2);
+        var area = new Rect(0, 0, name.Width, name.Height);
+        return shadowPreview.MayMatch(nameSmall, area, scores, .9) &&
+                Match(name, shadowName) >= .9 && Match(portrait, shadowPortrait) >= .9 ||
+            hayabusaPreview.MayMatch(nameSmall, area, scores, .9) &&
+                Match(name, hayabusaName) >= .9 && Match(portrait, hayabusaPortrait) >= .9;
     }
 
     private bool BossBar(Mat rgba)
@@ -206,7 +277,13 @@ internal sealed class BountyBattleReader : IDisposable
 
     public void Dispose()
     {
-        foreach (Mat image in new[] { slide, jump, pressedSlide, pressedJump, ropeDown, ropeUp, bossPortrait, bossLevel, bossMask,
+        slide.Dispose();
+        jump.Dispose();
+        rope.Dispose();
+        hayabusaPreview.Dispose();
+        shadowPreview.Dispose();
+        nameSmall.Dispose();
+        foreach (Mat image in new[] { bossPortrait, bossLevel, bossMask,
             hayabusaName, hayabusaPortrait, shadowName, shadowPortrait, gray, mask, hsv, scores })
             image.Dispose();
         ninjutsuReader.Dispose();
@@ -217,6 +294,7 @@ internal sealed class BountyBattleReader : IDisposable
 internal sealed class BountyBattle(bool autoRuns = false, string? assets = null) : IDisposable
 {
     private readonly BattleKernel kernel = new(assets, autoRuns ? NinjutsuMode.Oni : NinjutsuMode.Bounty);
+    private BattleFrameOrder decisions;
     private long generation;
     private long nextHudScan;
     private long lastHudAction;
@@ -226,6 +304,7 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
         Mat? skillHud = null)
     {
         FrameStamp frame = screen.Frame;
+        if (!decisions.Advance(frame, touch, stopping: !screen.Active)) return;
         if (generation != frame.Generation)
         {
             generation = frame.Generation;
@@ -271,9 +350,7 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null)
             : screen.Ninjutsu;
         kernel.UpdateNinjutsu(current, touch, ready, screen.FollowUpNinjutsu, pixels, rewardQuotaExhausted);
         // Inner slots are handled as activity actions above; only the outer two are weapons.
-        bool castWeapon = pixels is not null && kernel.TryWeapon(current, touch, pixels, innerY: null);
-        if (!castWeapon && !autoRuns)
-            kernel.TrySceneSkill(current, touch, screen.AdditionalWeapon);
+        kernel.TryWeapon(current, touch, pixels, innerY: null, sceneSkill: autoRuns ? null : screen.AdditionalWeapon);
     }
 
     public void Reset(FrameStamp frame, TouchLoop touch)

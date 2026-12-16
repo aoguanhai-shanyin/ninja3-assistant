@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -14,6 +15,8 @@ internal sealed class WorkerSupervisor
     private readonly string _workingDirectory;
     private bool _exiting;
     private long _revision;
+    private static readonly ConditionalWeakTable<Process, SemaphoreSlim> InputLocks = new();
+    private readonly record struct Share(int Slot, int Count, int Battles);
 
     internal WorkerSupervisor(string executable, string workingDirectory)
     {
@@ -29,13 +32,15 @@ internal sealed class WorkerSupervisor
         internal int Completed;
         internal double? Rate, Interval;
         internal long? Clicks = 0;
+        internal RuntimeStats? Performance;
+        internal Share Assigned = new(0, 1, 0);
         internal long Revision, LogRevision;
         internal bool LogDirty;
         internal readonly Queue<string> Log = new(100);
 
         internal AssistantSession Snapshot(long knownRevision) => new(key, folder, index, name, Process?.Id ?? 0, Mode,
             Paused, Stopping, Waiting, Completed, State, Status, Device, Probe, Rate, Clicks, Interval,
-            LogRevision > knownRevision ? Log.ToArray() : null, Revision);
+            LogRevision > knownRevision ? Log.ToArray() : null, Revision, Performance);
 
         internal void Message(string text)
         {
@@ -85,6 +90,8 @@ internal sealed class WorkerSupervisor
             session.Waiting = request.Mode == "run";
             session.Stopping = session.Paused = false;
             session.Rate = session.Interval = null;
+            session.Performance = null;
+            session.Assigned = new(0, 1, 0);
             session.Clicks = 0;
             session.State = request.Mode == "probe" ? "正在检测" : "正在启动";
             if (request.Mode == "probe") session.Probe = "正在检查连接…";
@@ -109,9 +116,14 @@ internal sealed class WorkerSupervisor
                 lock (_gate)
                 {
                     if (!ReferenceEquals(session.Process, process)) return;
+                    var previous = session.Performance;
+                    bool paused = session.Paused;
                     if (stderr) session.AddLog("运行组件：" + line);
                     else if (!Apply(session, line)) continue;
                     Commit(session);
+                    if (paused != session.Paused || previous?.Context != session.Performance?.Context ||
+                        session.Assigned == default && !ReferenceEquals(previous, session.Performance))
+                        Balance();
                 }
             }
         }
@@ -142,8 +154,55 @@ internal sealed class WorkerSupervisor
                 }
                 else if (session.Mode is "run" or "hayabusa-debug") session.Message("任务已结束。");
                 Commit(session);
+                Balance();
                 process.Dispose();
             }
+        }
+    }
+
+    // Stable slots spread slow work frames across the interval instead of waking
+    // every emulator together. Never send the extension to a legacy Worker.
+    private void Balance()
+    {
+        if (_exiting) return;
+        var active = _sessions.Values.Where(s => s is
+            { Process: not null, Mode: "run", Paused: false, Stopping: false, Performance.Context: not null }).ToArray();
+        int battles = active.Length > 1 ? active.Count(s => s.Performance!.Context == "combat") : 0;
+        for (int i = 0; i < active.Length; i++)
+        {
+            var session = active[i];
+            var next = new Share(i, active.Length, battles);
+            if (session.Assigned == next) continue;
+            session.Assigned = next;
+            _ = AllocateAsync(session, session.Process!, next);
+        }
+    }
+
+    private async Task AllocateAsync(Session session, Process process, Share share)
+    {
+        await Task.Yield();
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            string line = FormattableString.Invariant(
+                $"{{\"command\":\"frame-budget\",\"slot\":{share.Slot},\"count\":{share.Count},\"battles\":{share.Battles}}}");
+            await WriteLineAsync(process, line, timeout.Token, StillCurrent).ConfigureAwait(false);
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException)
+        {
+            lock (_gate)
+            {
+                if (!StillCurrent()) return;
+                session.Assigned = default;
+                session.AddLog("多实例采集分配未送达，下次上报时重试。");
+                Commit(session);
+            }
+        }
+
+        bool StillCurrent()
+        {
+            lock (_gate) return !_exiting && ReferenceEquals(session.Process, process) &&
+                session.Assigned == share && !session.Stopping;
         }
     }
 
@@ -169,6 +228,7 @@ internal sealed class WorkerSupervisor
             {
                 case "window-ready": s.Waiting = false; break;
                 case "backend": s.Device = "识别设备：" + value.GetString(); break;
+                case "diagnostic": s.AddLog(value.GetString() ?? ""); break;
                 case "status":
                     if (s.State == "正在启动") s.State = "运行中";
                     if (value.ValueKind == JsonValueKind.String) s.Message(value.GetString() ?? "");
@@ -186,9 +246,10 @@ internal sealed class WorkerSupervisor
                     else if (!s.Paused && wasPaused) s.Message("正在继续，重新识别当前画面…");
                     break;
                 case "metrics":
+                    s.Performance = RuntimeStats.Read(value);
                     if (value.TryGetProperty("recognitionHz", out var rate))
                     {
-                        s.Rate = rate.GetDouble();
+                        s.Rate = s.Performance?.RecognitionHz ?? rate.GetDouble();
                         s.Clicks = value.GetProperty("touch").GetProperty("executed").GetInt64();
                     }
                     else
@@ -280,11 +341,20 @@ internal sealed class WorkerSupervisor
         return success;
     }
 
-    private static async Task WriteCommandAsync(Process process, string command, CancellationToken stop)
+    private static Task WriteCommandAsync(Process process, string command, CancellationToken stop) =>
+        WriteLineAsync(process, "{\"command\":\"" + command + "\"}", stop);
+
+    private static async Task WriteLineAsync(Process process, string line, CancellationToken stop, Func<bool>? current = null)
     {
-        await process.StandardInput.WriteLineAsync(("{\"command\":\"" + command + "\"}").AsMemory(), stop)
-            .ConfigureAwait(false);
-        await process.StandardInput.FlushAsync(stop).ConfigureAwait(false);
+        var gate = InputLocks.GetValue(process, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(stop).ConfigureAwait(false);
+        try
+        {
+            if (current?.Invoke() is false) return;
+            await process.StandardInput.WriteLineAsync(line.AsMemory(), stop).ConfigureAwait(false);
+            await process.StandardInput.FlushAsync(stop).ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
     }
 
     private static async Task<bool> StopAsync(Process process)

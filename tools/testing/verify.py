@@ -4,6 +4,7 @@ import subprocess
 import sys
 
 from ninja3_assistant.paths import project_root
+from tools.build.build_activity import worker_abi
 
 
 def main():
@@ -19,6 +20,13 @@ def main():
     test_project = 'tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj'
     targets = ['--worker', worker, '--runner', runner]
     replay = [sys.executable, '-m', 'tools.testing.worker_replay', *targets]
+
+    def activity_command():
+        # The ABI is available only after publishing the Worker in this run.
+        output = root / 'build' / 'core-activities' / worker_abi(worker)
+        return [sys.executable, '-m', 'tools.build.build_activity', '--all', '--output-dir', output,
+                '--worker', worker, '--dotnet', args.dotnet]
+
     steps = (
         ('Compile NinjaTouch', ['cmd.exe', '/d', '/c', r'native_touch\build.cmd']),
         ('Publish frame Worker', [args.dotnet, 'publish', 'worker/Ninja3Worker.csproj', '-c', 'Release',
@@ -28,9 +36,7 @@ def main():
         ('Frame-loop and SDK timing regression', [*replay, '--mode', 'verify']),
         ('Replace, reject and unload activity DLLs', [sys.executable, '-m', 'tools.testing.verify_activity_plugins',
                                                      *targets, '--dotnet', args.dotnet]),
-        ('Build and bind every registered activity', [sys.executable, '-m', 'tools.build.build_activity', '--all',
-                                                     '--output-dir', str(root / 'build' / 'core-activities'),
-                                                     '--worker', worker, '--dotnet', args.dotnet]),
+        ('Build and bind every registered activity', activity_command),
         ('Slow control reader regression', [*replay, '--mode', 'verify-output']),
         ('Family abyss schedule, settings and progress', [*replay, '--mode', 'verify-family-abyss-schedule']),
         ('Shared SDK capture and touch connection', [sys.executable, '-m', 'tools.testing.verify_sdk_session',
@@ -43,7 +49,7 @@ def main():
     )
     for name, command in steps:
         print(f'== {name} ==', flush=True)
-        result = subprocess.run(command, cwd=root, check=False)
+        result = subprocess.run(command() if callable(command) else command, cwd=root, check=False)
         if result.returncode:
             return result.returncode
     return 0

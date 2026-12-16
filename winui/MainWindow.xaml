@@ -471,6 +471,18 @@
                         </Border>
                     </Grid>
 
+                    <Expander x:Name="PerformancePanel" AutomationProperties.AutomationId="PerformancePanel"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Expander.Header>
+                            <TextBlock x:Name="PerformanceHeading" Text="性能监控" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        </Expander.Header>
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="PerformanceDetail" AutomationProperties.AutomationId="PerformanceDetail"
+                                       LineHeight="24" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                            <TextBlock Foreground="{StaticResource AssistantMutedBrush}" FontSize="12" TextWrapping="Wrap"
+                                       Text="帧率与资源用量取最近一次采样。耗时按本次运行统计，P95 表示 95% 的样本在该时间内完成。画面到按下只计算即时输入。" />
+                        </StackPanel>
+                    </Expander>
                     <Grid>
                         <TextBlock x:Name="LogSection" Text="运行记录" FontSize="17" FontWeight="SemiBold" />
                         <TextBlock HorizontalAlignment="Right" Text="场景与调试另存本地记录" Foreground="{StaticResource AssistantMutedBrush}" FontSize="11" />

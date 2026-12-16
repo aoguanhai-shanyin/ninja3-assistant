@@ -189,7 +189,6 @@ internal sealed partial class WeekendOni
             else roster.Close(touch);
             return;
         }
-        navigation.ReadHall(rgba);
         var player = roster.OnlinePlayers(words, evidence, bgra, navigation,
                 roster.FirstOfflineRow(evidence, bgra, navigation))
             .FirstOrDefault(candidate => !invites.AlreadyInvited(candidate));

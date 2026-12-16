@@ -26,6 +26,7 @@ $out = ".\build\debug-activities\$id"
 | 要定位的问题 | 离线操作 | 看什么 |
 | --- | --- | --- |
 | 某项日常识别或决策错误 | `& $py -m tools.testing.verify_daily_worker --worker $worker --assets $assets --tasks bounty_s` | 只回放该任务的固定画面，检查退出码和该项 `passed`。需要本地历史素材，精确路径在 [cases()](../tools/testing/verify_daily_worker.py)。 |
+| 忍术出手、武器二段、连携或周末活动识别延迟 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-combat-performance --repository . --assets $assets --rounds 5` | 使用完整候选包资源。查看各组的平均值、P50、P95 和周末推理后端，详见[回放范围](../tests/README.md#忍术武器连携和周末活动)。 |
 | 悬赏列表出现邀请后错误进队 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-activity-settlement --activity board-invite-152 --repository . --assets $assets` | 使用固定画面检查接受、拒绝及进入房间的动作。其他场景的输入见[场景分发](../tests/Ninja3Worker.Tests/Replays/ActivitySettlementReplay.cs)。 |
 | 缺少游戏截图，先查调度或计数 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-regional-boss-progress` | 使用临时进度目录和子进程，检查重复结算、并发计数和次日重置。 |
 | 验证选中的 Boss 策略 DLL | 运行下一段版本校验 | 暂停、过期帧及触控回执断言直接运行候选 DLL 的时间线实现。 |
@@ -75,7 +76,7 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 | `battle_pass` | [BattlePassRewards.cs](../worker/Activities/Daily/BattlePassRewards.cs) | 场景 `battle-pass` | 日常 `battle_pass` |
 | `workshop` | [CreativeWorkshop.cs](../worker/Activities/Workshop/CreativeWorkshop.cs) | 场景 `creative-workshop`、`workshop-course` | 日常 `workshop` |
 | `regional_boss` | [RegionalBoss.cs](../worker/Activities/Regional/RegionalBoss.cs) | `verify-regional-boss-progress`。有素材时运行 `verify-regional-boss-policy --repository .` | 日常 `regional_boss` |
-| `family-boss`、`family-boss-invite` | [FamilyBoss.cs](../worker/Activities/Family/FamilyBoss.cs) | `family-boss-create`、`family-boss-claim` 覆盖建队领奖。`family-boss-152-abyss-recovery`、`family-boss-152-slow-load`、`family-boss-152-hard-locked` 回放误入深渊、慢载入和困难未解锁 | 自建用日常 `family_boss`。来宾用 `--family-boss-help`，等待邀请 |
+| `family-boss`、`family-boss-invite` | [FamilyBoss.cs](../worker/Activities/Family/FamilyBoss.cs) | `family-boss-create`、`family-boss-claim` 覆盖建队领奖。场景 `family-boss-roster` 检查裁切名单、跳过战斗中成员、过期输入重试、未就绪时继续邀请第 4 人及能出发时优先开战。加 `--plugin <family-boss.dll>` 可核对实际加载的策略及 SHA-256。`family-boss-152-abyss-recovery`、`family-boss-152-slow-load`、`family-boss-152-hard-locked` 回放误入深渊、慢载入和困难未解锁 | 自建用日常 `family_boss`。来宾用 `--family-boss-help`，等待邀请 |
 | `family-war` | [FamilyWarActivity.cs](../worker/Activities/Family/FamilyWarActivity.cs) | `family-war-152-shortcut`、`family-war-152-team-settlement`、`family-war-152-top-scroll` 覆盖进场、团本提交和积分页。`family-war-152-head-decision`、`family-war-152-head-defeat`、`family-war-152-final-score-scroll` 回放头目战决策、战败和赛后积分页。另有 `family-war-return-for-upper-chest`、`family-war-last-five-seconds` | `--family-war-enabled`。补位用 `--family-war-autofill` |
 | `family-abyss`、`family-abyss-rewards` | [FamilyAbyssChallenge.cs](../worker/Activities/Abyss/FamilyAbyssChallenge.cs) | [调度回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssScheduleReplay.cs)用 `verify-family-abyss-schedule`，无需截图。[战斗回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssBattleReplay.cs)用 `verify-family-abyss-battle`。配卡场景 `family-abyss-card-prestart`、`family-abyss-card-attempt-drop` 验证开战前六白及掉次数换保命卡。其他固定场景包括 `family-abyss-preparation`、`family-abyss-rewards`、`family-abyss-settlement` | `--family-abyss-enabled`，调度器按时段分别创建挑战或领奖策略 |
 | `abyss` | [AbyssPreparation.cs](../worker/Activities/Abyss/AbyssPreparation.cs) | 场景 `abyss`、`abyss-claims`、`abyss-full` | `--abyss-enabled` |
@@ -156,7 +157,7 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 先确认目标实例只有一个输入控制者。控制器启动、状态、暂停、恢复及退出见[实测约定](../AGENTS.md#游戏实测)。例如，已连接目标服务后，只调邮件可用 `python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail`。普通日常会按业务规则实际点击或领取。`--mode run` 必须显式启用至少一项任务。抢队间隔可用 `--join-interval-ms` 设置，默认 30 毫秒。
 
-需要测试独立更新时，对目标 Worker 构建单个 ID 并加 `--install`。此操作会替换当前用户所有实例可见的同名覆盖。已有覆盖先保留可恢复的原文件。让 Worker **新建该活动**，在状态日志中核对载入的文件名及哈希前缀，然后通过新帧、期望动作及完成或重试状态验收。Boss 可用完整 `strategyVersion` 核对预检和运行时的策略身份。
+需要测试独立更新时，对目标 Worker 构建单个 ID 并加 `--install`。当前用户使用同一构建的实例共享该版本。用 `--versions` 查看下一次冷启动的选择，用 `--rollback` 恢复已校验的上个版本。让 Worker **新建该活动**，在状态日志中核对载入的文件名及哈希前缀，然后通过新帧、期望动作及完成或重试状态验收。Boss 可用完整 `strategyVersion` 核对预检和运行时的策略身份。自动留证的画面可先做[离线异常回放](../worker/README.md#离线异常回放)。
 
 报告写明活动 ID、Worker 构建标识、插件哈希或内置版本、执行的回放场景和结果。若进行实测，再附实例、观察或输入模式、关键画面和进度。缺少素材时列出缺失路径及尚待验证的行为。
 
@@ -173,6 +174,11 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 152 的非计分单局可用 `--weekend-mode unlimited --weekend-wall-review`；只有新帧确认剩余积分场次为 0 才会匹配。加 `--weekend-wall-terrain --weekend-wall-two-tap --weekend-wall-fresh --weekend-sprint-test --weekend-opening-assets <assets>` 验证屋顶规则和超级起步。加速由按钮图触发，不等 GO；约 5 秒内按帧用独立触点连续点击，阶段退出、旧帧和真实复活不复用旧触控计划。两段跳与忍术原来共用触点，越障期间保留第二跳，等落地恢复正常跳滑。高屋顶必须同时看见近处暗墙面和亮瓦沿，普通室内和远处背景不触发。回放以 `WeekendRaceSettlementTests` 和本地 `race-tall-roof` 实拍帧分别核对时序和屋顶识别，落地成功还需实机确认。
 
 ### 雪落忍界单人日常
+离线场景 `warm-snow-safe-room` 用 `tests/fixtures/warm-snow/` 下的休息雕像、赤面鬼传送门、光效魂罐、章节向导、结算向导和商店画面检查单人探索。可加 `--plugin <warm_snow.dll>` 验证独立策略。
+
+- 楼梯背景的休息雕像使用 `rest-statue-stairs-171651.png` 和 `rest-statue-stairs-171810.png` 两张本地实拍。先确认房间计时和菜单。仅在单人探索缺少其他目标时，才对较低分的头像匹配复核左右两团蓝火和底座。模拟第一次触控过期，验证下一帧可以重新靠近。首领门需同时看到红色头像、两侧光环、金色名称和下方的走近提示，进入后还要确认挑战弹窗。
+- 探索模式已读日常、房间菜单可见且安全房或雕像连续 12 秒无进展时，尝试一次「暂时离开」、复查日常并续跑。读回日常和回到原房间均不计为恢复成功。须看到可用传送门、后续选择或确认页、战斗或结算。超时后保留已领取的进度并报告暂缓。
+
 在「限时活动 → 雪落忍界」打开「启用雪落忍界单人日常」，或仅验证目标实例时运行候选 Worker：
 `Ninja3Worker.exe --mode run --folder <MuMu目录> --index <实例> --daily-tasks warm_snow`。默认关闭，不依赖「每日清理」总开关，不接多人、榜单、商店或成就；单人使用活动试用角色，不切换悬赏小队。
 

@@ -33,10 +33,14 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
     private readonly GameScreenReader controls = new(assets);
     private readonly Mat stampMatches = new();
     private long controlsMissingSince;
+    private bool inRace;
+    internal Mat UprightGray => controls.PreparedMatcher.Gray;
 
     public WeekendScreen Read(FrameStamp stamp, Mat rgba)
     {
-        WeekendScores scores = model.Read(stamp, rgba, rgba: true);
+        Mat gray = controls.PrepareUprightGray(rgba);
+        WeekendScores scores = model.ReadCourse(stamp, gray, inRace);
+        inRace = false;
         WeekendPhase phase = HasRaceResultProfile(rgba) ? WeekendPhase.ResultProfile :
             scores.Has("finish") ? WeekendPhase.Finish :
             HasResultConfirm(scores, rgba) ? WeekendPhase.Result :
@@ -48,9 +52,9 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
             return new(stamp, WeekendPhase.Lobby, scores, LegacyStartVisible: true);
         if (XumiVision.RelayVisible(rgba) || GreenRelay(rgba))
             return new(stamp, WeekendPhase.Relay, scores);
-        if (scores.Has("race-marker-current") || scores.Has("race-distance") || scores.Has("race-effect"))
+        if (scores.Racing)
         {
-            controls.PrepareUprightGray(rgba);
+            inRace = true;
             bool obscured = Smoke(rgba);
             bool grounded = controls.Match("battle-slide") is not null;
             bool visible = grounded || HasJumpGlyph(rgba) || controls.Match("battle-jump") is not null ||

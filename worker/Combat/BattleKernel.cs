@@ -4,6 +4,25 @@ namespace Ninja3Worker;
 
 internal enum SkillStart { AsSoonAsReady, AfterBossAppears }
 
+// TouchLoop validates each submitted plan. Observations without a tap must
+// also be ordered: an older HUD cannot arm a second press or undo a newer stop.
+internal struct BattleFrameOrder
+{
+    private FrameStamp latest;
+
+    internal readonly long Generation => latest.Generation;
+
+    internal bool Advance(FrameStamp frame, TouchLoop touch, bool stopping = false)
+    {
+        if (stopping && frame == latest) return touch.IsCurrent(frame);
+        if (frame.Generation == latest.Generation &&
+            (frame.Sequence <= latest.Sequence || frame.CapturedAt < latest.CapturedAt)) return false;
+        if (frame.CapturedAt > Qpc.Now || !touch.IsCurrent(frame)) return false;
+        latest = frame;
+        return true;
+    }
+}
+
 internal readonly record struct BattleIntent(bool Skate, bool StayLow, bool Ninjutsu, bool Weapons,
     SkillStart NinjutsuStart = SkillStart.AsSoonAsReady, SkillStart WeaponStart = SkillStart.AsSoonAsReady)
 {
@@ -26,6 +45,8 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
         layout ?? (assets is null ? null : BloodShadowLayout.ForWorker()));
     internal HayabusaWeapons Weapons { get; } = new(readTrainingCountdown: trainingWeapons, allowSecondStage: true);
     private long lastWeapon, lowCoinsUntil;
+    private BattleFrameOrder decisions, weaponFrames;
+    private Task<bool>? weaponPress;
     internal void DriveGround(FrameStamp frame, TouchLoop touch, bool enabled, bool lowCoinBand = false)
     {
         if (!enabled)
@@ -45,41 +66,45 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
         Ninjutsu.Update(game, touch, ready, followUp, rgba, rewardQuotaExhausted, status, submitted);
 
     // Layout and suppression come from the current activity. The full cast/ack/recast stays here.
-    internal bool TryWeapon(GameScreen game, TouchLoop touch, Mat rgba, int? innerY, int hold = 35,
+    internal bool TryWeapon(GameScreen game, TouchLoop touch, Mat? rgba, int? innerY, int hold = 35,
         ScreenPoint? first = null, Action<string>? report = null, bool allowed = true,
-        bool suppressed = false, int minimumGapMs = 75, bool confirmCooldown = false, bool singleReadyFrame = false)
+        bool suppressed = false, int minimumGapMs = 75, bool confirmCooldown = false, bool singleReadyFrame = false,
+        ScreenPoint? sceneSkill = null)
     {
         long now = game.Frame.CapturedAt;
-        var offer = Weapons.Observe(rgba, first, now, innerY, confirmCooldown, singleReadyFrame);
-        if (Weapons.CooldownConfirmed is { } spent)
+        long previous = weaponFrames.Generation;
+        if (!game.Is(GameScene.Battle) || Qpc.Now - now > Qpc.Milliseconds(200) ||
+            !weaponFrames.Advance(game.Frame, touch)) return false;
+        if (previous != 0 && previous != game.Frame.Generation) ResetWeaponState();
+        var offer = rgba is null ? null : Weapons.Observe(rgba, first, now, innerY, confirmCooldown, singleReadyFrame);
+        if (rgba is not null && Weapons.CooldownConfirmed is { } spent)
             report?.Invoke($"已确认{(spent.X == 634 ? "连携" : "武器")}进入冷却 ({spent.X},{spent.Y})。");
-        bool second = Weapons.SecondStageOffer.HasValue;
-        if (suppressed || (!allowed && !second) || offer is not { } point ||
-            (lastWeapon != 0 && now - lastWeapon < Qpc.Milliseconds(minimumGapMs)) ||
-            BattleNinjutsu.Submit(game, touch, point, finger: 4, hold: hold) is not { } receipt)
+
+        // A card or a pending press owns finger 4, but still observe this HUD.
+        // Observe ranks recasts above new weapons/links. A visible scene skill
+        // (e.g. Xumi formation) takes precedence over retrying an unspent icon.
+        if (suppressed || weaponPress is { IsCompleted: false }) return false;
+        bool second = offer.HasValue && Weapons.SecondStageOffer == offer;
+        if ((!allowed && !second) || !GapElapsed(minimumGapMs)) offer = null;
+        bool useSceneSkill = sceneSkill.HasValue && GapElapsed(400) &&
+            (offer is null || Weapons.RetryOffer == offer);
+        if ((useSceneSkill ? sceneSkill : offer) is not { } point ||
+            BattleNinjutsu.Submit(game, touch, point, finger: 4, hold: useSceneSkill ? 20 : hold) is not { } receipt)
             return false;
-        Weapons.Accepted(point, receipt);
+        weaponPress = receipt;
         lastWeapon = now;
+        if (useSceneSkill) return true;
+        Weapons.Accepted(point, receipt);
         report?.Invoke($"已提交{(point.X == 634 ? "连携" : second ? "武器二段" : "武器一段")} ({point.X},{point.Y})。");
         return true;
-    }
 
-    // Some scenes expose another positively-identified skill (e.g. Xumi's
-    // formation). It shares the weapon finger but does not arm a weapon stage.
-    internal bool TrySceneSkill(GameScreen game, TouchLoop touch, ScreenPoint? ready,
-        int hold = 20, int minimumGapMs = 400)
-    {
-        long now = game.Frame.CapturedAt;
-        if (ready is not { } point || (lastWeapon != 0 && now - lastWeapon < Qpc.Milliseconds(minimumGapMs)) ||
-            BattleNinjutsu.Submit(game, touch, point, finger: 4, hold: hold) is null)
-            return false;
-        lastWeapon = now;
-        return true;
+        bool GapElapsed(int ms) => lastWeapon == 0 || now - lastWeapon >= Qpc.Milliseconds(ms);
     }
 
     internal void ResetWeaponState()
     {
         lastWeapon = 0;
+        weaponPress = null;
         Weapons.Reset();
     }
 
@@ -106,6 +131,7 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
     public void Decide(BountyBattleScreen screen, Mat rgba, TouchLoop touch, Action<string>? report = null)
     {
         var frame = screen.Frame;
+        if (!decisions.Advance(frame, touch, stopping: !screen.Active)) return;
         if (frame.Generation != generation)
         {
             Stop(frame, touch);

@@ -2,7 +2,8 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class WarmSnowDaily(string assets, Action<string> status, bool exploreAfterDaily = false) : IActivity, IDeferredActivityHandoff
+internal sealed class WarmSnowDaily(string assets, Action<string> status, bool exploreAfterDaily = false,
+    Func<DateTimeOffset>? clock = null) : IActivity, IDeferredActivityHandoff, IInvitationResume
 {
     public static IActivity Create(string assets, Action<string> status, bool explore) =>
         new WarmSnowDaily(assets, status, explore);
@@ -11,6 +12,9 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
     private readonly WarmSnowCombat combat = new(assets);
     private readonly WarmSnowRopeDodge dodge = new();
     private readonly WarmSnowClaimFlow claims = new();
+    private readonly WarmSnowSafeRoom safeRoom = new();
+    private readonly VerifiedPageWait<WarmSnowPanel> pageWait = new();
+    private string? stalledAt;
     private WarmSnowTalentFlow? talents;
     private bool settledForTalents;
     private readonly Mat rgba = new();
@@ -31,14 +35,15 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
     private bool relicTaskClaimed, killTaskClaimed;
     private int relicOpportunities, killOpportunities;
     private int moveSteps, rooms, rounds, relicProbes, blankPortalTries;
-    private bool inspectedRelic, approachedRestStatue;
+    private bool inspectedRelic, approachedRestStatue, pendingRestStatue;
     private string? deferred;
 
     public Task Completion => completion.Task;
     public int CaptureRate => FrameLoop.MenuRate;
     public CaptureContext CaptureMode => controls is not null || lastBattle > 0 &&
         (Qpc.Now - lastBattle < Qpc.Milliseconds(3_000) || combat.AwaitingVisibleBranch(Qpc.Now))
-        ? CaptureContext.Combat : CaptureContext.Work;
+        ? CaptureContext.Combat : pageWait.Active && Qpc.Now < nextAction
+            ? CaptureContext.Responsive : CaptureContext.Work;
     public bool Parked => handoff.Parked;
     public bool IsExtra => false;
     public void RequestHandoff(bool requested) => handoff.Requested = requested;
@@ -49,6 +54,18 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         lastTransition = Qpc.Now;
     }
 
+    public bool RecognizesOwnScene => controls is not null || run.Stage != WarmSnowRunStage.Unknown ||
+        page.Panel is not (WarmSnowPanel.Unknown or WarmSnowPanel.Home or WarmSnowPanel.Hall);
+
+    public void ResumeAfterInvitation(long elapsed)
+    {
+        // Preserve room progress, claims and portal intent. The next input generation
+        // already clears outstanding presses and combat plans.
+        if (started != 0) started += elapsed;
+        lastTransition = Qpc.Now;
+        lastBattle = nextAction = nextGroundDodgeAt = 0;
+    }
+
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
@@ -56,17 +73,22 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             bareBook && relics == 3, preferCombat: lastBattle != 0 || portalIssued, explore: exploreAfterDaily,
             skipRoomRelic: exploreAfterDaily && (inspectedRelic || relicProbes >= 3), skipBlankPortal: blankPortalTries >= 2,
             difficultyVerified: difficultyVerified);
+        if (run.Stage == WarmSnowRunStage.SafeRoom)
+            run = WarmSnowSafeRoom.Resolve(reader, rgba, run, exploreAfterDaily);
     }
 
-    public void Decide(FrameStamp frame, TouchLoop touch)
+    public void Decide(FrameStamp frame, TouchLoop touch) => Decide(frame, touch, Qpc.Now);
+
+    internal void Decide(FrameStamp frame, TouchLoop touch, long now)
     {
         if (completion.Task.IsCompleted || Parked) return;
-        long now = Qpc.Now;
         if (started == 0) lastTransition = started = now;
         if (generation != frame.Generation)
         {
             generation = frame.Generation;
+            pageWait.Reset();
             pending = null;
+            pendingRestStatue = false;
             pendingClaim = WarmSnowClaimAction.None;
             claims.Reset();
             combat.Stop(frame, touch);
@@ -76,23 +98,42 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         if (pending is not null)
         {
             if (pending.IsCompletedSuccessfully && pending.Result)
+            {
                 claims.ConfirmDispatch(pendingClaim, now);
+                if (pendingRestStatue)
+                {
+                    approachedRestStatue = true;
+                    blankPortalTries = 0;
+                }
+            }
             pending = null;
+            pendingRestStatue = false;
             pendingClaim = WarmSnowClaimAction.None;
         }
 
         string state = controls is not null ? "战斗" : page.Panel != WarmSnowPanel.Unknown ?
             page.Panel.ToString() : run.Stage == WarmSnowRunStage.Unknown ? UnknownState : run.Stage.ToString();
-        if (ConfirmTransition(state, ref lastConfirmedState)) lastTransition = now;
+        bool transitioned = ConfirmTransition(state, ref lastConfirmedState);
+        if (transitioned) lastTransition = now;
         if (state != previous)
         {
             previous = state;
             status("雪落忍界：" + state);
         }
-        bool eventOpen = WarmSnowDailyPage.IsOpen(DateTimeOffset.UtcNow);
-        if (!eventOpen ||
-            BudgetReached(now - started, rooms, rounds, exploreAfterDaily))
+        bool eventOpen = WarmSnowDailyPage.IsOpen(clock?.Invoke() ?? DateTimeOffset.UtcNow);
+        if (!eventOpen || BudgetReached(now - started, rooms, rounds, exploreAfterDaily))
             deferred ??= "雪落忍界已到本次验证上限或活动结束，保留未完成日常。";
+        else if (stalledAt == UnknownState && !handoff.Returning && !leaving &&
+            (controls is not null || transitioned && (page.Panel == WarmSnowPanel.RunResults ||
+                run.Stage is WarmSnowRunStage.Chest or WarmSnowRunStage.BookLoot or WarmSnowRunStage.RelicLoot or WarmSnowRunStage.Portal)))
+        {
+            // A late battle HUD or new loot before the hard timeout supersedes the pending
+            // unknown-screen exit. Revisiting an unchanged safe room or the menus does not.
+            stalledAt = deferred = null;
+            status($"恢复成功 · 雪落忍界 · 重新确认本局进度（{state}），继续探索。");
+        }
+        if (deferred is null && !handoff.Returning && safeRoom.ConfirmProgress(page, run, controls is not null))
+            status($"恢复成功 · 雪落忍界 · 续跑后已确认新的进展（{state}）。");
         if (controls is not null && now - lastTransition > Qpc.Milliseconds(660_000))
         {
             combat.Stop(frame, touch);
@@ -102,6 +143,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         }
         if (controls is { } hud)
         {
+            pageWait.Reset();
             visitHadBattle = true;
             inspectedRelic = approachedRestStatue = false;
             relicProbes = blankPortalTries = 0;
@@ -143,14 +185,21 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             lastBattle = 0;
         }
 
-        if (now - lastTransition > Qpc.Milliseconds(69_000))
-            deferred ??= $"雪落忍界卡在 {state}，未确认下一步。";
+        if (deferred is null && now - lastTransition > Qpc.Milliseconds(69_000))
+        {
+            deferred = $"雪落忍界卡在 {state}，未确认下一步。";
+            stalledAt = state;
+            status(state == UnknownState ? "自动恢复 · 雪落忍界 · 连续 69 秒未识别画面，等待确认本局进度。" :
+                "恢复失败 · 雪落忍界 · " + deferred);
+        }
         if (now - lastTransition > Qpc.Milliseconds(90_000))
         {
             completion.TrySetException(new ActivityDeferredTodayException(deferred ?? "雪落忍界未确认进度。"));
             return;
         }
-        if (now < nextAction) return;
+        if (now < nextAction && !pageWait.Confirm(frame, page.Panel)) return;
+        pageWait.Reset();
+        nextAction = 0;
 
         var claim = claims.Decide(page, now);
         if (claim.Point is { } claimButton)
@@ -175,7 +224,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             leaving |= LeaveAfterDaily(solved, exploreAfterDaily) || deferred is not null;
             checkReachedSafeRoom = false;
             readTasks = false;
-            Tap(page.Close);
+            Tap(page.Close, destination: WarmSnowPanel.Landing);
             return;
         }
         if (page.Panel == WarmSnowPanel.Home)
@@ -183,14 +232,14 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             if (leaving || handoff.Returning || deferred is not null)
             {
                 if (handoff.Returning && !leaving && deferred is null) handoff.ConfirmHome();
-                else if (solved)
+                else if (solved && stalledAt is null)
                 {
                     if (exploreAfterDaily && deferred is not null) status(deferred);
                     completion.TrySetResult();
                 }
                 else completion.TrySetException(new ActivityDeferredTodayException(deferred!));
             }
-            else Tap(page.Next);
+            else Tap(page.Next, destination: WarmSnowPanel.Hall);
             return;
         }
 
@@ -198,14 +247,22 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         {
             resultCounted = false;
             if (handoff.Requested) handoff.TryBegin();
-            if (page.Panel == WarmSnowPanel.Hall) Tap(leaving || handoff.Returning || deferred is not null ? page.Close : page.Next);
+            if (page.Panel == WarmSnowPanel.Hall)
+            {
+                bool exit = leaving || handoff.Returning || deferred is not null;
+                Tap(exit ? page.Close : page.Next, destination: exit ? WarmSnowPanel.Home : WarmSnowPanel.Landing);
+            }
             else
             {
                 ScreenPoint? solo = !leaving && !handoff.Returning && deferred is null && eventOpen && !readTasks
                     ? reader.Match("warm-snow/solo") : null;
                 var action = WarmSnowReturnFlow.LandingAction(page, readTasks, leaving, handoff.Returning,
                     deferred is not null, eventOpen, solo);
-                Tap(action, action.HasValue && action == solo ? 2700 : 1250);
+                if (action.HasValue && action == solo)
+                {
+                    if (Tap(action, 2700)) approachedRestStatue = false;
+                }
+                else Tap(action, destination: action == page.Close ? WarmSnowPanel.Hall : WarmSnowPanel.DailyTasks);
             }
             return;
         }
@@ -246,9 +303,10 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
                 moveSteps = 0;
             }
             if (page.Panel == WarmSnowPanel.RunExitMenu && handoff.Requested) handoff.TryBegin();
-            readTasks = !exploreAfterDaily || !solved;
+            readTasks = !exploreAfterDaily || !solved || checkReachedSafeRoom;
             visitHadBattle = false;
-            Tap(WarmSnowReturnFlow.FindReturn(page), 1800);
+            Tap(WarmSnowReturnFlow.FindReturn(page), 1800,
+                destination: page.Panel == WarmSnowPanel.RunExitMenu ? WarmSnowPanel.Landing : WarmSnowPanel.Unknown);
             return;
         }
 
@@ -282,6 +340,14 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         {
             Tap(run.Point, run.Stage == WarmSnowRunStage.ClearConfirm ? 2800 : 1400);
             return;
+        }
+        // Only a verified room menu may start the one save-and-resume attempt.
+        // Reuse the normal temporary exit, daily readback and solo entry path.
+        if (exploreAfterDaily && !readTasks && !leaving && !handoff.Requested && !handoff.Returning &&
+            deferred is null && !checkReachedSafeRoom && safeRoom.TryRecheck(run, now - lastTransition))
+        {
+            checkReachedSafeRoom = true;
+            status("自动恢复 · 雪落忍界 · 安全房未确认下一步，暂时离开复查日常后尝试继续本局。");
         }
         if (deferred is not null || handoff.Returning || checkReachedSafeRoom)
         {
@@ -340,7 +406,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
                 schoolSelected = true;
                 moveSteps = 0;
             }
-            if (run.Stage == WarmSnowRunStage.RestStatueApproach) approachedRestStatue = true;
+            if (run.Stage == WarmSnowRunStage.RestStatueApproach) pendingRestStatue = true;
             if (run.Stage == WarmSnowRunStage.Equip) verifyEquippedRelic = true;
             if (run.Stage == WarmSnowRunStage.RelicLoot) relicProbes++;
             if (run.Stage == WarmSnowRunStage.Chest)
@@ -353,13 +419,15 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             if (run.Stage is WarmSnowRunStage.Chest or WarmSnowRunStage.TempleWalk) portalIssued = false;
         }
 
-        bool Tap(ScreenPoint? point, int interval = 1250, WarmSnowClaimAction action = WarmSnowClaimAction.None)
+        bool Tap(ScreenPoint? point, int interval = 1250, WarmSnowClaimAction action = WarmSnowClaimAction.None,
+            WarmSnowPanel destination = WarmSnowPanel.Unknown)
         {
             if (point is not { } target) return false;
             var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!new GameScreen(frame, GameScene.Unknown).TapAt(target, touch, finger: 3, holdMs: 38, pressed: receipt))
                 return false;
             pending = receipt.Task;
+            if (destination != WarmSnowPanel.Unknown) pageWait.Begin(frame, destination, pending, 38);
             pendingClaim = action;
             awaitingSince = now;
             nextAction = now + Qpc.Milliseconds(interval);

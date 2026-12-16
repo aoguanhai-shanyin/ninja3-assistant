@@ -130,17 +130,27 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
             selected = !hasFamilyTab && i == 1 ? BountyRecruitTab.Chat : (BountyRecruitTab)i;
         }
         if (selected is null) return null;
-        using var footer = new Mat(uprightRgba, new Rect(1220, 704, 30, 7));
-        Scalar bar = Cv2.Mean(footer);
-        bool expected = familyOnly && selected == BountyRecruitTab.Friends
-            ? bar.Val0 is > 25 and < 85 && bar.Val1 > bar.Val0 + 5 && bar.Val2 > bar.Val1 + 10
-            : selected == BountyRecruitTab.Chat
-            ? bar.Val0 is > 64 and < 85 && bar.Val1 is > 79 and < 101 && bar.Val2 is > 109 and < 132
-            : bar.Val0 is > 28 and < 47 && bar.Val1 is > 41 and < 60 && bar.Val2 is > 65 and < 86;
-        return expected
-            ? new(new(frame, GameScene.TeamRoom, Back: new(750, 350)),
-                familyOnly && selected == BountyRecruitTab.Friends ? BountyRecruitTab.Family : selected.Value,
-                FamilyOnlyLayout: familyOnly) : null;
+        if (familyOnly && selected == BountyRecruitTab.Friends)
+        {
+            // A clipped invite button can cover the bottom of the family list.
+            // Check the blank header beside Chat where a bounty drawer has its third tab.
+            using var header = new Mat(uprightRgba, new Rect(1132, 38, 123, 38));
+            Cv2.MeanStdDev(header, out Scalar color, out Scalar spread);
+            if (color.Val0 is < 25 or > 39 || color.Val1 is < 31 or > 45 || color.Val2 is < 44 or > 60 ||
+                Math.Max(spread.Val0, Math.Max(spread.Val1, spread.Val2)) > 6)
+                return null;
+            selected = BountyRecruitTab.Family;
+        }
+        else
+        {
+            using var footer = new Mat(uprightRgba, new Rect(1220, 704, 30, 7));
+            Scalar bar = Cv2.Mean(footer);
+            bool expected = selected == BountyRecruitTab.Chat
+                ? bar.Val0 is > 64 and < 85 && bar.Val1 is > 79 and < 101 && bar.Val2 is > 109 and < 132
+                : bar.Val0 is > 28 and < 47 && bar.Val1 is > 41 and < 60 && bar.Val2 is > 65 and < 86;
+            if (!expected) return null;
+        }
+        return new(new(frame, GameScene.TeamRoom, Back: new(750, 350)), selected.Value, FamilyOnlyLayout: familyOnly);
     }
 
     // Only the left edge of the third card is visible while the drawer is open.
