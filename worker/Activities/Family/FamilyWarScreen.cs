@@ -42,8 +42,8 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
 
     internal (ScreenPoint Button, int Slots)? VacantPreparation()
     {
-        // A frame can show the preparation label of two adjacent rows.
-        return InSection(new(438, 20, 134, 235)) ?? InSection(new(438, 230, 134, 260));
+        // Overlap by at least the complete label: y=242 used to split it across both bands.
+        return InSection(new(438, 0, 134, 230 + preparation.Height)) ?? InSection(new(438, 230, 134, 260));
 
         (ScreenPoint Button, int Slots)? InSection(Rect area)
         {
@@ -86,6 +86,12 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         }
     }
 
+    // Only checked on a confirmed team page. The small top-right spinner has a dark
+    // center and bright spokes. It is not the shuriken loader that extends admission.
+    internal static bool TeamRequestPending(Mat image) =>
+        WeekendVision.Share(image, new(1239, 7, 36, 36), static p => WeekendVision.Minimum(p) > 45) >= .06 &&
+        WeekendVision.Share(image, new(1252, 19, 10, 10), static p => WeekendVision.Maximum(p) < 48) >= .9;
+
     internal static bool IsTeamLoadingScreen(Mat image)
     {
         if (image.Width != FrameLoop.Width || image.Height != FrameLoop.Height || image.Type() != MatType.CV_8UC4)
@@ -109,7 +115,8 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         if (timer is { } timed && Yellow(current, timed.X + 65, timed.Y + 9)) return timed;
         // When the source card scrolls out of view, the same timer follows the
         // list as a floating badge next to Back, above the inline timer ROI.
-        var floating = Find(remaining, new(269, 18, 161, 43), .89);
+        // The pinned chief timer starts at y=14 on the next team card.
+        var floating = Find(remaining, new(269, 10, 161, 51), .89);
         return floating is { } top && Yellow(current, top.X + 65, top.Y + 9) &&
             Yellow(current, top.X - 187, top.Y + 5)
             ? new(top.X - 126, top.Y) : null;

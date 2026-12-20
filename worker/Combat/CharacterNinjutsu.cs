@@ -18,9 +18,10 @@ internal sealed class CharacterNinjutsu : IDisposable
     private readonly Mat gray = new(), small = new(), scores = new(), preview = new();
     private Ninja ninja;
     private int taps, scanSlot;
-    private long nextAction, unchargedSince, nextIdentification, bloodCastAt;
+    private long nextAction, unchargedSince, nextIdentification, bloodCastAt, hayabusaCastAt;
     private bool rearmed, searchPrepared, upperWentDark, bloodCornerSeen, bloodPrimaryPress;
     private Task<bool>? press;
+    private NinjutsuRetry primaryRetry;
     private ScreenPoint? branch, castPrimary;
     private (ScreenPoint First, ScreenPoint Second)? pair;
     internal bool LowerPrimary => ninja == Ninja.Pepper;
@@ -156,6 +157,7 @@ internal sealed class CharacterNinjutsu : IDisposable
         }
         if (taps > 0 && ready is null)
         {
+            primaryRetry.Interrupt();
             if (unchargedSince == 0) unchargedSince = now;
             rearmed |= now - unchargedSince >= Qpc.Milliseconds(550);
         }
@@ -213,6 +215,11 @@ internal sealed class CharacterNinjutsu : IDisposable
                 }
             }
         }
+        // A real branch always wins. If no branch has appeared and this exact
+        // primary is still charged after delivery, retry without counting a stage.
+        bool retry = target is null && taps == 1 && !rearmed && branch is null && pair is null &&
+            ready is { } same && primaryRetry.Confirmed(rgba, same, now) && Identify(rgba, same, .85, 8) == ninja;
+        if (retry) target = ready;
         if (target is not { } point || mode == NinjutsuMode.Brawl && point.X <= 145 &&
             (point.Y is >= 111 and < 280 || BattleNinjutsuReader.IsSealed(rgba, point)))
         {
@@ -221,10 +228,13 @@ internal sealed class CharacterNinjutsu : IDisposable
         }
         if (BattleNinjutsu.Submit(screen, touch, point, finger, hold) is { } receipt)
         {
+            if (retry) taps = 0;
+            if (taps == 0) primaryRetry.Submitted(point, now, retry, hasBranches: true);
             press = receipt;
             submitted?.Invoke(receipt);
             bloodPrimaryPress = ninja == Ninja.Blood && taps == 0;
             if (bloodPrimaryPress) bloodCastAt = now;
+            if (ninja == Ninja.Hayabusa && taps == 0) hayabusaCastAt = now;
             nextAction = now + Qpc.Milliseconds(165);
             string activity = mode == NinjutsuMode.Abyss ? "家族深渊" : mode == NinjutsuMode.Brawl ? "忍界乱斗" : "";
             if (ninja == Ninja.Pepper && taps == 3) status?.Invoke($"{activity}已提交双椒忍术收尾 ({point.X},{point.Y})。");
@@ -236,10 +246,17 @@ internal sealed class CharacterNinjutsu : IDisposable
 
     private bool ReadyRing(Mat rgba, ScreenPoint point, NinjutsuMode mode, Ninja current)
     {
-        // Hayabusa can keep a full white ring during the burst. Gold allows a fresh cast.
-        if (mode != NinjutsuMode.Abyss && (current != Ninja.Hayabusa || taps == 0 || current != ninja)) return true;
-        return AbyssVision.FamilyGaugeHasGold(rgba, point) ||
-            mode != NinjutsuMode.Abyss && BattleNinjutsuReader.HasCharge(rgba, point, point.Y > 280 ? 54 : 48);
+        // The reader already validated charge, including pure white and short
+        // gold arcs. Only the persistent Hayabusa burst can mimic a new primary.
+        if (current != Ninja.Hayabusa) return true;
+        if (taps > 0 && current == ninja && Qpc.Now - hayabusaCastAt <= Qpc.Milliseconds(12_000))
+            return NinjutsuGauge.HasGold(rgba, point) ||
+                mode != NinjutsuMode.Abyss && BattleNinjutsuReader.HasCharge(rgba, point, point.Y > 280 ? 54 : 48);
+        if (point.Y < 280) return true;
+        // During its cut-in the central portrait is blown out white, even if
+        // the new session did not see the preceding cast.
+        return WeekendVision.Share(rgba, new Rect(point.X - 25, point.Y - 25, 50, 50),
+            NinjutsuGauge.White, step: 3) < .40;
     }
 
     private ScreenPoint? PepperPrimary(Mat rgba, ScreenPoint? ready, NinjutsuMode mode)
@@ -359,11 +376,12 @@ internal sealed class CharacterNinjutsu : IDisposable
         ninja = Ninja.Unknown;
         bloodCornerSeen = bloodPrimaryPress = false;
         taps = scanSlot = 0;
+        primaryRetry = default;
         press = null;
         pair = null;
         branch = castPrimary = null;
         rearmed = upperWentDark = false;
-        nextAction = unchargedSince = nextIdentification = bloodCastAt = 0;
+        nextAction = unchargedSince = nextIdentification = bloodCastAt = hayabusaCastAt = 0;
     }
 
     public void Dispose()

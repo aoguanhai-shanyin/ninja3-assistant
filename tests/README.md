@@ -12,6 +12,39 @@ build/worker-tests/Ninja3Worker.Tests.exe --mode verify-family-abyss-schedule
 
 最后一条命令只检查家族深渊调度，无需游戏截图。测试程序的 `--help` 列出全部回放模式。指定正式或候选 Worker 做回放时，使用 `python -m tools.testing.worker_replay --worker <Worker.exe> --mode <回放模式>`。整包构建会把对应的测试程序保存到 `build/ninja3-net11/replay/<Worker SHA-256>/`。工具优先查找该目录，其次使用 `build/worker-tests/Ninja3Worker.Tests.exe`，也接受 `--runner <路径>`，并校验两边 `Ninja3Worker.dll` 的 SHA-256。各活动的模式、素材和参数见[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)。
 
+## 雪落战斗与探索回归
+
+[雪落测试输入](Ninja3Worker.Tests/Fixtures/WarmSnow/)随代码检出。保留判定所需的区域，[WarmSnowFrames](Ninja3Worker.Tests/WarmSnowFrames.cs) 会把战斗按钮还原到原坐标。测试从固定画面建立临时识别参照。输入缺失、无法解码或尺寸不符时会报错。
+
+下面的 40 项测试覆盖血影忍术换位和分招、忍术充能、贯日飞剑和技能优先级、寺庙选派、圣物、天赋与宝箱。只需要检出的文件、.NET SDK 和 NuGet 依赖。仍需本机素材的其他回放按原约定从 `tests/fixtures/` 读取。
+
+```powershell
+$filter = @(
+    'FullyQualifiedName~BloodShadowRelocationNinjutsuTests'
+    'FullyQualifiedName~WarmSnowSharedNinjutsuTests'
+    'FullyQualifiedName~WarmSnowGuanriFrameTests'
+    'FullyQualifiedName~WarmSnowTalentFlowTests'
+    'FullyQualifiedName~WarmSnowRelicTests'
+    'FullyQualifiedName~WarmSnowExploreTests.ExploreSelectsComboOnlyOnTheUnchosenPerkPage'
+    'FullyQualifiedName~WarmSnowExploreTests.VivoLitVesselIsChestNotAStuckRoom'
+    'FullyQualifiedName~WarmSnowSchoolSkillTests.HoldingNinjutsuAllowsFlightButNotCounter'
+    'FullyQualifiedName~WarmSnowSchoolSkillTests.FlightWinsWeaponRevisionWhileRopeDodgeStillDispatches'
+) -join '|'
+dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release --filter $filter
+```
+
+## 家族备战和卡栏
+
+[首关地形](Ninja3Worker.Tests/Fixtures/AbyssCourse/)保留第 138 至 163 帧的灰度区域和原始时间戳。测试先检查连续性和尺寸，再要求第 154 至 159 帧之间发生跳跃，且不能提前触发。设置 `NINJA3_ABYSS_COURSE_FRAMES` 后会额外回放对应的完整原图。目录选择见[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)。
+
+[卡栏区域](Ninja3Worker.Tests/Fixtures/AbyssCards/)用于检查展开状态、剩余次数和重复点击。带接力及价格校验的完整战斗还依赖本地证据及正式包资源。在已备好这些素材的项目根目录，用下面的命令运行完整战斗回归。
+
+```powershell
+$env:NINJA3_REPO = (Get-Location).Path
+$env:NINJA3_REQUIRED_COMBAT_REPLAY = '1'
+dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release --filter "FullyQualifiedName~BattleCardBeltTests|FullyQualifiedName~AbyssCourseReplayTests|FullyQualifiedName~BattleKernelReplayTests"
+```
+
 ## 离线识别性能对照
 
 在同一机器上分别构建基线和候选版本，使用同一份 [VisionPerformanceReplay](Ninja3Worker.Tests/Replays/VisionPerformanceReplay.cs)、本地模板和固定截图。若基线还没有这一入口，在独立源码副本中只补入该回放文件和测试程序的模式登记。按[开发流程](../CONTRIBUTING.md)发布 Worker 与测试程序后，在项目根目录运行以下命令。

@@ -40,11 +40,14 @@ internal sealed class ScreenMatcher : IDisposable
     internal double? LastScore { get; private set; }
     internal void ClearScore() => LastScore = null;
 
-    internal Mat Prepare(Mat source, bool rgba = true)
+    internal Mat Prepare(Mat source, bool rgba = true, bool bottomUp = false)
     {
         if (source.Depth() != MatType.CV_8U)
             throw new ArgumentException("Expected an 8-bit screen capture.", nameof(source));
         Cv2.CvtColor(source, previous, rgba ? ColorConversionCodes.RGBA2GRAY : ColorConversionCodes.BGR2GRAY);
+        // A board only needs colors for a few small samples. Flip the single
+        // channel here, avoiding a second copy of the whole RGBA capture.
+        if (bottomUp) Cv2.Flip(previous, previous, FlipMode.X);
         (Gray, previous) = (previous, Gray);
         frame++;
         previewReady = localPreview = false;

@@ -43,8 +43,10 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
     internal BattleMovement Movement { get; } = new();
     internal BattleNinjutsu Ninjutsu { get; } = new(mode, assets,
         layout ?? (assets is null ? null : BloodShadowLayout.ForWorker()));
+    // Ordinary combat can retry a still-ready weapon. The training probe and
+    // Hayabusa's reserved casts keep their separate, explicit retry policy.
     internal HayabusaWeapons Weapons { get; } = new(readTrainingCountdown: trainingWeapons, allowSecondStage: true,
-        requireBossBar: requireBossBar);
+        requireBossBar: requireBossBar, verifyWeapons: !trainingWeapons && mode != NinjutsuMode.Hayabusa);
     private long lastWeapon, lowCoinsUntil;
     private BattleFrameOrder decisions, weaponFrames;
     private Task<bool>? weaponPress;
@@ -60,6 +62,7 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
         Movement.GroundSkate(frame, touch, stayLow: frame.CapturedAt < lowCoinsUntil);
     }
     internal long LastWeapon => lastWeapon;
+    internal bool WeaponPressPending => weaponPress is { IsCompleted: false };
 
     internal void UpdateNinjutsu(GameScreen game, TouchLoop touch, ScreenPoint? ready, ScreenPoint? followUp,
         Mat? rgba = null, bool rewardQuotaExhausted = false, Action<string>? status = null,
@@ -84,7 +87,7 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
         // A card or a pending press owns finger 4, but still observe this HUD.
         // Observe ranks recasts above new weapons/links. A visible scene skill
         // (e.g. Xumi formation) takes precedence over retrying an unspent icon.
-        if (suppressed || weaponPress is { IsCompleted: false }) return false;
+        if (suppressed || WeaponPressPending) return false;
         bool second = offer.HasValue && Weapons.SecondStageOffer == offer;
         if ((!allowed && !second) || !GapElapsed(minimumGapMs)) offer = null;
         bool useSceneSkill = sceneSkill.HasValue && GapElapsed(400) &&
@@ -93,10 +96,18 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
             BattleNinjutsu.Submit(game, touch, point, finger: 4, hold: useSceneSkill ? 20 : hold) is not { } receipt)
             return false;
         weaponPress = receipt;
-        lastWeapon = now;
+        // Race items reuse finger 4. Time their exclusion from submission so
+        // processing a late image cannot consume the weapon's entire hold.
+        lastWeapon = Weapons.MultiplayerRace ? Qpc.Now : now;
         if (useSceneSkill) return true;
+        int retry = Weapons.RetryNumber;
         Weapons.Accepted(point, receipt);
-        report?.Invoke($"已提交{(point.X == 634 ? "连携" : second ? "武器二段" : "武器一段")} ({point.X},{point.Y})。");
+        if (retry > 1)
+            report?.Invoke($"武器仍就绪，已提交第 {retry} 次补按 ({point.X},{point.Y})。");
+        else if (retry == 1)
+            report?.Invoke($"武器仍就绪，已提交一次补按 ({point.X},{point.Y})。");
+        else
+            report?.Invoke($"已提交{(point.X == 634 ? "连携" : second ? "武器二段" : "武器一段")} ({point.X},{point.Y})。");
         return true;
 
         bool GapElapsed(int ms) => lastWeapon == 0 || now - lastWeapon >= Qpc.Milliseconds(ms);
@@ -167,7 +178,7 @@ internal sealed class BattleKernel(string? assets, NinjutsuMode mode = NinjutsuM
                 ? screen.FollowUpNinjutsu : null;
             var ready = mayStart && followUp is null
                 ? Ninjutsu.ReadPrimary(rgba, screen.Ninjutsu, knownLower: screen.OnRope,
-                    includePortrait: !screen.OnRope, requireGold: true)
+                    includePortrait: !screen.OnRope)
                 : null;
             Ninjutsu.Update(active, touch, ready, followUp, rgba, status: report);
         }

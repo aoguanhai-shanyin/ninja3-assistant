@@ -34,7 +34,16 @@ internal sealed partial class MonthlySignIn(string assets, OcrQueue ocr) : IActi
         screen = reader.ReadMuMu(stamp, pixels, rgba);
         if (screen.Is(GameScene.MonthlySignIn))
             Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+        else if (screen.Is(GameScene.Unknown) && RewardTooltipVisible(reader, rgba))
+            screen = screen with { Back = new(462, 110) };
     }
+
+    // A short drag over a reward can open its description. The dimmed calendar
+    // alone is not sufficient: require both horizontal edges of the item panel.
+    private static bool RewardTooltipVisible(GameScreenReader reader, Mat rgba) =>
+        WeekendVision.Share(rgba, new(730, 446, 520, 1), static p => WeekendVision.Minimum(p) > 116) >= .95 &&
+        WeekendVision.Share(rgba, new(730, 608, 520, 1), static p => WeekendVision.Minimum(p) > 116) >= .95 &&
+        reader.Match("daily-cleanup/monthly-sidebar", dimmed: true) is not null;
 
     public void Decide(FrameStamp stamp, TouchLoop touch)
     {
@@ -119,7 +128,9 @@ internal sealed partial class MonthlySignIn(string assets, OcrQueue ocr) : IActi
                         return;
                     }
                     bool down = decision.Action == SignInAction.ScrollBack;
-                    if (touch.Swipe(stamp, new(950, down ? 365 : 625), new(950, down ? 625 : 365)))
+                    // Keep both ends in the gutter, even if the SDK drops later moves.
+                    int x = screen.SignInSidebar ? 862 : 950;
+                    if (touch.Swipe(stamp, new(x, down ? 365 : 625), new(x, down ? 625 : 365)))
                     {
                         scans++;
                         nextAction = now + Qpc.Milliseconds(700);

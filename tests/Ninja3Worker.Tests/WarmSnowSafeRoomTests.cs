@@ -5,6 +5,135 @@ namespace Ninja3Worker;
 
 public sealed class WarmSnowSafeRoomTests
 {
+    [LocalDailyRoom]
+    public Task ResumedDailyUsesTheBlankPortalOnlyAfterReadingTheRemainingKills() =>
+        CheckBlankPortal(expireFirst: false);
+
+    [LocalDailyRoom]
+    public Task ExpiredBlankPortalPressDoesNotSpendOneOfTheTwoAttempts() =>
+        CheckBlankPortal(expireFirst: true);
+
+    private static async Task CheckBlankPortal(bool expireFirst)
+    {
+        using var daily = new WarmSnowDaily(Path.Combine(Root, "assets"), _ => { }, clock: RoomDate);
+        var portal = new ScreenPoint(1246, 420);
+        var device = new MockTouch { ExpireOnce = expireFirst ? [portal] : null };
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        int sequence = 0, second = 1;
+        Tick(daily, touch, "081011-841", ++sequence, 0);
+        Assert.Equal(0, Offered());
+        Assert.Empty(device.Presses);
+        await Press("080853-571", 1, new(1191, 108));
+        long afterClose = Offered();
+        Tick(daily, touch, "081014-200", ++sequence, second++); // The ring is behind a loading overlay.
+        Assert.Equal(afterClose, Offered());
+        Assert.Single(device.Presses);
+        await Press("081011-841", 2, portal);
+        if (expireFirst) Assert.Empty(device.ExpireOnce!);
+        await Press("081011-841", 3, portal);
+        long offered = Offered();
+        Tick(daily, touch, "081011-841", ++sequence, second);
+        Assert.Equal(offered, Offered());
+        Assert.Equal(3, device.Presses.Count);
+        Assert.Equal(3, Volatile.Read(ref device.UpCount));
+        Assert.False(daily.Completion.IsCompleted);
+
+        long Offered() => ProtocolJson.ToElement(touch.Metrics()).GetProperty("offered").GetInt64();
+
+        async Task Press(string file, int count, ScreenPoint target)
+        {
+            // A timed-out touch needs a new frame. Keep each replay step beyond the normal tap interval.
+            for (int i = 0; i < 4 && Volatile.Read(ref device.DownCount) < count; i++)
+            {
+                Tick(daily, touch, file, ++sequence, second);
+                second += 3;
+                await Task.Delay(40);
+            }
+            await Expect(device, count, target);
+        }
+    }
+
+    [LocalDailyRoom]
+    public async Task SlowMenuResponseStillAllowsTemporaryExitWithoutAbandoningTheRun()
+    {
+        using var daily = new WarmSnowDaily(Path.Combine(Root, "assets"), _ => { }, clock: RoomDate);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        Tick(daily, touch, "081011-841", 1, 0);
+        Tick(daily, touch, "081011-841", 2, 70);
+        await Expect(device, 1, new(1224, 52));
+        Tick(daily, touch, "081014-200", 3, 72);
+        Tick(daily, touch, "081014-200", 4, 93);
+        Assert.False(daily.Completion.IsCompleted);
+        Tick(daily, touch, "081212-734", 5, 108);
+        await Expect(device, 2, new(58, 43));
+        Tick(daily, touch, "080834-090", 6, 111);
+        await Expect(device, 3, new(640, 415));
+        Assert.False(daily.Completion.IsCompleted);
+    }
+
+    [LocalDailyRoom]
+    public async Task OnlyTheFirstDispatchedRecoveryTapCanExtendTheTimeout()
+    {
+        foreach (bool expired in new[] { true, false })
+        {
+            using var daily = new WarmSnowDaily(Path.Combine(Root, "assets"), _ => { }, clock: RoomDate);
+            var device = new MockTouch { ExpireOnce = expired ? [new(1224, 52)] : null };
+            using var touch = new TouchLoop(device);
+            await touch.Initialized;
+            Tick(daily, touch, "081011-841", 1, 0);
+            Tick(daily, touch, "081011-841", 2, 70);
+            if (!expired)
+            {
+                await Expect(device, 1, new(1224, 52));
+                Tick(daily, touch, "081011-841", 3, 83);
+                await Expect(device, 2, new(1224, 52));
+            }
+            Tick(daily, touch, "081014-200", 4, 93);
+            if (!expired)
+            {
+                Assert.False(daily.Completion.IsCompleted);
+                Tick(daily, touch, "081014-200", 5, 117);
+            }
+            Assert.True(daily.Completion.IsFaulted);
+            await Assert.ThrowsAsync<ActivityDeferredTodayException>(() => daily.Completion);
+            Assert.Equal(expired ? 0 : 2, device.Presses.Count);
+        }
+    }
+
+    private static DateTimeOffset RoomDate() => new(2026, 12, 19, 8, 10, 0, TimeSpan.FromHours(8));
+
+    private static void Tick(WarmSnowDaily daily, TouchLoop touch, string file, int sequence, int second)
+    {
+        using var image = Cv2.ImRead(RoomFrame(file));
+        byte[] pixels = SimulationReplay.ToCapture(image);
+        Assert.True(touch.TryStamp(sequence, out var stamp));
+        daily.Recognize(stamp, pixels);
+        daily.Decide(stamp, touch, stamp.CapturedAt + Qpc.Milliseconds(second * 1000));
+    }
+
+    private static async Task Expect(MockTouch device, int count, ScreenPoint point)
+    {
+        for (int i = 0; i < 100 && device.UpCount < count; i++) await Task.Delay(10);
+        Assert.Equal(count, device.Presses.Count);
+        Assert.Equal(point, device.LastPoint);
+    }
+
+    private static string RoomFrame(string file) => Path.Combine(Root, "tests/fixtures/warm-snow", $"185-1219-{file}.png");
+
+    private sealed class LocalDailyRoomAttribute : FactAttribute
+    {
+        public LocalDailyRoomAttribute()
+        {
+            if (new[] { "080853-571", "081011-841", "081014-200", "081212-734", "080834-090" }
+                    .Any(name => !File.Exists(RoomFrame(name))) ||
+                !File.Exists(Path.Combine(Root, "assets/warm-snow/room-menu.png")))
+                Skip = "需要 185 的雪落续跑、日常和暂时离开实拍以及本地素材。";
+        }
+    }
+
     [Theory]
     [InlineData("084423-0844-snow185-inprogress.png", true, "Chest")]
     [InlineData("135737-185-v20-same-run-confirm.png", true, "Chest")]

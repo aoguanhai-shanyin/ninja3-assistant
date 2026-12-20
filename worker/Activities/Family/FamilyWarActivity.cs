@@ -12,19 +12,23 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, teamInviteButtons: true);
     private readonly FamilyWarScreen war = new(assets);
     private readonly Lazy<AbyssVision> teamVision = new(() => new(new BountyBattleReader(assets)));
-    private readonly Lazy<AbyssDungeonCombat> teamCombat = new(() => new(assets));
-    private readonly Mat rgba = new(), bgra = new(), evidence = new(), listPreview = new(), lastScrolled = new();
+    private readonly Lazy<AbyssDungeonCombat> teamCombat = new(() => new(assets, familyWarTeam: true));
+    private readonly Lazy<AbyssDungeonCombat> fieldCombat = new(() => new(assets));
+    private readonly Mat rgba = new(), bgra = new(), evidence = new();
+    private readonly Mat listPreview = new(), evidencePreview = new(), lastScrolled = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private FrameStamp? request;
+    private (ScreenPoint Button, int Slots)? previousVacancy;
     private const int TeamDungeonCount = 6;
     private long generation, nextTap, progressAt, submittedAt, nextRoom, nextListRead, headClearAt, fieldLoadUntil;
-    private long teamLoadDeadline;
+    private long teamLoadDeadline, nextTeamJoin, groupHiddenAt;
     private bool confirmedTeamLoading;
     private int courtyardMoves, chestCount, expectedSlots, teamRuns;
     private bool returning, inList, seenWar, watchingRoom, fillSent, groupInProgress, groupVisited, teamCoinDungeon,
         participationClaimed, endClaimed, settled, revisitAbove, returnFromAbyss, triedHomeShortcut, fieldBattle;
     private bool? lastScrollUp;
-    private string? pendingChest;
+    private string? pendingChest, nextRoomTitle;
+    private long nextRoomUntil;
     private static readonly Rect GroupTitle = new(565, 98, 165, 57), Footer = new(520, 601, 525, 118);
 
     private readonly ActivityHandoff handoff = new();
@@ -56,9 +60,12 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             nextTap = nextListRead = headClearAt = 0;
             progressAt = now;
             lastScrollUp = null;
+            previousVacancy = null;
             if (teamCombat.IsValueCreated) teamCombat.Value.ResetObstacle();
+            if (fieldCombat.IsValueCreated) fieldCombat.Value.ResetObstacle();
         }
         if (now < nextTap) return;
+        if (now >= nextRoomUntil) nextRoomTitle = null;
         bool teamLoading = groupInProgress && teamLoadDeadline != 0 && FamilyWarScreen.IsTeamLoadingScreen(rgba);
         confirmedTeamLoading |= teamLoading;
         if (PhaseTimedOut(now, progressAt, fieldLoadUntil, teamLoadDeadline, confirmedTeamLoading))
@@ -79,6 +86,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             return;
         }
         ScreenPoint? battleChest = null;
+        var priorVacancy = previousVacancy;
+        previousVacancy = null;
         inList = war.ReadList(rgba);
         if (inList)
         {
@@ -104,11 +113,23 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             if (battleChest is null && !revisitAbove && !settled && pendingChest is null)
             {
                 ScreenPoint? group = playAndCollect && teamRuns < TeamDungeonCount ? war.GroupEntry() : null;
-                if (group is null) groupVisited = false;
+                // On return, automatic scrolling briefly shows earlier cards. A single
+                // frame without the entry does not mean a different team event has begun.
+                if (!groupVisited || group is not null) groupHiddenAt = 0;
+                else if (groupHiddenAt == 0) groupHiddenAt = now;
+                else if (now - groupHiddenAt >= Qpc.Milliseconds(3_000)) groupVisited = false;
                 if (groupVisited) group = null;
-                var room = autoFill && now >= nextRoom ? war.VacantPreparation() : null;
-                if (room is { } preparation && preparation.Button.Y <= (group?.Y ?? int.MaxValue) && Tap(preparation.Button, 400))
+                var room = autoFill && now >= nextRoom && nextRoomTitle is null ? war.VacantPreparation() : null;
+                if (room is { } preparation && preparation.Button.Y <= (group?.Y ?? int.MaxValue))
                 {
+                    // The card can move by a full button height while a swipe coasts.
+                    // Only the list entry waits for stability, never the last-five-second slot.
+                    if (priorVacancy != preparation)
+                    {
+                        previousVacancy = preparation;
+                        return;
+                    }
+                    if (!Tap(preparation.Button, 400)) return;
                     request = null;
                     watchingRoom = true;
                     expectedSlots = preparation.Slots;
@@ -135,7 +156,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if ((groupInProgress || fieldBattle) && !inList &&
             teamVision.Value.Read(frame, rgba, inRound: true, allowRelay: false) is { Phase: AbyssPhase.Battle } dungeon)
         {
-            teamCombat.Value.Update(dungeon, rgba, touch, now, teamCoinDungeon);
+            if (fieldBattle) fieldCombat.Value.Update(dungeon, rgba, touch, now, coinDungeon: false);
+            else teamCombat.Value.Update(dungeon, rgba, touch, now, teamCoinDungeon);
             teamLoadDeadline = 0;
             confirmedTeamLoading = false;
             progressAt = now;
@@ -255,7 +277,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if ((groupInProgress || fieldBattle) && !inList && Find("选择忍者接力", new(475, 35, 330, 72)) is not null &&
             Find("^跳过$", new(566, 678, 150, 42)) is { } skip && tap(skip.Center, 650))
             return true;
-        if (!inList && playAndCollect && Find("收集金币|切西瓜|消灭河豚|消灭蝙蝠", new(523, 7, 233, 82)) is { } teamStage)
+        if (!inList && playAndCollect && Find("收集金币|切西瓜|消灭河豚|消灭蝙蝠|拯救神木", new(523, 7, 233, 82)) is { } teamStage)
         {
             if (!groupInProgress) StartTeamDungeon();
             teamCoinDungeon = teamStage.Text.Contains("收集金币", StringComparison.Ordinal);
@@ -269,8 +291,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             if (!fieldBattle)
             {
                 fieldBattle = true;
-                teamCombat.Value.ResetTimers();
-                teamCombat.Value.ResetObstacle();
+                fieldCombat.Value.ResetTimers();
                 status("家族战 · 已确认补位战场的决策页，等待进入战斗。");
             }
             progressAt = now;
@@ -293,25 +314,35 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if (!inList && Find("团队战", GroupTitle) is not null &&
             Find("成绩总和|已参战", new(25, 163, 566, 76)) is not null)
         {
+            var join = playAndCollect && teamRuns < TeamDungeonCount ? Find("加入战斗", Footer) : null;
+            // The join button stays yellow while the server is admitting us. A stale button must
+            // neither resubmit the same request nor keep renewing the phase timeout.
+            if (join is not null && groupInProgress && (teamLoadDeadline == 0 || confirmedTeamLoading ||
+                now < nextTeamJoin || FamilyWarScreen.TeamRequestPending(rgba)))
+                return true;
             progressAt = now;
-            if (playAndCollect && teamRuns < TeamDungeonCount && YellowTap(Find("加入战斗", Footer), 950))
+            if (YellowTap(join, 950))
             {
-                StartTeamDungeon();
+                bool retry = groupInProgress;
+                if (!retry) StartTeamDungeon();
+                nextTeamJoin = retry ? long.MaxValue : now + Qpc.Milliseconds(4_000);
                 teamLoadDeadline = now + Qpc.Milliseconds(105_000);
                 confirmedTeamLoading = false;
-                status("家族战 · 已点击团队战参战入口，等待游戏确认。");
+                status(retry ? "家族战 · 参战请求未确认，已复核入口并重试一次。" :
+                    "家族战 · 已点击团队战参战入口，等待游戏确认。");
                 return true;
             }
             if (Find("再次挑战", Footer) is not null ||
                 Find("等待参战玩家提交成绩|距离结算时间|本场已结束", new(133, 640, 904, 80)) is not null)
             {
-                if (Find("再次挑战", Footer) is not null)
+                if (groupInProgress && Find("再次挑战", Footer) is not null)
                 {
-                    if (groupInProgress) teamRuns++;
+                    teamRuns++;
                     status($"家族战 · 已确认团队战成绩提交，本轮 {teamRuns}/{TeamDungeonCount} 个团本。");
                 }
                 groupInProgress = false;
                 groupVisited = true;
+                groupHiddenAt = 0;
                 teamLoadDeadline = 0;
                 confirmedTeamLoading = false;
                 return tap(new(53, 48), 500);
@@ -334,6 +365,24 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 progressAt = now;
                 if (Find("终极头目战|王牌对战", new(510, 99, 247, 55)) is not null) expectedSlots = 1;
                 else if (Find("先锋战|副将战|主将战", new(510, 99, 247, 55)) is not null) expectedSlots = 3;
+                // A teammate can join after we enter. Only a stable name on our side is
+                // positive evidence of occupancy; a missing plus sign is not sufficient.
+                bool HasTeammate() => expectedSlots == 1
+                    ? Find(".{2,}", new(259, 192, 130, 35)) is not null
+                    : expectedSlots == 3 &&
+                        (Find(".{2,}", new(67, 170, 134, 35)) is not null ||
+                         Find(".{2,}", new(259, 192, 130, 35)) is not null ||
+                         Find(".{2,}", new(446, 217, 132, 36)) is not null);
+                if (!fillSent && now >= nextRoom &&
+                    Find("先锋战[1-4]|副将战1|王牌对战1", new(510, 99, 247, 55)) is { } room &&
+                    Find("离开位置", new(1090, 658, 184, 62)) is null &&
+                    HasTeammate() && tap(new(54, 48), 850))
+                {
+                    nextRoomTitle = room.Text[..^1] + (room.Text[^1] - '0' + 1);
+                    nextRoom = now + Qpc.Milliseconds(1_500);
+                    nextRoomUntil = now + Qpc.Milliseconds(8_000);
+                    status($"家族战 · {room.Text}已有族员，返回检查{nextRoomTitle}。");
+                }
                 return true;
             }
             if (watchingRoom && Find("人选锁定|距离战斗开始还有", new(418, 157, 436, 250)) is not null)
@@ -355,7 +404,10 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             revisitAbove = true;
             lastScrollUp = null;
         }
-        bool currentBattle = Find("准备阶段|战斗阶段|战斗进行中|正在进行中|正在战斗|后结束", new(425, 70, 435, 525)) is not null;
+        const string phase = "准备阶段|战斗阶段|战斗进行中|正在进行中|正在战斗|后结束";
+        // A partially scrolled card can show its phase above the old y=70 cutoff.
+        Rect phaseRegion = new(425, 0, 435, 595);
+        bool currentBattle = Find(phase, phaseRegion) is not null;
         if (revisitAbove && lastScrollUp == true && !upperBattle && (currentBattle || battleChest is not null))
             revisitAbove = false;
 
@@ -416,8 +468,22 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             return Finish();
 
         if (pendingChest is not null) return true;
+        // The floating arrow stands still during inertia. Wait for the cards themselves to
+        // settle before scrolling, without treating an unfinished swipe as reaching the top.
+        PreviewCards(evidence, evidencePreview);
+        PreviewCards(bgra, listPreview);
+        if (!SameCards(listPreview, evidencePreview)) return true;
 
         nextListRead = now + Qpc.Milliseconds(1_200);
+        if (!settled && !revisitAbove && nextRoomTitle is { } title &&
+            Find(title, new(510, 0, 260, 705)) is { } following)
+        {
+            nextRoomTitle = null;
+            // Expose a clipped next card once. Entry and placement still require all original checks.
+            if (following.Center.Y > 370 && SwipeChangedPage(frame, touch, up: false))
+                nextTap = now + Qpc.Milliseconds(500);
+            return true;
+        }
         if (revisitAbove)
         {
             if (SwipeChangedPage(frame, touch, up: true)) nextTap = now + Qpc.Milliseconds(500);
@@ -430,9 +496,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 nextTap = now + Qpc.Milliseconds(500);
             return true;
         }
-        if (scoreSummary && CanFinishSettlement(false, settled, playAndCollect, endClaimed) && battleChest is null)
-            return Finish();
-
+        // The game jumps to the score panel as the final fight ends. The match reward
+        // does not include the chest on the last card, so always inspect that card.
         bool nextBattle = Find("下方有战场正在进", new(795, 585, 340, 130)) is not null;
         var report = Find("查看战报", new(506, 140, 268, 450));
         // The winning side owns the outcome label: left for us, right for the opponent.
@@ -468,7 +533,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
     }
 
     internal static bool CanFinishSettlement(bool headEnded, bool settled, bool collect, bool claimed) =>
-        collect ? settled && claimed : headEnded;
+        headEnded && (!collect || settled && claimed);
 
     internal static bool ConfirmHeadRewards(bool clear, long now, ref long clearAt)
     {
@@ -477,12 +542,18 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         return now - clearAt >= Qpc.Milliseconds(1_200);
     }
 
+    private static void PreviewCards(Mat source, Mat preview)
+    {
+        using var cards = new Mat(source, new Rect(256, 15, 510, 580));
+        Cv2.Resize(cards, preview, new Size(48, 36), interpolation: InterpolationFlags.Area);
+    }
+
+    // A countdown or red dot can change while the list is already at the bottom.
+    private static bool SameCards(Mat left, Mat right) => Cv2.Norm(left, right, NormTypes.L1) / (48 * 36 * 4) < 3;
+
     private bool SwipeChangedPage(FrameStamp frame, TouchLoop touch, bool up, bool topSummary = false, bool toSettlement = false)
     {
-        // A countdown or red dot can change while the list is already at the bottom.
-        using var cards = new Mat(rgba, new Rect(256, 15, 510, 580));
-        Cv2.Resize(cards, listPreview, new Size(48, 36), interpolation: InterpolationFlags.Area);
-        if (lastScrollUp == up && Cv2.Norm(listPreview, lastScrolled, NormTypes.L1) / (48 * 36 * 4) < 3)
+        if (lastScrollUp == up && SameCards(listPreview, lastScrolled))
             return false;
         // At the top, the hint floats over an inert gutter. Start inside the score card instead.
         bool submitted = toSettlement ? touch.Swipe(frame, new(985, 130), new(985, 658), durationMs: 250) :
@@ -491,7 +562,6 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if (!submitted) return false;
         listPreview.CopyTo(lastScrolled);
         lastScrollUp = up;
-        groupVisited = false;
         return true;
     }
 
@@ -512,7 +582,9 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
     {
         if (teamVision.IsValueCreated) teamVision.Value.Dispose();
         if (teamCombat.IsValueCreated) teamCombat.Value.Dispose();
+        if (fieldCombat.IsValueCreated) fieldCombat.Value.Dispose();
         lastScrolled.Dispose();
+        evidencePreview.Dispose();
         listPreview.Dispose();
         navigation.Dispose();
         war.Dispose();

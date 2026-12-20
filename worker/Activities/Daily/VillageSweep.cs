@@ -3,11 +3,13 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) : IActivityStatus, IDeferredActivityHandoff
+internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline,
+    Func<DateTimeOffset>? clock = null) : IVillageActivity, IDeferredActivityHandoff
 {
-    public static IActivityStatus Create(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) =>
+    public static IVillageActivity Create(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) =>
         new VillageSweep(assets, ocr, houseDeadline);
 
+    private const int SweepCost = 5, TrainingCost = 5, MinutesPerRice = 30;
     private static readonly Rect Header = new(0, 190, 1280, 70);
     private static readonly Rect HallCardTitles = new(0, 118, FrameLoop.Width, 126);
     private static readonly Rect Food = new(1160, 15, 65, 60);
@@ -54,7 +56,8 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
 
     public Task Completion => completion.Task;
     public int CaptureRate => FrameLoop.MenuRate;
-    public string CompletionStatus { get; private set; } = "已保留小屋续练所需饭团。";
+    public DateTimeOffset? RecheckAt { get; private set; }
+    public string CompletionStatus { get; private set; } = "";
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
         screen = reader.ReadMuMu(stamp, pixels, rgba);
@@ -181,9 +184,17 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
                 counterNeeded = true;
                 return false;
             }
-            if (food - FoodReserve(houseDeadline(), DateTimeOffset.UtcNow) < 5)
+            var wall = clock?.Invoke() ?? DateTimeOffset.UtcNow;
+            var ready = EarliestSweep(food.Value, houseDeadline(), wall);
+            if (ready != wall)
+            {
+                RecheckAt = ready;
+                CompletionStatus = ready is { } due
+                    ? $"可用于扫荡的饭团不足，预计 {due.ToLocalTime():HH:mm} 复查忍村试炼。"
+                    : "可用于扫荡的饭团不足，等待 05:00 刷新后复查。";
                 return completion.TrySetResult();
-            if (awaitingSweep is not null && foodBeforeSweep - food >= 5)
+            }
+            if (awaitingSweep is not null && foodBeforeSweep - food >= SweepCost)
                 awaitingSweep = null;
             if (handoff.Requested && awaitingSweep is null) return true;
             bool exhausted = Fresh(words, "今日[挑祧]战次数已用完", new(1000, 620, 260, 60)).Any();
@@ -243,7 +254,7 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
             bool lockedEndCard = rightmostX < FrameLoop.Width - 230 &&
                 Fresh(words, "星解锁", new(1050, 375, 230, 85))
                     .Any(label => label.Center.X - rightmostX is >= 145 and <= 310);
-            switch (stages.Next(lowest, highest, rightmostX, lockedEndCard))
+            switch (stages.Next(lowest, highest, rightmostX, lockedEndCard, () => sceneStart = now))
             {
                 case ScanAction.Complete:
                     CompletionStatus = "已检查全部关卡，本日可扫荡次数已用完。";
@@ -284,6 +295,7 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
         private (int Stage, int X)? beforeRightSwipe;
         private int stableRightSwipes;
         private int? lastStage;
+        private int lowestOnReturn;
 
         internal void ResumeScan()
         {
@@ -293,7 +305,8 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
 
         internal void RememberRightSwipe(int stage, int x) => beforeRightSwipe = (stage, x);
 
-        internal ScanAction Next(int lowest, int highest, int rightmostX, bool lockedEndCard = false)
+        internal ScanAction Next(int lowest, int highest, int rightmostX, bool lockedEndCard = false,
+            Action? onReturnProgress = null)
         {
             if (lastStage is null)
             {
@@ -310,6 +323,14 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
                 if (rightmostX < FrameLoop.Width - 230 && !lockedEndCard)
                     return ScanAction.Incomplete;
                 lastStage = highest;
+                lowestOnReturn = lowest;
+            }
+            // Revisiting known cards can take longer than the timeout. Only a newly confirmed
+            // lower heading extends the scan, never a swipe request or a bounce between pages.
+            if (lowest < lowestOnReturn)
+            {
+                lowestOnReturn = lowest;
+                onReturnProgress?.Invoke();
             }
             if (lowest > 1)
                 return ScanAction.Left;
@@ -332,7 +353,21 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
     }
 
     internal static int FoodReserve(DateTimeOffset? deadline, DateTimeOffset now) =>
-        deadline is { } finish ? Math.Max(0, 5 - (int)Math.Max(0, (finish - now).TotalMinutes / 30)) : 5;
+        deadline is { } finish ? Math.Max(0, TrainingCost - (int)Math.Max(0, (finish - now).TotalMinutes / MinutesPerRice))
+            : TrainingCost;
+
+    internal static DateTimeOffset? EarliestSweep(int food, DateTimeOffset? deadline, DateTimeOffset now)
+    {
+        // As training approaches, a recovered rice ball may itself need to be reserved.
+        var candidate = now;
+        while (food < SweepCost + FoodReserve(deadline, candidate))
+        {
+            candidate = candidate.AddMinutes(MinutesPerRice);
+            food++;
+        }
+        // The scheduler starts a fresh scan at 05:00 unless we carry a deadline across the reset.
+        return DailyProgress.GameDay(candidate) == DailyProgress.GameDay(now) ? candidate : null;
+    }
 
     internal static bool SameCounter(Mat before, Mat after)
     {

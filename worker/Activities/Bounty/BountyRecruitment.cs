@@ -116,12 +116,15 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
         new OcrQueue.Word(w.Text, Names.X + (int)(w.X / NameScale), Names.Y + (int)(w.Y / NameScale),
             (int)Math.Ceiling(w.Width / NameScale), (int)Math.Ceiling(w.Height / NameScale))).ToArray();
 
-    public static BountyRosterPage? Read(FrameStamp frame, Mat uprightRgba, bool hasFamilyTab = true, bool familyOnly = false)
+    public static BountyRosterPage? Read(FrameStamp frame, Mat uprightRgba, bool hasFamilyTab = true,
+        bool familyOnly = false, bool bottomUp = false)
     {
+        Rect Box(int x, int y, int width, int height) =>
+            new(x, bottomUp ? uprightRgba.Rows - y - height : y, width, height);
         BountyRecruitTab? selected = null;
         for (int i = 0; i < (hasFamilyTab ? 3 : 2); i++)
         {
-            using var background = new Mat(uprightRgba, new Rect(830 + 160 * i, 76, 18, 6));
+            using var background = new Mat(uprightRgba, Box(830 + 160 * i, 76, 18, 6));
             Scalar c = Cv2.Mean(background);
             if (Math.Max(c.Val0, Math.Max(c.Val1, c.Val2)) < 40) continue;
             if (selected is not null || c.Val0 is < 40 or > 100 || c.Val1 is < 55 or > 120 ||
@@ -134,7 +137,7 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
         {
             // A clipped invite button can cover the bottom of the family list.
             // Check the blank header beside Chat where a bounty drawer has its third tab.
-            using var header = new Mat(uprightRgba, new Rect(1132, 38, 123, 38));
+            using var header = new Mat(uprightRgba, Box(1132, 38, 123, 38));
             Cv2.MeanStdDev(header, out Scalar color, out Scalar spread);
             if (color.Val0 is < 25 or > 39 || color.Val1 is < 31 or > 45 || color.Val2 is < 44 or > 60 ||
                 Math.Max(spread.Val0, Math.Max(spread.Val1, spread.Val2)) > 6)
@@ -143,7 +146,7 @@ internal readonly record struct BountyRosterPage(GameScreen Screen, BountyRecrui
         }
         else
         {
-            using var footer = new Mat(uprightRgba, new Rect(1220, 704, 30, 7));
+            using var footer = new Mat(uprightRgba, Box(1220, 704, 30, 7));
             Scalar bar = Cv2.Mean(footer);
             bool expected = selected == BountyRecruitTab.Chat
                 ? bar.Val0 is > 64 and < 85 && bar.Val1 is > 79 and < 101 && bar.Val2 is > 109 and < 132

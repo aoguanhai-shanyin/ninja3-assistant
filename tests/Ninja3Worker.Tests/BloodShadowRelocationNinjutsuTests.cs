@@ -1,62 +1,60 @@
-using OpenCvSharp;
 using System.Collections.Concurrent;
 using Xunit;
 
 namespace Ninja3Worker;
 
-public sealed class BloodShadowRelocationNinjutsuTests
+public sealed class BloodShadowRelocationNinjutsuTests : IDisposable
 {
+    private readonly DirectoryInfo assets = Directory.CreateTempSubdirectory("blood-shadow-");
+
     [Theory]
     [InlineData((int)NinjutsuMode.WarmSnow)]
     [InlineData((int)NinjutsuMode.Abyss)]
     [InlineData((int)NinjutsuMode.Bounty)]
     public async Task ActualRelocationDispatchesBeforeTheHintAndDoesNotDoubleCast(int mode)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName, "worker", "Ninja3Worker.csproj")))
-            root = root.Parent ?? throw new DirectoryNotFoundException();
-        var frames = Path.Combine(root.FullName, "build/snow-dual-20261213/185-snow-v6-085345/opening-frames");
-        if (!File.Exists(Path.Combine(frames, "0205.jpg"))) return;
-        using var corner = Read("0200");
-        using var lower = Read("0205");
-        using var ninja = new BattleNinjutsu((NinjutsuMode)mode, Path.Combine(root.FullName, "assets"));
+        using var corner = WarmSnowFrames.Read("blood-corner");
+        using var lower = WarmSnowFrames.Read("blood-lower");
+        using var branch = WarmSnowFrames.Read("blood-branch");
+        // The later frame still shows the primary icon. Calibrate from it so both
+        // earlier frames exercise the real multi-scale search without private assets.
+        var icons = assets.CreateSubdirectory(Path.Combine("abyss", "ninjutsu"));
+        Calibrate("blood", 82, 338);
+        Calibrate("blood-first", 97, 534);
+        Calibrate("blood-second", 1190, 533);
+        var layout = new BloodShadowLayout();
+        using var ninja = new BattleNinjutsu((NinjutsuMode)mode, assets.FullName, layout);
         var device = new Device();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
 
         // A static lower screenshot does not invent a previous upper-slot observation.
-        Assert.Null(ninja.ReadPrimary(lower, includePortrait: false, requireGold: true));
+        Assert.Null(ninja.ReadPrimary(lower, includePortrait: false));
         Assert.True(touch.TryStamp(1, out var upperFrame));
         ninja.ObserveCharacter(corner, upperFrame.CapturedAt);
-        Assert.Null(ninja.ReadPrimary(corner, includePortrait: false, requireGold: true));
+        Assert.Null(ninja.ReadPrimary(corner, includePortrait: false));
         Assert.True(touch.TryStamp(2, out var lowerFrame));
-        var point = ninja.ReadPrimary(lower, includePortrait: false, requireGold: true);
+        var point = ninja.ReadPrimary(lower, includePortrait: false);
         Assert.Equal(new ScreenPoint(82, 338), point);
         ninja.Update(new GameScreen(lowerFrame, GameScene.Battle), touch, point, null, lower);
         Assert.True(SpinWait.SpinUntil(() => device.Points.Count == 1, 1000));
         Assert.Equal((3, 82, 338), Assert.Single(device.Points));
-        Assert.Null(ninja.ReadPrimary(lower, includePortrait: false, requireGold: true));
+        Assert.Null(ninja.ReadPrimary(lower, includePortrait: false));
 
-        var branchFixture = Path.Combine(root.FullName,
-            "build/snow-dual-20261213/185-snow-v9-090037/cast-evidence/001377.jpg");
-        if (File.Exists(branchFixture))
-        {
-            using var image = Cv2.ImRead(branchFixture);
-            using var branch = image.CvtColor(ColorConversionCodes.BGR2RGBA);
-            Assert.True(ninja.AwaitingVisibleBranch(Qpc.Now));
-            await Task.Delay(185);
-            Assert.True(touch.TryStamp(3, out var branchFrame));
-            ninja.Update(new GameScreen(branchFrame, GameScene.Battle), touch, null, null, branch);
-            Assert.True(SpinWait.SpinUntil(() => device.Points.Count == 2, 1000));
-            Assert.Equal((3, 97, 534), device.Points.Last());
-        }
+        Assert.True(ninja.AwaitingVisibleBranch(Qpc.Now));
+        Assert.Empty(layout.Known);
+        await Task.Delay(185);
+        Assert.True(touch.TryStamp(3, out var branchFrame));
+        ninja.Update(new GameScreen(branchFrame, GameScene.Battle), touch, null, null, branch);
+        Assert.True(SpinWait.SpinUntil(() => device.Points.Count == 2, 1000));
+        Assert.Equal((3, 97, 534), device.Points.Last());
+        Assert.Equal((new ScreenPoint(97, 534), new ScreenPoint(1190, 533)), Assert.Single(layout.Known));
 
-        Mat Read(string id)
-        {
-            using var bgr = Cv2.ImRead(Path.Combine(frames, id + ".jpg"));
-            return bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
-        }
+        void Calibrate(string name, int x, int y) =>
+            WarmSnowFrames.SaveTemplate(icons.FullName, name, branch, new(x - 20, y - 20, 40, 40));
     }
+
+    public void Dispose() => assets.Delete(recursive: true);
 
     private sealed class Device : ITouchDevice
     {

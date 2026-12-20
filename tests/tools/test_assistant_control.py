@@ -1,7 +1,8 @@
 import json
 import base64
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import BytesIO, StringIO
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from urllib.request import Request, urlopen
 import cv2
 import numpy as np
 
-from tools.diagnostics.assistant_control import AssistantController, ControlServer, main
+from tools.diagnostics.assistant_control import AssistantController, ControlServer, main, read_timed_dailies
 from ninja3_assistant.activities.daily import CHORES
 from ninja3_assistant.game_ui import NavigationResult, NavigationStep, PageAction, PageObservation
 
@@ -407,6 +408,106 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertEqual(launch.call_args.args[0][-4:],['--daily-tasks','pet_feed','--pet-feed-reward','coins'])
         self.assertEqual(self.controller.status()['pet_feed_reward'],'coins')
 
+    def _timed_settings(self, **changes):
+        folder = str(self.controller.folder)
+        profile = dict(Folder=folder, Index=1, DailyEnabled=True,
+                       DailyTasks=['village', 'mail', 'pet_feed', 'house', 'house'], PetFeedReward='coins')
+        profile.update(changes)
+        other = dict(Folder=folder, Index=0, DailyEnabled=True, DailyTasks=['pet_feed'], PetFeedReward='hammers')
+        settings = dict(other, InstanceProfiles={folder + '|0': other, folder.upper() + '|1': profile})
+        path = self.root / 'Ninja3Assistant' / 'settings-v2.json'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(Version=2, Settings=settings)), encoding='utf-8-sig')
+        return path
+
+    def _mock_start(self, **options):
+        self.controller.worker = self.root / 'Ninja3Worker.exe'
+        process = SimpleNamespace(pid=123, poll=lambda: 0, wait=lambda **kwargs: 0,
+                                  stdin=StringIO(), stdout=StringIO(), stderr=StringIO())
+        with patch.object(self.controller, '_prepare') as prepare, \
+                patch('tools.diagnostics.assistant_control.subprocess.Popen', return_value=process) as launch:
+            self.controller.command({'command': 'start', 'mode': 'run', **options})
+            self.wait_state('stopped')
+            self.controller.thread.join(timeout=3)
+        prepare.assert_not_called()
+        return launch.call_args.args[0]
+
+    def test_include_timed_dailies_uses_server_instance_and_preserves_weekend(self):
+        rotation = 'multiplayer=unlimited,samescreen=25,oni=daily,brawl=unlimited'
+        with patch.object(sys, 'argv', ['control', '--command', 'start', '--mode', 'run',
+                                      '--weekend-rotation', rotation, '--weekend-squad', '10',
+                                      '--include-timed-dailies']), \
+                patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main(), 0)
+        message = json.loads(request.call_args.args[0].data)
+        self.assertIs(message['include_timed_dailies'], True)
+        self.assertNotIn('daily_tasks', message)
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            self._timed_settings()
+            self.assertIs(self.controller.status()['include_timed_dailies'], False)
+            argv = self._mock_start(**message, index=0, folder='other')
+            self.assertEqual(argv[7:], ['--weekend-rotation', rotation, '--weekend-squad', '10',
+                                        '--daily-tasks', 'house', 'pet_feed', 'village', '--pet-feed-reward', 'coins'])
+            self.assertEqual(self.controller.status()['daily_tasks'], ['house', 'pet_feed', 'village'])
+            self.assertEqual(self.controller.status()['pet_feed_reward'], 'coins')
+            self.assertIs(self.controller.status()['include_timed_dailies'], True)
+            self.assertNotIn('--daily-tasks', self._mock_start(weekend_rotation=rotation))
+            self.assertIs(self.controller.status()['include_timed_dailies'], False)
+
+    def test_read_timed_dailies_uses_path_and_index_without_global_fallback(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            path = self._timed_settings(DailyTasks=['house'])
+            self.assertEqual(read_timed_dailies(self.root, 0), (['pet_feed'], 'hammers'))
+            self.assertEqual(read_timed_dailies(str(self.root) + os.sep, 1), (['house'], None))
+            with self.assertRaisesRegex(ValueError, 'profile'):
+                read_timed_dailies(self.root / 'other', 1)
+            path.write_text('{"Version":1}', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'version'):
+                read_timed_dailies(self.root, 1)
+
+    def test_timed_dailies_merge_once_and_honor_disabled_or_unchecked_tasks(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            self._timed_settings()
+            argv = self._mock_start(include_timed_dailies=True, daily_tasks=['rank', 'house', 'rank'],
+                                    family_war_enabled=True)
+            self.assertEqual(argv[7:], ['--family-war-enabled', '--daily-tasks', 'rank', 'house', 'pet_feed',
+                                        'village', '--pet-feed-reward', 'coins'])
+            argv = self._mock_start(include_timed_dailies=True, daily_tasks=['pet_feed'], pet_feed_reward='exp')
+            self.assertEqual(argv[-2:], ['--pet-feed-reward', 'exp'])
+            for enabled, selected, expected in [
+                (False, ['house', 'pet_feed', 'village'], []),
+                (True, ['mail'], []),
+                (True, ['village'], ['--daily-tasks', 'village']),
+                (True, ['house'], ['--daily-tasks', 'house']),
+                (True, ['pet_feed'], ['--daily-tasks', 'pet_feed', '--pet-feed-reward', 'coins']),
+            ]:
+                with self.subTest(enabled=enabled, selected=selected):
+                    self._timed_settings(DailyEnabled=enabled, DailyTasks=selected)
+                    self.assertEqual(self._mock_start(include_timed_dailies=True, family_war_enabled=True)[7:],
+                                     ['--family-war-enabled', *expected])
+
+    def test_timed_dailies_reject_missing_or_mismatched_profiles_before_start(self):
+        with patch.dict(os.environ, LOCALAPPDATA=str(self.root)), \
+                patch.object(self.controller, '_prepare') as prepare, \
+                patch('tools.diagnostics.assistant_control.subprocess.Popen') as launch:
+            for mode, flag in [('capture', True), ('observe', True), ('run', 'false'), ('run', 1)]:
+                with self.subTest(mode=mode, flag=flag), self.assertRaisesRegex(ValueError, 'include_timed_dailies'):
+                    self.controller.command(dict(command='start', mode=mode, include_timed_dailies=flag))
+            with self.assertRaisesRegex(ValueError, 'settings-v2'):
+                self.controller.start('run', include_timed_dailies=True)
+            for changes in [dict(Index=0), dict(Folder=str(self.root / 'other')), dict(DailyEnabled='false'),
+                            dict(DailyTasks='house'), dict(PetFeedReward='invalid')]:
+                self._timed_settings(**changes)
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    self.controller.start('run', include_timed_dailies=True)
+            self.controller.index = 2
+            with self.assertRaisesRegex(ValueError, 'profile'):
+                self.controller.start('run', include_timed_dailies=True)
+            prepare.assert_not_called()
+            launch.assert_not_called()
+            self.assertIsNone(self.controller.thread)
+
     def test_mixed_task_options_are_cleared_on_the_next_start(self):
         self.controller.worker = self.root/'Ninja3Worker.EXE'
         for enabled in (True,False):
@@ -747,6 +848,8 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
     def test_daily_cli_validation_does_not_issue_a_request(self):
         for arguments in (['--command','start','--mode','observe','--daily-tasks','rank'],
                           ['--command','status','--daily-tasks','rank'],
+                          ['--command','start','--mode','capture','--include-timed-dailies'],
+                          ['--command','status','--include-timed-dailies'],
                           ['--command','start','--mode','run','--weekend-enabled','--weekend-activity','oni',
                            '--weekend-mode','unlimited'],
                           ['--command','start','--mode','observe','--xumi-enabled'],

@@ -3,29 +3,27 @@ using Xunit;
 
 namespace Ninja3Worker;
 
-public sealed class WarmSnowSharedNinjutsuTests
+public sealed class WarmSnowSharedNinjutsuTests : IDisposable
 {
+    private readonly DirectoryInfo assets = Directory.CreateTempSubdirectory("snow-gauge-");
+
+    public void Dispose() => assets.Delete(recursive: true);
+
     [Theory]
-    [InlineData("tests/fixtures/evidence/2026-12-03/185-ninjutsu/blood-ready.png", true)]
-    [InlineData("tests/fixtures/evidence/2026-12-03/185-ninjutsu/blood-relay-ready.jpg", true)]
-    [InlineData("build/snow-dual-20261213/185-snow-v3-083150/opening-frames/0050.jpg", false)]
-    [InlineData("build/snow-dual-20261213/185-snow-v3-083150/opening-frames/0150.jpg", false)]
-    [InlineData("build/snow-dual-20261213/185-snow-v3-083150/opening-frames/0210.jpg", false)]
+    [InlineData("blood-ready", true)]
+    [InlineData("blood-relay-ready", true)]
+    [InlineData("blood-partial-0050", false)]
+    [InlineData("blood-partial-0150", false)]
+    [InlineData("blood-partial-0210", false)]
     public void SharedGaugeDistinguishesBloodShadowReadyFromSnowPartialOrPinkRing(string fixture, bool ready)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName, "worker", "Ninja3Worker.csproj")))
-            root = root.Parent ?? throw new DirectoryNotFoundException();
-        string path = Path.Combine(root.FullName, fixture);
-        if (!File.Exists(path)) return;
-        using var bgr = Cv2.ImRead(path);
-        using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
-        using var abyss = new BattleNinjutsu(NinjutsuMode.Abyss, Path.Combine(root.FullName, "assets"));
-        using var bounty = new BattleNinjutsu(NinjutsuMode.Bounty, Path.Combine(root.FullName, "assets"));
-        using var snow = new BattleNinjutsu(NinjutsuMode.WarmSnow, Path.Combine(root.FullName, "assets"));
-        var point = snow.ReadPrimary(rgba, includePortrait: false, requireGold: true);
+        using var rgba = WarmSnowFrames.Read(fixture);
+        using var abyss = new BattleNinjutsu(NinjutsuMode.Abyss, assets.FullName);
+        using var bounty = new BattleNinjutsu(NinjutsuMode.Bounty, assets.FullName);
+        using var snow = new BattleNinjutsu(NinjutsuMode.WarmSnow, assets.FullName);
+        var point = snow.ReadPrimary(rgba, includePortrait: false);
         Assert.Equal(ready, point.HasValue);
-        Assert.Equal(point, bounty.ReadPrimary(rgba, includePortrait: false, requireGold: true));
+        Assert.Equal(point, bounty.ReadPrimary(rgba, includePortrait: false));
         if (ready) Assert.Equal(point, abyss.ReadPrimary(rgba));
         if (point is { } cast)
         {
@@ -37,24 +35,26 @@ public sealed class WarmSnowSharedNinjutsuTests
     [Fact]
     public async Task SharedControllerCastsExpandedButtonFromItsOwnVisualState()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName, "worker", "Ninja3Worker.csproj")))
-            root = root.Parent ?? throw new DirectoryNotFoundException();
-        var evidence = Path.Combine(root.FullName, "tests/fixtures/evidence/2026-12-13/snow-owl-hud");
-        var livePath = Path.Combine(root.FullName,
-            "tests/fixtures/evidence/2026-12-14/snow-owl-chain/four-feathers.png");
-        if (!Directory.Exists(evidence) || !File.Exists(livePath)) return;
-        using var reader = new BattleNinjutsuReader(Path.Combine(root.FullName, "assets"));
+        using var fresh = WarmSnowFrames.Read("owl-fresh");
+        using var charging = WarmSnowFrames.Read("owl-charging");
+        using var dark = WarmSnowFrames.Read("owl-casting");
+        using var spent = WarmSnowFrames.Read("owl-spent");
+        using var live = WarmSnowFrames.Read("owl-four-feathers");
+        CalibrateExpandedButton(fresh);
+        using var reader = new BattleNinjutsuReader(assets.FullName);
         using var battle = new BattleNinjutsu(NinjutsuMode.Bounty);
-        using var fresh = Read(Path.Combine(evidence, "fresh.png"));
-        using var charging = Read(Path.Combine(evidence, "charging.png"));
-        using var dark = Read(Path.Combine(evidence, "casting.png"));
-        using var spent = Read(Path.Combine(evidence, "spent.png"));
-        using var live = Read(livePath);
         using var noFeathers = live.Clone();
         using (var outsideButton = new Mat(noFeathers, new Rect(155, 250, 60, 195)))
             outsideButton.SetTo(Scalar.Black);
         Assert.Equal((new ScreenPoint(82, 338), (ScreenPoint?)null), reader.ReadButtons(fresh, true, true));
+        // Replay the same verified primary with the treasure's starting arc.
+        // The expanded button has no instruction-hand reader in these modes.
+        foreach (var (end, width) in new[] { (180, 5), (180, 11), (360, 11) })
+        {
+            using var mixed = fresh.Clone();
+            Cv2.Ellipse(mixed, new Point(82, 338), new Size(64, 64), 0, 0, end, new Scalar(255, 195, 65, 255), width);
+            Assert.Equal((new ScreenPoint(82, 338), (ScreenPoint?)null), reader.ReadButtons(mixed, true, true));
+        }
         Assert.Equal((null, null), reader.ReadButtons(charging, true, true));
         Assert.Equal((null, null), reader.ReadButtons(dark, true, true));
         Assert.Equal((null, null), reader.ReadButtons(spent, true, true));
@@ -78,15 +78,11 @@ public sealed class WarmSnowSharedNinjutsuTests
             var skill = reader.ReadButtons(frame, true, true);
             battle.Update(new GameScreen(stamp, GameScene.Battle), touch, skill.Ready, skill.FollowUp, frame);
         }
+    }
 
-        static Mat Read(string path)
-        {
-            using var part = Cv2.ImRead(path);
-            Assert.False(part.Empty());
-            var full = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
-            using var hud = new Mat(full, new Rect(0, 0, part.Width, part.Height));
-            Cv2.CvtColor(part, hud, ColorConversionCodes.BGR2RGBA);
-            return full;
-        }
+    private void CalibrateExpandedButton(Mat fresh)
+    {
+        SyntheticNinjutsuIcons.Write(assets);
+        WarmSnowFrames.SaveTemplate(assets.FullName, "ninjutsu-owl-expanded", fresh, new(57, 313, 50, 50));
     }
 }

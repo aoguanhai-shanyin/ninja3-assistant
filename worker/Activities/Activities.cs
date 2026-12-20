@@ -47,8 +47,8 @@ internal static class Activities
         Register<Func<string, OcrQueue, IActivity<DateTimeOffset>>>(Ninja3Worker.HouseTraining.Create, "house");
     internal static readonly Slot<Func<string, OcrQueue, DailyProgress, DateOnly, IActivity>> FriendRice =
         Register<Func<string, OcrQueue, DailyProgress, DateOnly, IActivity>>(Ninja3Worker.FriendRice.Create, "friend_rice");
-    internal static readonly Slot<Func<string, OcrQueue, Func<DateTimeOffset?>, IActivityStatus>> VillageSweep =
-        Register<Func<string, OcrQueue, Func<DateTimeOffset?>, IActivityStatus>>(Ninja3Worker.VillageSweep.Create, "village");
+    internal static readonly Slot<Func<string, OcrQueue, Func<DateTimeOffset?>, IVillageActivity>> VillageSweep =
+        Register<Func<string, OcrQueue, Func<DateTimeOffset?>, IVillageActivity>>(Ninja3Worker.VillageSweep.Create, "village");
     internal static readonly Slot<Func<string, OcrQueue, IActivity>> RankRewards =
         Register<Func<string, OcrQueue, IActivity>>(Ninja3Worker.RankRewards.Create, "rank");
     internal static readonly Slot<PetPatrolFactory> PetPatrol =

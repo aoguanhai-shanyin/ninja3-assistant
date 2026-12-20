@@ -566,15 +566,16 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
             else combat.Movement.RaceSkate(frame, touch);
         }
         Ninjutsu.ObserveCharacter(rgba, frame.CapturedAt);
-        var (ready, followUp) = skillReader.ReadButtons(rgba, onRope, frameGray: uprightGray);
+        var (ready, followUp) = skillReader.ReadButtons(rgba, onRope, allowWhiteCharge: true, frameGray: uprightGray);
         var stage = Ninjutsu.UsesHudFollowUp ? ValidNinjutsu(rgba, followUp) : null;
         var primary = stage is null
-            ? ValidNinjutsu(rgba, ready) ?? ReadNinjutsu(rgba) ?? ValidNinjutsu(rgba, Ninjutsu.ReadLowerPepper(rgba))
+            ? ValidNinjutsu(rgba, ready) ?? ReadNinjutsu(rgba) ?? ValidNinjutsu(rgba, Ninjutsu.ReadLowerPrimary(rgba))
             : null;
         combat.UpdateNinjutsu(screen, touch, primary, stage, rgba, status: status);
         bool castWeapon = combat.TryWeapon(screen, touch, rgba, innerY: null, hold: 13,
             suppressed: now < utilityUntil);
-        if (!castWeapon && frame.CapturedAt - combat.LastWeapon >= Qpc.Milliseconds(75) && now >= nextSkill)
+        if (!castWeapon && !combat.WeaponPressPending && frame.CapturedAt - combat.LastWeapon >= Qpc.Milliseconds(75) &&
+            now >= nextSkill)
         {
             bool expanded = Enumerable.Range(0, 3).Any(i => CardReady(rgba, i) is not null || CardReady(rgba, i + 6) is not null);
             int row = expanded ? 6 : 3;
@@ -626,10 +627,10 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
 
     internal static ScreenPoint? ReadNinjutsu(Mat rgba)
     {
-        if ((AbyssVision.IsFullFamilyGauge(rgba, 64, 68, 50) ||
+        if ((NinjutsuGauge.IsFull(rgba, 64, 68, 50) ||
             BattleNinjutsuReader.HasBrawlBlueCharge(rgba, new(64, 68))) && ValidNinjutsu(rgba, new(64, 68)) is { } upper)
             return upper;
-        if ((AbyssVision.IsFullFamilyGauge(rgba, 64, 362, 50) ||
+        if ((NinjutsuGauge.IsFull(rgba, 64, 362, 50) ||
             BattleNinjutsuReader.HasBrawlBlueCharge(rgba, new(64, 362))) && ValidNinjutsu(rgba, new(64, 362)) is { } lower)
             return lower;
         return null;

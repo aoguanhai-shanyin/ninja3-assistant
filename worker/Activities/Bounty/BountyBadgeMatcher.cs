@@ -13,7 +13,7 @@ internal sealed class BountyBadgeMatcher : IBountyRankMatcher, IDisposable
 {
     private const int Width = 110, Height = 75;
     private readonly Mat template;
-    private readonly Mat scores = new();
+    private readonly Mat scores = new(), leading = new();
     private readonly byte[] previous = new byte[6 * Width * Height];
     private readonly float[] errors = new float[6];
     private byte cached;
@@ -33,33 +33,54 @@ internal sealed class BountyBadgeMatcher : IBountyRankMatcher, IDisposable
             }
     }
 
-    public unsafe ReadOnlySpan<float> Errors(FrameStamp frame, Mat gray, ReadOnlySpan<ScreenPoint> badges)
+    public ReadOnlySpan<float> Errors(FrameStamp frame, Mat gray, ReadOnlySpan<ScreenPoint> badges)
     {
         for (int i = 0; i < badges.Length; i++)
-        {
-            var point = badges[i];
-            var prior = previous.AsSpan(i * Width * Height, Width * Height);
-            byte* start = (byte*)gray.Ptr(point.Y) + point.X;
-            long stride = gray.Step();
-            int flag = 1 << i;
-            bool same = (cached & flag) != 0;
-            for (int y = 0; same && y < Height; y++)
-                same = new ReadOnlySpan<byte>(start + y * stride, Width).SequenceEqual(prior.Slice(y * Width, Width));
-            if (same) continue;
-            for (int y = 0; y < Height; y++)
-                new ReadOnlySpan<byte>(start + y * stride, Width).CopyTo(prior.Slice(y * Width, Width));
-            using var search = new Mat(gray, new Rect(point.X, point.Y, Width, Height));
-            Cv2.MatchTemplate(search, template, scores, TemplateMatchModes.SqDiff);
-            Cv2.MinMaxLoc(scores, out double min, out _);
-            errors[i] = (float)(min / (74 * 45 * 255d * 255d));
-            cached |= (byte)flag;
-        }
+            ErrorAt(gray, badges[i], i);
         return errors.AsSpan(0, badges.Length);
+    }
+
+    internal bool AlignedSFromCapture(Mat bottomUp, ScreenPoint point)
+    {
+        // Check both possible placements from this capture before converting the list.
+        using var strip = new Mat(bottomUp, new Rect(point.X, bottomUp.Rows - point.Y - 3 - 45, 19 + 74, 45));
+        Cv2.CvtColor(strip, leading, ColorConversionCodes.RGBA2GRAY);
+        Cv2.Flip(leading, leading, FlipMode.X);
+        // A settled card and the first fully visible sliding card are 19 px
+        // apart. A passing position also proves the minimum passes. Search
+        // the complete window for every other offset, with the same cutoff.
+        // Leave a margin to the .012 model threshold. Near misses, other
+        // layouts and partially visible cards always use the full matcher.
+        const double limit = .009 * 74 * 45 * 255 * 255;
+        using var settled = new Mat(leading, new Rect(19, 0, 74, 45));
+        if (Cv2.Norm(settled, template, NormTypes.L2SQR) < limit) return true;
+        using var sliding = new Mat(leading, new Rect(0, 0, 74, 45));
+        return Cv2.Norm(sliding, template, NormTypes.L2SQR) < limit;
+    }
+
+    internal unsafe float ErrorAt(Mat gray, ScreenPoint point, int slot)
+    {
+        var prior = previous.AsSpan(slot * Width * Height, Width * Height);
+        byte* start = (byte*)gray.Ptr(point.Y) + point.X;
+        long stride = gray.Step();
+        int flag = 1 << slot;
+        bool same = (cached & flag) != 0;
+        for (int y = 0; same && y < Height; y++)
+            same = new ReadOnlySpan<byte>(start + y * stride, Width).SequenceEqual(prior.Slice(y * Width, Width));
+        if (same) return errors[slot];
+        for (int y = 0; y < Height; y++)
+            new ReadOnlySpan<byte>(start + y * stride, Width).CopyTo(prior.Slice(y * Width, Width));
+        using var search = new Mat(gray, new Rect(point.X, point.Y, Width, Height));
+        Cv2.MatchTemplate(search, template, scores, TemplateMatchModes.SqDiff);
+        Cv2.MinMaxLoc(scores, out double min, out _);
+        cached |= (byte)flag;
+        return errors[slot] = (float)(min / (74 * 45 * 255d * 255d));
     }
 
     public void Dispose()
     {
         template.Dispose();
         scores.Dispose();
+        leading.Dispose();
     }
 }

@@ -3,7 +3,8 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = null, bool cameraTerrain = false) : IDisposable
+internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = null, bool cameraTerrain = false,
+    bool multiplayer = false) : IDisposable
 {
     private const int Columns = FrameLoop.Width / 4;
     private const int GroundRows = 140;
@@ -64,12 +65,11 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         int groundRows = useApproach ? BrawlGroundRows : GroundRows;
         float best = -1, close = -1;
         int row = 0, closeRow = 0;
-        MakeContrast(gray, before, end, 0, groundRows);
-        for (int i = 0; i < groundRows; i++)
+        int firstGroundRow = Math.Max(0, (playerY + 45 - (FirstGroundY - 15) + 1) / 2);
+        MakeContrast(gray, before, end, firstGroundRow, groundRows);
+        for (int i = firstGroundRow; i < groundRows; i++)
         {
             int y = FirstGroundY + 2 * i - 15;
-            if (y < playerY + 45)
-                continue;
             float value = GroundContrast(i, before, end);
             if (value > best)
             {
@@ -124,7 +124,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
                 {
                     brawlHazard = useApproach;
                     if (useApproach) pitDistance = x - 30 - playerX;
-                    else hazard = "pit";
+                    else if (!multiplayer || !ContinuousPier(frame, playerX)) hazard = "pit";
                     break;
                 }
             }
@@ -225,6 +225,43 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             return total / (to - from);
         }
 
+    }
+
+    // On the beach a palm or the left control can hide the contrast edge.
+    // Require planks and a supporting beam across the runner's whole approach,
+    // with open water on both sides. A water-filled break still needs a jump.
+    private static bool ContinuousPier(Mat rgba, int runner)
+    {
+        if (runner < 24 || runner + 360 >= rgba.Width || rgba.Height != FrameLoop.Height) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 240; y <= 590; y += 4)
+        {
+            int beams = 0, absent = 0, seaAbove = 0, seaBelow = 0;
+            for (int i = 0; i < 17; i++)
+            {
+                int x = runner - 24 + 24 * i;
+                var deck = rows[y + 10][x];
+                var basePixel = rows[y + 25][x];
+                if ((Plank(deck) || Plank(rows[y][x])) &&
+                    basePixel.Item0 < 35 && basePixel.Item1 < 75 && basePixel.Item2 < 100)
+                {
+                    beams++;
+                    absent = 0;
+                }
+                else if (i >= 3 && (++absent >= 3 || Water(deck) && Water(basePixel)))
+                    break;
+
+                if (Water(rows[y - 24][x])) seaAbove++;
+                if (Water(rows[y + 50][x])) seaBelow++;
+                if (i == 16 && beams >= 11 && seaAbove >= 7 && seaBelow >= 6) return true;
+            }
+        }
+        return false;
+
+        static bool Plank(Vec4b p) => p.Item0 < 25 && p.Item1 is >= 50 and <= 134 &&
+            p.Item2 is >= 65 and <= 155 && p.Item2 - p.Item1 is >= 5 and <= 27;
+
+        static bool Water(Vec4b p) => p.Item0 < 65 && p.Item1 > 128 && p.Item2 > 165 && p.Item2 - p.Item1 >= 15;
     }
 
     internal static unsafe int? FindRoomFloor(Mat rgba)
@@ -541,20 +578,54 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
 
     private unsafe void MakeContrast(Mat gray, int from, int to, int firstRow, int lastRow)
     {
+        if (firstRow >= lastRow) return;
+        if (from < 0 || to < from || to > Columns || to > gray.Cols / 4)
+            throw new ArgumentOutOfRangeException(nameof(to));
+        if (firstRow < 0 || lastRow > BrawlGroundRows)
+            throw new ArgumentOutOfRangeException(nameof(lastRow));
+        // The first sample uses [y-20,y-5), the last uses [y+15,y+40).
+        // Reset just this window's prefix, even when it overlaps the last frame.
+        int start = SampleTop + 2 * firstRow;
         int limit = FirstGroundY + 2 * (lastRow - 1) + 40;
-        for (int y = SampleTop; y < limit; y++)
+        Array.Clear(sum, (start - SampleTop) * Columns + from, to - from);
+        var rows = gray.AsRows<byte>();
+        fixed (int* prefix = sum)
+        fixed (float* values = contrast)
         {
-            byte* line = (byte*)gray.Ptr(y);
-            int a = (y - SampleTop) * Columns, b = a + Columns;
-            for (int x = from; x < to; x++)
-                sum[b + x] = sum[a + x] + line[4 * x];
-        }
-        for (int i = firstRow; i < lastRow; i++)
-        {
-            int y = FirstGroundY - SampleTop + 2 * i;
-            for (int x = from; x < to; x++)
-                contrast[i * Columns + x] = (sum[(y - 5) * Columns + x] - sum[(y - 20) * Columns + x]) / 15f -
-                    (sum[(y + 40) * Columns + x] - sum[(y + 15) * Columns + x]) / 25f;
+            for (int y = start; y < limit; y++)
+            {
+                int* previousRow = prefix + (y - SampleTop) * Columns;
+                int* next = previousRow + Columns;
+                fixed (byte* line = rows[y])
+                {
+                    int x = from;
+                    // Each column samples the first byte of four gray pixels.
+                    if (Vector256.IsHardwareAccelerated && BitConverter.IsLittleEndian)
+                        for (; x + 8 <= to; x += 8)
+                        {
+                            var pixels = Vector256.Load((int*)(line + 4 * x)) & Vector256.Create(255);
+                            (Vector256.Load(previousRow + x) + pixels).Store(next + x);
+                        }
+                    for (; x < to; x++) next[x] = previousRow[x] + line[4 * x];
+                }
+            }
+            for (int i = firstRow; i < lastRow; i++)
+            {
+                int* top = prefix + 2 * i * Columns;
+                int* lower = top + 35 * Columns;
+                float* result = values + i * Columns;
+                int x = from;
+                if (Vector256.IsHardwareAccelerated)
+                    for (; x + 8 <= to; x += 8)
+                    {
+                        var upperSum = Vector256.Load(top + 15 * Columns + x) - Vector256.Load(top + x);
+                        var lowerSum = Vector256.Load(lower + 25 * Columns + x) - Vector256.Load(lower + x);
+                        var diff = Vector256.ConvertToSingle(upperSum) / 15f - Vector256.ConvertToSingle(lowerSum) / 25f;
+                        diff.Store(result + x);
+                    }
+                for (; x < to; x++)
+                    result[x] = (top[15 * Columns + x] - top[x]) / 15f - (lower[25 * Columns + x] - lower[x]) / 25f;
+            }
         }
     }
 
@@ -618,21 +689,162 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         }
     }
 
-    private unsafe void TrackPlayer(Mat frame)
+    // This mountain stretch contains several rows of tall, equally spaced black
+    // needles. The distance pointer rules out similar verticals in the bamboo forest.
+    internal static bool HasMountainNeedles(Mat rgba, int progress)
+    {
+        if (progress is < 578 or > 621) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        int previous = 0, width = 0;
+        for (int x = 324; x < 1004; x++)
+        {
+            if (WeekendVision.Maximum(rows[405][x]) < 42)
+            {
+                int dark = 0;
+                for (int y = 315; y <= 465; y += 10)
+                    if (WeekendVision.Maximum(rows[y][x]) < 42) dark++;
+                if (dark >= 12)
+                {
+                    width++;
+                    continue;
+                }
+            }
+            if (width is >= 4 and <= 14)
+            {
+                int center = x - (width + 1) / 2;
+                if (center - previous is >= 69 and <= 92)
+                    return WeekendVision.Share(rgba, new(135, 124, 955, 301), static p =>
+                        p.Item2 > 108 && p.Item2 > p.Item1 + 19 && p.Item1 > p.Item0 + 24, 12) >= .55;
+                previous = center;
+            }
+            width = 0;
+        }
+        return false;
+    }
+
+    internal static Rect PlayerRegion(Mat mask)
+    {
+        var box = Cv2.BoundingRect(mask);
+        if (box.Width < 6 || box.Height < 2) return default;
+        // Keep the original 2x2 component blocks, including at the last row or column.
+        return Rect.FromLTRB(box.X & ~1, box.Y & ~1,
+            Math.Min(mask.Width, (box.Right + 1) & ~1), Math.Min(mask.Height, (box.Bottom + 1) & ~1));
+    }
+
+    internal static ScreenPoint? FindRaceHealthBar(Mat rgba)
+    {
+        if (rgba.Type() != MatType.CV_8UC4 || rgba.Width != FrameLoop.Width || rgba.Height != FrameLoop.Height)
+            return null;
+        var rows = rgba.AsRows<Vec4b>();
+        ScreenPoint? found = null;
+        int foundLeft = 0;
+        // Sample the yellow-green core first. Only inspect the outline near a plausible seed.
+        for (int y = 112; y < 590; y += 3)
+        {
+            var row = rows[y];
+            for (int x = 220; x < 860; x += 8)
+            {
+                var p = row[x];
+                if (p.Item0 < 159 || p.Item1 < 152 || p.Item2 > 135 ||
+                    p.Item0 - p.Item2 < 78 || p.Item1 - p.Item2 < 78) continue;
+                int above = 2, below = 2;
+                while (above <= 5 && WeekendVision.Maximum(rows[y - above][x]) > 118) above++;
+                if (above > 5) continue;
+                while (below <= 6 && WeekendVision.Maximum(rows[y + below][x]) > 118) below++;
+                if (below > 6) continue;
+                int left = x - 1;
+                while (left >= x - 57 && WeekendVision.Maximum(row[left]) > 160) left--;
+                if (left < x - 57) continue;
+                if (found is { } priorBar && Math.Abs(foundLeft - left) <= 3 && Math.Abs(priorBar.Y - y) <= 9)
+                    continue;
+                if (ReadRaceBar(rows, left, y) is not { } bar) continue;
+                // Two distinct bars cannot be attributed to the local player from this frame.
+                if (found.HasValue) return null;
+                found = bar;
+                foundLeft = left;
+            }
+        }
+        return found;
+    }
+
+    private static ScreenPoint? ReadRaceBar(MatRowAccessor<Vec4b> rows, int left, int y)
+    {
+        int top = DarkEdge(rows, left, y - 6), bottom = DarkEdge(rows, left, y + 2);
+        if (top < 0 || bottom < 0 || bottom - top is < 6 or > 11) return null;
+        int middle = (top + bottom) / 2, fill = 0;
+        // The outline survives a hit or a flash even when a few core samples are discolored.
+        for (int line = middle - 1; line <= middle + 1; line++)
+        {
+            var row = rows[line];
+            for (int x = left + 4; x <= left + 36; x += 4)
+            {
+                var p = row[x];
+                if (p.Item0 >= 156 && p.Item1 >= 148 && p.Item2 <= 140 &&
+                    p.Item0 - p.Item2 >= 70 && p.Item1 - p.Item2 >= 63) fill++;
+            }
+        }
+        if (fill < 23) return null;
+        for (int right = left + 39; right <= left + 57; right++)
+        {
+            int dark = 0;
+            for (int line = middle - 1; line <= middle + 1; line++)
+                if (WeekendVision.Maximum(rows[line][right]) <= 160) dark++;
+            if (dark >= 2) return new ScreenPoint((left + right) / 2, top);
+        }
+        return null;
+
+        static int DarkEdge(MatRowAccessor<Vec4b> pixels, int x, int start)
+        {
+            int best = 6, edge = -1;
+            for (int line = start; line < start + 5; line++)
+            {
+                var row = pixels[line];
+                int dark = 0;
+                for (int col = x + 4; col <= x + 36; col += 4)
+                    if (WeekendVision.Maximum(row[col]) <= 118) dark++;
+                if (dark <= best) continue;
+                (best, edge) = (dark, line);
+                if (best == 9) break;
+            }
+            return edge;
+        }
+    }
+
+    private void TrackPlayer(Mat frame)
     {
         // Same-screen camera keeps the runner near center; scenery can imitate an HUD marker.
         if (cameraTerrain && !brawl) return;
+        if (multiplayer && !brawl && FindRaceHealthBar(frame) is { } bar)
+        {
+            (playerX, playerY) = (bar.X, bar.Y);
+            return;
+        }
         Rect area = brawl ? new(220, 112, 580, 438) : new(220, 160, 580, 430);
         using var roi = new Mat(frame, area);
         PlayerMask(roi, orange, brawl);
-        int count = Cv2.ConnectedComponentsWithStats(orange, labels, stats, center);
+        var full = new Rect(0, 0, area.Width, area.Height);
+        var region = brawl ? full : PlayerRegion(orange);
+        if (region.Width == 0) return;
+        if (!TrackComponents(roi, area, region))
+            TrackComponents(roi, area, full);
+    }
+
+    private unsafe bool TrackComponents(Mat roi, Rect area, Rect region)
+    {
+        bool cropped = region.Width != area.Width || region.Height != area.Height;
+        using var mask = cropped ? orange.SubMat(region) : null;
+        // Reuse a fixed label buffer even as the foreground moves and changes size.
+        if (cropped) labels.Create(area.Height, area.Width, MatType.CV_32SC1);
+        using var localLabels = cropped ? labels.SubMat(region) : null;
+        int count = Cv2.ConnectedComponentsWithStats(mask ?? orange, localLabels ?? labels, stats, center);
         var components = stats.AsRows<int>();
         double best = double.PositiveInfinity;
         ScreenPoint? found = null;
         for (int i = 1; i < count; i++)
         {
             var box = components[i];
-            int x = box[0], y = box[1], w = box[2], h = box[3];
+            // Test both dark edges in the original ROI, even outside the mask crop.
+            int x = box[0] + region.X, y = box[1] + region.Y, w = box[2], h = box[3];
             if (w < 6 || w > (brawl ? 56 : 30) || h < 2 || h > (brawl ? 10 : 5) ||
                 w < h * 1.5 || y == 0 || y + h >= area.Height)
                 continue;
@@ -649,6 +861,8 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             var point = new ScreenPoint(x + area.X + (brawl ? 21 : 14), y + area.Y);
             if (brawl && Math.Abs(point.X - playerX) > 165) continue;
             double cost = Math.Abs(point.X - playerX) + Math.Abs(point.Y - playerY) * .3 - w * 2;
+            // Label order can depend on the scan dimensions. Resolve ties on the full mask.
+            if (cropped && cost == best) return false;
             if (cost < best)
             {
                 best = cost;
@@ -657,6 +871,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         }
         if (found is { } player)
             (playerX, playerY) = (player.X, player.Y);
+        return true;
     }
 
     private unsafe bool Wall(Mat gray, int floor, int ahead, bool directionalWall)

@@ -55,6 +55,37 @@ internal readonly record struct LoginPage(FrameStamp Frame, ScreenPoint LoginBut
         return signInGift || benefitsCenter ? new(640, 655) : null;
     }
 
+    internal static unsafe bool EmptyLoginResponseVisible(Mat bottomUpRgba)
+    {
+        Vec4b Pixel(int x, int y) => ((Vec4b*)bottomUpRgba.Ptr(FrameLoop.Height - 1 - y))[x];
+        static bool White(Vec4b p) => p.Item0 >= 246 && p.Item1 >= 246 && p.Item2 >= 246;
+        if (!White(Pixel(274, 220)) || !White(Pixel(1001, 220)) ||
+            !White(Pixel(274, 493)) || !White(Pixel(1001, 493)) ||
+            White(Pixel(245, 265)) || White(Pixel(1036, 265))) return false;
+
+        // The channel SDK shows a short first line and a single teal action.
+        // Reject longer notices and two-button account prompts before OCR.
+        return Ink(new(303, 243, 164, 49)) >= 120 && Ink(new(301, 313, 349, 41)) >= 150 &&
+            Ink(new(652, 312, 341, 40)) < 5 && Ink(new(701, 437, 162, 46)) < 5 &&
+            Ink(new(900, 440, 71, 41), teal: true) >= 30;
+
+        int Ink(Rect area, bool teal = false)
+        {
+            int count = 0;
+            for (int y = area.Y; y < area.Bottom; y += 3)
+            {
+                Vec4b* row = (Vec4b*)bottomUpRgba.Ptr(FrameLoop.Height - 1 - y);
+                for (int x = area.X; x < area.Right; x += 3)
+                {
+                    var p = row[x];
+                    if (teal ? p.Item0 < 64 && p.Item1 is > 101 and < 177 && p.Item2 > 88 && p.Item1 > p.Item2
+                        : !White(p)) count++;
+                }
+            }
+            return count;
+        }
+    }
+
     public static ScreenPoint? NetworkButton(Func<string, Rect, OcrLabels.Hit?> read)
     {
         Rect title = new(495, 260, 300, 70), message = new(395, 332, 490, 68), button = new(515, 502, 240, 72);
@@ -63,6 +94,13 @@ internal readonly record struct LoginPage(FrameStamp Frame, ScreenPoint LoginBut
         if (read("网络错误", title) is not null && read("与服务器失去连接", message) is not null &&
             read("[点占]击返回登[陆录]界面", new(480, 385, 340, 67)) is not null)
             return read("^确定$", button)?.Center;
+        if (read("^网络(错误|异常)$", title) is not null &&
+            read("^与服务器通信发生网络错误$", new(440, 316, 400, 54)) is not null &&
+            read("^[点占]击重新连接$", new(495, 375, 290, 52)) is not null)
+            return read("^确定$", button)?.Center;
+        if (read("^登录提示$", new(280, 226, 716, 76)) is not null &&
+            read("^异常信息:登录返回为空。$", new(279, 304, 717, 49)) is not null)
+            return read("^确定$", new(860, 414, 133, 82))?.Center;
         return null;
     }
 }

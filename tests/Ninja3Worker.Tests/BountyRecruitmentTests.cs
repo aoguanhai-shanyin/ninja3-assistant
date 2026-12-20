@@ -65,7 +65,7 @@ public sealed class BountyRecruitmentTests
     }
 
     [Fact]
-    public void OwnedOrdersExhaustFriendsThenClanBeforeUsingRegion()
+    public void OwnedOrdersExhaustFriendsThenClanBeforeUsingTeamChannel()
     {
         Assert.Equal(BountyRecruitTab.Friends, RoomRecruitmentOrder.NextSource(BountySocialGoal.Both, BountySocialGoal.None));
         Assert.Equal(BountyRecruitTab.Family, RoomRecruitmentOrder.NextSource(BountySocialGoal.Both, BountySocialGoal.Friend));
@@ -76,6 +76,55 @@ public sealed class BountyRecruitmentTests
         Assert.False(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Both, canDepart: true, hasVacancy: true));
         Assert.False(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Both, canDepart: false, hasVacancy: false));
         Assert.True(RoomRecruitmentOrder.MayPostOwnedOrder(BountySocialGoal.Both, canDepart: false, hasVacancy: true));
+    }
+
+    [Theory]
+    [InlineData(350, 603)]
+    [InlineData(603, 856)]
+    [InlineData(856, 1109)]
+    [InlineData(1109, 350)]
+    public void OwnedOrderDepartureRequiresTwoDistinctReadyGuestsAndEnabledStart(int first, int second)
+    {
+        using var room = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        var green = new Scalar(161, 225, 76, 255);
+        Cv2.Rectangle(room, new Rect(85, 557, 108, 25), new Scalar(44, 189, 239, 255), -1);
+        Cv2.Rectangle(room, new Rect(first, 568, 76, 5), green, -1);
+        Assert.False(BountyTeamRoomPage.HasReadyOrderParty(room));
+        Cv2.Rectangle(room, new Rect(second, 568, 76, 5), green, -1);
+        Assert.True(BountyTeamRoomPage.HasReadyOrderParty(room));
+        Assert.Null(BountyTeamRoomPage.FindCaptainDeparture(room, ownedOrder: true));
+        Cv2.Rectangle(room, new Rect(985, 640, 240, 46), green, -1);
+        Assert.Equal(new ScreenPoint(1110, 663), BountyTeamRoomPage.FindCaptainDeparture(room, ownedOrder: true));
+        Assert.Equal(first == 350 && second == 603, BountyTeamRoomPage.HasReadyOrderParty(room, rosterOpen: true));
+        Cv2.Rectangle(room, new Rect(first, 568, 76, 5), Scalar.Black, -1);
+        Assert.Null(BountyTeamRoomPage.FindCaptainDeparture(room, ownedOrder: true));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TeamRecruitmentOnlyConfirmsCooldownFollowingItsOwnSend(bool coolingDown)
+    {
+        var recruitment = new RegionRecruitment(teamChannel: true);
+        var taps = new List<ScreenPoint>();
+        var messages = new List<string>();
+        long now = Qpc.Now;
+        Assert.True(recruitment.BeginVisible(now));
+        void Feed(int seconds, string? notice = null) => Present(recruitment, now, "组队频道", seconds,
+            point => { taps.Add(point); return true; }, () => true, messages.Add, notice);
+        if (!coolingDown)
+        {
+            Feed(1);
+            Feed(2);
+            Assert.False(recruitment.Sent);
+            Assert.Empty(messages);
+        }
+        Feed(3, "58秒后可以再次发送消息");
+        Assert.True(recruitment.Finished);
+        Assert.Equal(!coolingDown, recruitment.Sent);
+        if (coolingDown) Assert.Empty(taps);
+        else Assert.Equal(new ScreenPoint(1045, 601), Assert.Single(taps));
+        Assert.Equal(coolingDown ? "招募发送仍在冷却。" : "悬赏组队频道招募已发送。", Assert.Single(messages));
     }
 
     [Fact]

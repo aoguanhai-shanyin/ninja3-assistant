@@ -6,7 +6,7 @@ namespace Ninja3Worker;
 internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, FamilyAbyssOptions options,
     bool rewards, Action<string> status, Func<int> completedChallenges, Action<string> recordChallenge,
     Func<DateTimeOffset>? clock = null, Action<int>? syncChallenges = null)
-    : IFamilyAbyssActivity, IDeferredActivityHandoff
+    : IFamilyAbyssActivity, IDeferredActivityHandoff, IInvitationResume
 {
     public static IFamilyAbyssActivity Create(string assets, OcrQueue ocr, FamilyAbyssOptions options,
         bool rewards, Action<string> status, Func<int> completedChallenges, Action<string> recordChallenge,
@@ -15,7 +15,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
 
     private static readonly Rect Title = new(70, 0, 330, 95), Page = new(0, 0, 1280, 720);
     private readonly FamilyAbyssBattle battle = new(assets, status, BloodShadowLayout.ForWorker(status));
-    private readonly GameScreenReader navigation = new(assets, freeAttempts: true);
+    private readonly GameScreenReader navigation = new(assets, freeAttempts: true, rewardSplash: true);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private OcrQueue.Word[] words = [];
@@ -46,10 +46,23 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private ulong submittedRoomSignature;
     private long lastRoomRead;
     private readonly ActivityHandoff handoff = new();
+    private bool attemptsExhausted;
+    private bool ReturningHome => handoff.Returning || attemptsExhausted;
     public bool AcceptsHandoffRequest => !rewards;
     public bool IsExtra => false;
     public bool Parked => handoff.Parked;
     public void RequestHandoff(bool requested) => handoff.Requested = requested;
+
+    // An unanswered join can leave the undimmed abyss list behind the invitation.
+    // A generic battle HUD or a loading frame cannot establish which team owns it.
+    public bool RecognizesOwnScene => !rewards && FamilyAbyssTeamList.Read(rgba) is not null;
+
+    public void ResumeAfterInvitation(long elapsed)
+    {
+        // The new input generation clears pending reads and taps. Re-announce even an unchanged list.
+        lastStatus = "";
+    }
+
     public void Resume()
     {
         handoff.Reset();
@@ -75,7 +88,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         combatVisible = false;
         var wall = clock?.Invoke() ?? DateTimeOffset.UtcNow;
         bool open = FamilyAbyssSchedule.BattleOpen(wall);
-        if (!handoff.Returning && !(rewards ? FamilyAbyssSchedule.RewardsOpen(wall) : open || FamilyAbyssSchedule.PreparationOpen(wall)))
+        if (!ReturningHome && !(rewards ? FamilyAbyssSchedule.RewardsOpen(wall) : open || FamilyAbyssSchedule.PreparationOpen(wall)))
         {
             battle.Reset(frame, touch);
             completion.TrySetResult();
@@ -135,7 +148,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
                 nextTap = now + Qpc.Milliseconds(400);
             return;
         }
-        if (!handoff.Returning && !rewards && roomSeen && AbyssVision.AdventureLayout(rgba))
+        if (!ReturningHome && !rewards && roomSeen && AbyssVision.AdventureLayout(rgba))
         {
             request = null;
             if (new GameScreen(frame, GameScene.Unknown).TapAt(new(865, 565), touch))
@@ -146,7 +159,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         // Loading, battle, room list and its notice checks run before this gate; changed pixels,
         // the opening boundary, the ready timeout and handoff all wake the normal reader.
         bool QuietRoomUnchanged() =>
-            quietRoom && !handoff.Requested && !handoff.Returning &&
+            quietRoom && !handoff.Requested && !ReturningHome &&
             quietRoomOpen == open && (!open || readySince is { } since && wall - since < TimeSpan.FromSeconds(60)) &&
             now - lastRoomRead < Qpc.Milliseconds(3000) &&
             RoomWaitSignature(rgba, ignoreCountdown: !open) == submittedRoomSignature;
@@ -155,6 +168,18 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         if (cardMenu && CardPanel(frame, touch))
         {
             request = null;
+            return;
+        }
+        // The animated drop screen can obscure the OCR evidence between menu frames.
+        // Confirm only the splash. The following team damage table records the attempt.
+        if (!rewards && navigation.ReadRewardSplash(frame, rgba) is { ConfirmResult: { } confirm } popup)
+        {
+            request = null;
+            if (popup.TapAt(confirm, touch, holdMs: 40))
+            {
+                nextTap = Qpc.Now + Qpc.Milliseconds(650);
+                Report("已确认深渊奖励弹窗。");
+            }
             return;
         }
         var result = ocr.TakeConfirmed(frame, candidate => candidate.Frame == request && candidate.Region == "family-abyss");
@@ -249,7 +274,7 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
         if (Find("拒绝", new(300, 480, 320, 100)) is not null &&
             Find("同意", new(660, 480, 325, 100)) is not null)
         {
-            bool family = !handoff.Requested && !handoff.Returning && Find("家族深[渊淵]组队邀请", new(430, 170, 420, 70)) is not null &&
+            bool family = !handoff.Requested && !ReturningHome && Find("家族深[渊淵]组队邀请", new(430, 170, 420, 70)) is not null &&
                 Find("来自族员", new(80, 185, 280, 85)) is not null;
             if (Label(family && !rewards ? "同意" : "拒绝", new(300, 480, 650, 100)) && family && !rewards)
             {
@@ -287,10 +312,13 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             Tap(new(46, 35));
             return;
         }
-        if (handoff.Returning)
+        if (ReturningHome)
         {
             if (navigation.ReadLoginHome(rgba) || WeekendRotation.IsHome(words, evidence, bgra))
-                handoff.ConfirmHome();
+            {
+                if (attemptsExhausted) completion.TrySetResult();
+                else handoff.ConfirmHome();
+            }
             else if (FamilyCourtyardNavigation.IsAbyssAdventure(words, evidence, bgra))
                 Tap(new(52, 56));
             else if (navigation.ReadFamilyCourtyard(frame, rgba, rgba: true) is { Scene: GameScene.FamilyHall } courtyard)
@@ -671,9 +699,11 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
     private static bool LoadingRoster(Mat image)
     {
         if (!Black(640, 162) || !Black(640, 360) || !Black(1120, 50)) return false;
-        var left = image.At<Vec4b>(165, 180);
-        var right = image.At<Vec4b>(164, 835);
-        return Banner(left) && Banner(right);
+        // Badges can cover the banner centres. The roster fills the left column first,
+        // so check its first three blue margins and black dividers even in a partial team.
+        return Banner(image.At<Vec4b>(165, 180)) && Banner(image.At<Vec4b>(164, 835)) ||
+            Banner(image.At<Vec4b>(188, 108)) && Black(108, 200) &&
+            Banner(image.At<Vec4b>(298, 108)) && Black(108, 308) && Banner(image.At<Vec4b>(405, 108));
 
         bool Black(int x, int y)
         {
@@ -697,18 +727,21 @@ internal sealed partial class FamilyAbyssChallenge(string assets, OcrQueue ocr, 
             if (cardMenu) cardMenu = checkedCards = false;
             if (pendingSettlement) checkedAttempts = pendingSettlement = false;
         }
-        if (list.NoAttempts)
-        {
-            Report("深渊剩余可失败次数为零。");
-            completion.TrySetResult();
-            return;
-        }
         var screen = new GameScreen(frame, GameScene.Unknown);
         bool Tap(ScreenPoint point, int delay)
         {
             if (!screen.TapAt(point, touch, holdMs: 40)) return false;
             nextTap = Qpc.Now + Qpc.Milliseconds(delay);
             return true;
+        }
+        // The next task cannot reliably read the challenge list's stylized title.
+        // Keep ownership until the same home check used for handoff succeeds.
+        if (list.NoAttempts || attemptsExhausted)
+        {
+            attemptsExhausted = true;
+            Report("深渊剩余可失败次数为零，返回主页。");
+            Tap(new(47, 45), 800);
+            return;
         }
         if ((handoff.Returning || handoff.Requested) && !pendingSettlement)
         {

@@ -161,18 +161,26 @@ internal sealed class CombatPerformanceReplay(string repository, string assets, 
         using var model = await WeekendModel.Open(Path.Combine(assets, "weekend-matcher"), offlineCpu);
         using var vision = new WeekendVision(assets, model);
         List<double> changed = [], repeated = [];
-        FrameStamp Next() => new(++sequence, 1, Qpc.Now);
+        // The input is a 20 Hz replay. Cold inference or a busy host must not
+        // turn a short HUD transition into a 350 ms respawn. Timings below use wall time.
+        FrameStamp Next() => new(++sequence, 1, sequence * Qpc.Milliseconds(50));
         for (int round = 0; round <= rounds; round++)
         for (int i = 0; i < racing.Length; i++)
         for (int repeat = 0; repeat < 2; repeat++)
         {
             var frame = Next();
             long startTime = Qpc.Now;
-            var screen = vision.Read(frame, racing[i]);
+            var screen = vision.Read(frame, racing[i], checkLanding: false);
             double ms = Stopwatch.GetElapsedTime(startTime).TotalMilliseconds;
             if (screen.Frame != frame || screen.Phase != WeekendPhase.Race || !screen.Scores.Has("race-distance") ||
                 screen.Scores.Has("race-effect") != (i < 2) || screen.Scores.Peaks.Length != 0)
                 throw new InvalidDataException($"Race frame {i}: {screen.Phase}, {string.Join(',', screen.Scores.Markers)}");
+            if (round == 0 && repeat == 1)
+            {
+                var landing = vision.Read(frame, racing[i]);
+                if ((screen with { GroundSlideVisible = landing.GroundSlideVisible }) != landing)
+                    throw new InvalidDataException($"Race frame {i}: skipping landing changed the HUD decision.");
+            }
             if (round != 0) (repeat == 0 ? changed : repeated).Add(ms);
         }
         foreach (var (file, expected) in new[] { ("result", WeekendPhase.Result), ("lobby", WeekendPhase.Lobby),

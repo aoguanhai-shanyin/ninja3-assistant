@@ -14,6 +14,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         new RegionalBoss(assets, progress, status, clock, joinInterval);
 
     private const int JoinHandoffGraceMs = 5000;
+    private const int JoinResponseTimeoutMs = 5000;
     private const int JoinFinger = 3;
     private const int IdleWatchRate = 30;
     private const int BattleHudGraceMs = 120;
@@ -40,6 +41,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
     private ScreenPoint? confirm, decline;
     private Recruitment? recruitment;
     private RecruitmentIdentity? pendingRecruitment;
+    private bool admissionReported;
     private readonly List<RecruitmentIdentity> unavailableRecruitments = [];
     private JoinFeedback joinFeedback;
     private bool regionSelected;
@@ -94,20 +96,17 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
                 screen = new(frame, GameScene.Unknown);
                 battle = new(frame, BountyTerrain.Unconfirmed, null);
                 confirm = decline = null;
+                // RegionalWatch returns the newest (lowest) card first, even when the old one is still visible.
                 foreach (var hit in watch.FindRecruitments(raw, out regionSelected, bottomUp: true))
                 {
                     var card = new Recruitment(hit.Button, ReadRecruitmentIdentity(raw, hit.Title));
                     if (WasUnavailable(card.Identity)) continue;
-                    recruitment ??= card;
-                    if (pendingRecruitment is null || pendingRecruitment.Value.Matches(card.Identity))
-                    {
-                        recruitment = card;
-                        break;
-                    }
+                    recruitment = card;
+                    break;
                 }
                 if (checkFeedback || recruitment is not null)
-                    joinFeedback = TerminalFeedback(reader.ReadRegionalJoinFeedback(raw,
-                        includeBountyFeedback: checkFeedback, bottomUp: true));
+                    joinFeedback = reader.ReadRegionalJoinFeedback(raw,
+                        includeBountyFeedback: checkFeedback, bottomUp: true);
                 view = View.Chat;
                 lastBattleHudAt = null;
                 battleReader.Reset();
@@ -149,7 +148,7 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
             screen.Is(GameScene.TeamRoom) ? View.Room : battle.Active ? View.Battle :
             screen.Is(GameScene.Home) ? View.Home : View.Unknown;
         if (checkFeedback && view == View.Unknown)
-            joinFeedback = TerminalFeedback(reader.ReadRegionalJoinFeedback(rgba));
+            joinFeedback = reader.ReadRegionalJoinFeedback(rgba);
         if (view == View.Battle) screen = screen with { Scene = GameScene.Battle };
         if (view is View.Victory or View.Settlement) screen = screen with { Scene = GameScene.Settlement };
         if (view == View.Defeat) screen = screen with { Scene = GameScene.BountyDefeat };
@@ -201,26 +200,37 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         }
         if (pendingRecruitment is { } attempted)
         {
+            bool differentCard = recruitment is { } next && !attempted.Matches(next.Identity);
+            bool failed = joinFeedback is JoinFeedback.Unavailable or JoinFeedback.RoomFailed;
             if (view is View.Room or View.Battle)
             {
                 joined = true;
                 ClearAttempt();
             }
-            else if (joinFeedback is JoinFeedback.Unavailable or JoinFeedback.RoomFailed)
+            else if (joinFeedback == JoinFeedback.Joined && !admissionReported)
             {
                 touch.Revoke(frame, JoinFinger);
-                unavailableRecruitments.Add(attempted);
-                ClearAttempt();
-                status?.Invoke(joinFeedback == JoinFeedback.RoomFailed
-                    ? "加入多人战房间失败，停止尝试该条地区首领招募。"
-                    : "地区首领招募已解散或开战，等待下一条招募。");
+                admissionReported = true;
+                lastJoinTap = now;
+                status?.Invoke("地区首领提示加入成功，等待确认房间。");
             }
-            else if (view == View.Chat && recruitment is { } next && !attempted.Matches(next.Identity))
+            else if (!admissionReported && (failed || differentCard))
             {
-                // The old button is no longer available. Do not go back to it after switching cards.
+                unavailableRecruitments.Add(attempted);
+                ClearAttempt();
+                if (failed)
+                    status?.Invoke(joinFeedback == JoinFeedback.RoomFailed
+                        ? "加入多人战房间失败，停止尝试该条地区首领招募。"
+                        : "地区首领出现非满员提示，停止尝试该条招募。");
+            }
+            else if (view == View.Chat && (admissionReported || recruitment is null) &&
+                now - lastJoinTap >= Qpc.Milliseconds(JoinResponseTimeoutMs))
+            {
                 touch.Revoke(frame, JoinFinger);
                 unavailableRecruitments.Add(attempted);
                 ClearAttempt();
+                recruitment = null;
+                status?.Invoke("地区首领未确认进房，停止尝试该条招募，继续监听。");
             }
         }
         if (joined && view == View.Battle && !fought)
@@ -258,6 +268,10 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         if (view == View.Chat)
         {
             if (leaveRoom) ResetRound();
+            bool canJoin = regionSelected && !returning && wins < DailyProgress.RegionalBossDailyLimit &&
+                !joined && !admissionReported && recruitment is not null &&
+                joinFeedback is JoinFeedback.None or JoinFeedback.RoomFull;
+            if (!canJoin) touch.StopRepeatedTaps(frame);
             if (returning || wins >= DailyProgress.RegionalBossDailyLimit)
             {
                 Tap(new(1210, 450));
@@ -270,17 +284,20 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
             }
             if (!regionSelected)
                 Tap(RegionalWatch.RegionTab, 900);
-            else if (joinFeedback == JoinFeedback.None && recruitment is { } card &&
-                (lastJoinTap == 0 || now - lastJoinTap >= Qpc.Milliseconds(joinInterval)) &&
-                screen.TapAt(card.Point, touch, finger: JoinFinger, holdMs: 15))
+            else if (canJoin && recruitment is { } card)
             {
+                if (!touch.RepeatTap(frame, JoinFinger, card.Point, joinInterval))
+                {
+                    touch.StopRepeatedTaps(frame);
+                    return;
+                }
                 lastJoinTap = now;
                 if (pendingRecruitment is null)
                 {
                     joinStartedAt = now;
                     pendingRecruitment = card.Identity;
                     reportedListening = false;
-                    status?.Invoke($"已点击地区首领队伍，等待房间确认（今日 {wins}/10）。");
+                    status?.Invoke($"正在抢地区首领队伍，等待房间确认（今日 {wins}/10）。");
                 }
             }
             else if (pendingRecruitment is null && !reportedListening)
@@ -368,7 +385,8 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         var hash = new HashCode();
         byte* pixels = (byte*)raw.Data;
         long stride = raw.Step();
-        Add(ref hash, 96, 206, -62, -38);
+        // Animated profile borders reach the left edge of the sender's first character.
+        Add(ref hash, 112, 206, -62, -38);
         Add(ref hash, 138, 232, -15, 70);
         // A centered toast can cover the timestamp. When obscured, compare the sender and boss only.
         var time = new HashCode();
@@ -398,10 +416,11 @@ internal sealed class RegionalBoss(string assets, DailyProgress progress,
         }
     }
 
-    private static JoinFeedback TerminalFeedback(JoinFeedback feedback) =>
-        feedback is JoinFeedback.Unavailable or JoinFeedback.RoomFailed ? feedback : JoinFeedback.None;
-
-    private void ClearAttempt() => pendingRecruitment = null;
+    private void ClearAttempt()
+    {
+        pendingRecruitment = null;
+        admissionReported = false;
+    }
 
     private bool WasUnavailable(RecruitmentIdentity identity) => unavailableRecruitments.Any(identity.Matches);
 

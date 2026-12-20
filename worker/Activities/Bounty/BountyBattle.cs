@@ -77,7 +77,7 @@ internal sealed class BountyBattleReader : IDisposable
 
     public void Reset() => bossSeen = false;
 
-    public (ScreenPoint? Ready, ScreenPoint? FollowUp) ReadNinjutsu(Mat rgba, bool onRope, bool allowWhiteCharge = false,
+    public (ScreenPoint? Ready, ScreenPoint? FollowUp) ReadNinjutsu(Mat rgba, bool onRope, bool allowWhiteCharge = true,
         Mat? frameGray = null) => ninjutsuReader.ReadButtons(rgba, onRope, allowWhiteCharge, frameGray);
 
     public BountyBattleScreen Read(FrameStamp frame, Mat rgba, bool chargeThroughoutBattle = false) =>
@@ -100,11 +100,11 @@ internal sealed class BountyBattleReader : IDisposable
         {
             // The controls already confirm the battle, so no idle-icon search is needed.
             if (boss || chargeThroughoutBattle)
-                ninjutsu = ReadNinjutsu(rgba, onRope, chargeThroughoutBattle, frameGray);
+                ninjutsu = ReadNinjutsu(rgba, onRope, allowWhiteCharge: true, frameGray);
         }
         else
         {
-            var icon = bossSeen || boss ? ninjutsuReader.Read(rgba, frameGray, onRope, chargeThroughoutBattle) : default;
+            var icon = bossSeen || boss ? ninjutsuReader.Read(rgba, frameGray, onRope, allowWhiteCharge: true) : default;
             if (!(boss && icon.Visible) && icon.FollowUp is null)
                 return new(frame, BountyTerrain.Unconfirmed, null);
             ninjutsu = (icon.Ready, icon.FollowUp);
@@ -347,7 +347,7 @@ internal sealed class BountyBattle(bool autoRuns = false, string? assets = null,
         var pixels = skillHud ?? hud;
         if (pixels is not null) kernel.Ninjutsu.ObserveCharacter(pixels, frame.CapturedAt);
         var ready = screen.FollowUpNinjutsu is null && pixels is not null
-            ? kernel.Ninjutsu.ReadPrimary(pixels, screen.Ninjutsu, includePortrait: autoRuns, requireGold: !autoRuns)
+            ? kernel.Ninjutsu.ReadPrimary(pixels, screen.Ninjutsu, includePortrait: autoRuns)
             : screen.Ninjutsu;
         kernel.UpdateNinjutsu(current, touch, ready, screen.FollowUpNinjutsu, pixels, rewardQuotaExhausted);
         // Inner slots are handled as activity actions above; only the outer two are weapons.

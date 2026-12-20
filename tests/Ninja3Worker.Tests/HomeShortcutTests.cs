@@ -10,6 +10,7 @@ public sealed class HomeShortcutTests
     private const string PetRun = "tests/fixtures/runtime/daily-cleanup/runs/";
     private const string PetPage = PetRun + "20261122-073457-400800-pet_feed/0009-pet-main-done.png";
     private const string Calendar = Winter + "monthly-calendar.png";
+    private const string December19 = "tests/fixtures/evidence/2026-12-19/weekend-185/";
     private static readonly (string File, bool PetReady)[] Homes =
     [
         (PetRun + "20261119-113733-089300-pet_feed/0002-home-tap.png", true),
@@ -111,6 +112,62 @@ public sealed class HomeShortcutTests
             Assert.Null(loop.Fault ?? touch.Fault);
             Assert.Equal(1, device.Index);
             Assert.True(ocr.Submissions > 0); // Only existing dynamic fields inside each destination use OCR.
+        }
+    }
+
+    [LocalCalendar]
+    public async Task MonthlySidebarScrollAvoidsRewardsAndDismissesOnlyAnItemDescription()
+    {
+        using var calendar = Load(December19 + "073738-sidebar.png");
+        using var tooltip = Load(December19 + "073819-tooltip.png");
+        using var signed = Load(December19 + "074759-signed.png");
+        using var dimmed = new Mat();
+        calendar.ConvertTo(dimmed, calendar.Type(), .3);
+        var device = new MockTouch();
+        await using var ocr = new OcrQueue(Assets);
+        using var task = new MonthlySignIn(Assets, ocr);
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        await Feed(dimmed, 350);
+        Assert.Empty(device.Presses);
+        await Feed(tooltip, 1800, () => device.DownCount > 0);
+        Assert.Equal(new ScreenPoint(462, 110), Assert.Single(device.Presses));
+        await Feed(calendar, 6500, () => device.UpCount >= 2);
+        var moves = device.Presses.Skip(1).ToArray();
+        Assert.NotEmpty(moves);
+        Assert.All(moves, p => Assert.InRange(p.X, 855, 869));
+        Assert.Equal(625, moves[0].Y);
+        Assert.Equal(365, moves[^1].Y);
+        Assert.False(task.Completion.IsCompleted);
+        await Feed(signed, 6500, () => task.Completion.IsCompleted);
+        Assert.Equal(new SignInDecision(SignInAction.Complete, 19), await task.Completion.WaitAsync(TimeSpan.FromSeconds(1)));
+        Assert.Equal(moves.Length + 1, device.Presses.Count);
+
+        async Task Feed(Mat image, int duration, Func<bool>? done = null)
+        {
+            var pixels = SimulationReplay.ToCapture(image);
+            long end = Qpc.Now + Qpc.Milliseconds(duration);
+            while (Qpc.Now < end && done?.Invoke() != true)
+            {
+                Assert.True(touch.TryStamp(++sequence, out var stamp));
+                task.Recognize(stamp, pixels);
+                task.Decide(stamp, touch);
+                await Task.Delay(45);
+            }
+        }
+    }
+
+    private sealed class LocalCalendarAttribute : FactAttribute
+    {
+        public LocalCalendarAttribute()
+        {
+            if (Repository is not { } repo ||
+                !File.Exists(Path.Combine(repo.FullName, December19 + "073738-sidebar.png")) ||
+                !File.Exists(Path.Combine(repo.FullName, December19 + "073819-tooltip.png")) ||
+                !File.Exists(Path.Combine(repo.FullName, December19 + "074759-signed.png")) ||
+                !File.Exists(Path.Combine(Assets, "ocr/ppocrv6-small/rec.onnx")))
+                Skip = "需要 185 的签到列表、道具说明实拍和 OCR 资源。";
         }
     }
 

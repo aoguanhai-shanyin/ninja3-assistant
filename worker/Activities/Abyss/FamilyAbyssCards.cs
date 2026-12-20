@@ -154,7 +154,11 @@ internal sealed partial class FamilyAbyssChallenge
                 stableInventorySince = Qpc.Now;
                 return true;
             }
-            if (Qpc.Now - stableInventorySince < Qpc.Milliseconds(50)) return true;
+            // The old page can remain visible for several frames after the finger lifts.
+            // Give an unchanged strip time to move before treating it as the end of the bag.
+            if (frame.CapturedAt - stableInventorySince < Qpc.Milliseconds(100) ||
+                frame.CapturedAt - nextTap < Qpc.Milliseconds(500) &&
+                scrolledFrom is { } origin && SameInventory(origin, view.Inventory)) return true;
             settlingInventory = null;
         }
 

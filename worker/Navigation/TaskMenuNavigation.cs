@@ -15,13 +15,15 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private readonly GameScreenReader reader = new(assets, navigation: true, monthly: true, freeAttempts: true,
         limited: true, friends: true, petPatrol: true, village: true, shops: true, arena: true,
         bountyBoard: true, reverseBounty: true, dailyBounty: true, intelligence: true, familyBossRoom: true, workshop: true, weekendOni: true,
-        rewardSplash: true);
+        rewardSplash: true, abyssResult: File.Exists(Path.Combine(assets, "abyss/result-continue.png")));
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
     private readonly Mat evidence = new();
     private readonly XumiVision xumi = new(assets);
     private readonly Mat menuTitle = new();
     private readonly Mat titleEvidence = new();
+    private const string MenuArrow = "daily-cleanup/nav-quiz-back";
+    private readonly bool hasMenuArrow = File.Exists(Path.Combine(assets, MenuArrow + ".png"));
     private (Rect Glyphs, GameScene Scene, ScreenPoint Back)? knownTitle;
     private FrameStamp? titleRequest;
     private GameScreen screen;
@@ -29,6 +31,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private ScreenPoint? reject;
     private FrameStamp? invitation;
     private bool chatPanel;
+    private bool treasureInventory;
     private bool familyAbyss;
     private Rect? familyAbyssTitle;
     private long inviteSince;
@@ -45,14 +48,15 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
     private string returnOutcome = "未尝试返回";
     private readonly BountySquadMemory rememberedSquad = squadMemory ?? new();
     private BountySquadSelection? squadSelection;
+    internal MaintenanceNotice? Maintenance { get; } = ocr is null ? null : new(ocr);
     public BountyInvitation? AcceptedInvite { get; private set; }
     public bool HasIncomingInvitation => reject.HasValue || accepting is not null;
     public bool AwaitingKnownPage => back is null && screen.Scene is GameScene.Unknown or GameScene.Battle;
     internal bool ObservingReturn => Qpc.Now < observeUntil;
     public string EntryDiagnostic => $"页面={screen.Scene}，可验证退出={(back.HasValue ? "有" : "无")}，邀请={(HasIncomingInvitation ? "有" : "无")}";
     public string ReturnDiagnostic => returnOutcome;
-    public bool HasEnteredGame => chatPanel || reject.HasValue || screen.Scene is not (GameScene.Unknown or GameScene.Login or GameScene.NetworkError);
-    public bool AtTaskMenu => screen.Is(GameScene.Home) || back.HasValue &&
+    public bool HasEnteredGame => chatPanel || treasureInventory || reject.HasValue || screen.Scene is not (GameScene.Unknown or GameScene.Login or GameScene.NetworkError);
+    public bool AtTaskMenu => treasureInventory || screen.Is(GameScene.Home) || back.HasValue &&
         screen.Scene is not (GameScene.Unknown or GameScene.Battle or GameScene.Login or GameScene.NetworkError);
 
     public bool NeedsSquad(int squad) => squad != 0 && rememberedSquad.Squad != squad;
@@ -123,6 +127,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         familyAbyss = false;
         back = null;
         chatPanel = false;
+        treasureInventory = false;
         bool hall = reader.ReadHall(rgba);
         reject = reader.DeclineTeamInvitation();
         if (reject is not null)
@@ -157,6 +162,12 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             back = brawlExit;
             return;
         }
+        if (ReadRaceMenuBack(rgba) is { } raceBack)
+        {
+            screen = new(frame, GameScene.WeekendRaceLobby, Back: raceBack);
+            back = raceBack;
+            return;
+        }
         // Matching keeps the lobby header. Require the idle start button and the back arrow.
         if (WeekendVision.HasOldRaceLobby(rgba) &&
             WeekendVision.Share(rgba, new(51, 43, 30, 6), static p => WeekendVision.Minimum(p) > 210) > .85 &&
@@ -184,10 +195,29 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             back = workshopBack;
             return;
         }
+        if (AbyssVision.ResultLayout(rgba) && reader.MatchOptional("abyss/result-continue") is { } continueAt)
+        {
+            screen = new(frame, GameScene.Settlement, Back: continueAt);
+            back = continueAt;
+            return;
+        }
+        if (ArenaRewards.TournamentBack(reader, rgba) is { } tournamentBack)
+        {
+            screen = new(frame, GameScene.DuelArena, Back: tournamentBack);
+            back = tournamentBack;
+            return;
+        }
         if (MailboxRewards.Visible(rgba))
         {
             screen = new(frame, GameScene.Mailbox, Back: MailboxRewards.Close);
             back = screen.Back;
+            return;
+        }
+        if (hasMenuArrow && TreasureInventoryVisible(rgba) && reader.Match(MenuArrow) is { } inventoryBack)
+        {
+            treasureInventory = true;
+            screen = new(frame, GameScene.Unknown, Back: inventoryBack);
+            back = inventoryBack;
             return;
         }
         var pass = BattlePassPage.Read(rgba);
@@ -289,6 +319,51 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
         if (reader.OpenReverseBounty() is not null)
             return new(frame, GameScene.ReverseBountyMenu, Back: new(65, 50));
         return null;
+    }
+
+    // The arrow is shared across many menus. Also require the treasure title,
+    // the selected all-items filter, the grade tabs and both inventory actions.
+    private static bool TreasureInventoryVisible(Mat rgba)
+    {
+        static bool Blue(Vec4b p) => p.Item0 < 130 && p.Item1 > 110 && p.Item2 > 180;
+        static bool White(Vec4b p) => WeekendVision.Minimum(p) > 210;
+
+        return BattlePassPage.IsGold(rgba.At<Vec4b>(146, 789)) &&
+            WeekendVision.Share(rgba, new(124, 20, 128, 68), White, step: 2) is > .18 and < .27 &&
+            WeekendVision.Share(rgba, new(260, 18, 56, 54), White, step: 2) is > .25 and < .38 &&
+            WeekendVision.Share(rgba, new(782, 135, 489, 44), Blue, step: 2) > .55 &&
+            WeekendVision.Share(rgba, new(824, 640, 181, 48), Blue, step: 2) > .70 &&
+            WeekendVision.Share(rgba, new(1054, 640, 181, 48), Blue, step: 2) > .70;
+    }
+
+    private static ScreenPoint? ReadRaceMenuBack(Mat rgba)
+    {
+        double White(Rect area) => WeekendVision.Share(rgba, area, static p => WeekendVision.Minimum(p) > 210, step: 2);
+        double Black(Rect area) => WeekendVision.Share(rgba, area, static p => WeekendVision.Maximum(p) < 65, step: 2);
+        double Ink(Rect area) => WeekendVision.Share(rgba, area, static p => WeekendVision.Maximum(p) < 105);
+
+        // The tutorial dims the back arrow, shop label and race title and covers "前往活动".
+        Rect title = new(352, 147, 348, 111);
+        if (White(new(46, 54, 41, 7)) > .85 && White(new(31, 30, 64, 57)) is > .21 and < .38 &&
+            White(new(1170, 76, 92, 24)) is > .17 and < .36 &&
+            White(title) is > .29 and < .44 && Black(title) is > .25 and < .42 &&
+            WeekendVision.Share(rgba, new(943, 607, 257, 55), BattlePassPage.IsGold, step: 2) > .75 &&
+            Ink(new(1016, 621, 111, 28)) is > .22 and < .43)
+            return new(62, 55);
+
+        // Matching keeps the back arrow and both ranking tabs. Require the outlined cyan start button.
+        if (White(new(39, 35, 28, 6)) < .85 || White(new(29, 16, 48, 42)) is < .23 or > .39 ||
+            White(new(78, 90, 129, 26)) is < .21 or > .37 || White(new(473, 90, 103, 26)) is < .21 or > .37 ||
+            Black(new(880, 639, 205, 6)) < .4 || Black(new(880, 704, 205, 5)) < .45 ||
+            WeekendVision.Share(rgba, new(864, 645, 250, 56), static p =>
+                p.Item2 > 145 && p.Item2 > p.Item0 + 60 && p.Item1 > p.Item0 + 44, step: 2) < .72 ||
+            Ink(new(931, 659, 120, 31)) is < .14 or > .36)
+            return null;
+
+        // The moving glint can hide one end of "开始比赛", never both.
+        bool first = Ink(new(934, 673, 23, 3)) > .76 && Ink(new(940, 667, 3, 15)) > .6;
+        bool last = Ink(new(1025, 662, 22, 2)) > .8 && Ink(new(1031, 677, 11, 2)) > .8;
+        return first || last ? new(53, 38) : null;
     }
 
     private GameScreen? ActivityMenu(FrameStamp frame)
@@ -428,6 +503,11 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             verifyAgain = true;
             return AcceptedInvite is null;
         }
+        if (treasureInventory && destination != TaskMenuDestination.Home)
+        {
+            verifyAgain = true;
+            return true;
+        }
         if (screen.Is(GameScene.Unknown) && back is null && titleRequest is { } reading &&
             reading.Generation == frame.Generation)
             // Waiting for the second OCR result must not restart the scene
@@ -467,7 +547,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             returnPress = null;
         }
         if (back is not { } button || screen.Scene is GameScene.Battle or GameScene.NetworkError or GameScene.Login ||
-            screen.Scene == GameScene.Unknown && !chatPanel)
+            screen.Scene == GameScene.Unknown && !chatPanel && !treasureInventory)
         {
             verifyAgain = true;
             return true;

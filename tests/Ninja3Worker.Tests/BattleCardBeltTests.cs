@@ -17,13 +17,7 @@ public sealed class BattleCardBeltTests
     [Fact]
     public async Task ReadyCardIsPressedOnlyOnceForTheSameChargeBadge()
     {
-        string? repository = Environment.GetEnvironmentVariable("NINJA3_REPO");
-        if (string.IsNullOrEmpty(repository)) return;
-        string path = Path.Combine(repository, "tests", "fixtures", "evidence", "2026-11-27",
-            "family-abyss-152", "boss-cards.png");
-        using var bgr = Cv2.ImRead(path);
-        Assert.False(bgr.Empty());
-        using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+        using var rgba = Belt("expanded");
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized.WaitAsync(TimeSpan.FromSeconds(3));
@@ -46,22 +40,14 @@ public sealed class BattleCardBeltTests
     [Fact]
     public void RecognizesARealExpandedAbyssBeltWithoutMistakingWeaponsOrSpentCards()
     {
-        string? repository = Environment.GetEnvironmentVariable("NINJA3_REPO");
-        if (string.IsNullOrEmpty(repository)) return;
-        var fixture = Path.Combine(repository, "tests", "fixtures", "evidence", "2026-11-27", "family-abyss-152");
-        using var active = Load("boss-cards.png");
-        using var collapsed = Load("boss-spent-cards.png");
+        using var active = Belt("expanded");
+        using var collapsed = Belt("collapsed");
         Assert.True(BattleCardBelt.AbyssExpanded(active));
         Assert.False(BattleCardBelt.AbyssExpanded(collapsed));
         Assert.NotNull(BattleCardBelt.ReadCharge(active, new(522, 568)));
         Assert.NotNull(BattleCardBelt.ReadCharge(active, new(746, 668)));
         Assert.Null(BattleCardBelt.ReadCharge(active, new(522, 668)));
-
-        Mat Load(string name)
-        {
-            using var bgr = Cv2.ImRead(Path.Combine(fixture, name));
-            Assert.False(bgr.Empty());
-            return bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
-        }
     }
+
+    private static Mat Belt(string state) => TestFrames.Read("AbyssCards", state, new Rect(486, 463, 360, 257));
 }

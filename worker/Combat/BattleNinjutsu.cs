@@ -15,6 +15,8 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
     private long? readySince;
     private long lastReadyFrame, lastCast, lastFollowUp;
     private int missingFrames;
+    private NinjutsuRetry primaryRetry;
+    private BlueNinjutsuContinuation blueContinuation;
 
     private int Finger => mode is NinjutsuMode.Brawl ? 0 : mode is NinjutsuMode.Race ? 5 : 3;
     private bool SinglePrimary => mode is NinjutsuMode.Bounty or NinjutsuMode.WarmSnow or NinjutsuMode.Hayabusa;
@@ -34,24 +36,26 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
     private CharacterNinjutsu Characters() => character ??= new(assets!, layout ?? new());
 
     // All activity HUDs use one primary-charge fallback. Callers keep only
-    // their scene evidence (portrait visibility, lower layout and gold requirement).
+    // their scene evidence (portrait visibility and lower layout).
     internal ScreenPoint? ReadPrimary(Mat rgba, ScreenPoint? ready = null, bool knownLower = false,
-        bool includePortrait = true, bool requireGold = false)
+        bool includePortrait = true)
     {
         relocatedReady = assets is not null ? Characters().ReadRelocatedPrimary(rgba) : null;
         if (relocatedReady is { } moved) return moved;
         if (ready.HasValue || assets is null) return ready;
-        if (AbyssVision.FullFamilyGauge(rgba, LowerPrimary || knownLower, includePortrait) is { } gauge &&
-            (!requireGold || AbyssVision.FamilyGaugeHasGold(rgba, gauge)))
-            return gauge;
-        return ReadLowerPepper(rgba);
+        return NinjutsuGauge.FindFull(rgba, LowerPrimary || knownLower, includePortrait) ?? ReadLowerPrimary(rgba);
     }
 
-    internal ScreenPoint? ReadLowerPepper(Mat rgba)
+    internal ScreenPoint? ReadLowerPrimary(Mat rgba)
     {
         var lower = new ScreenPoint(75, 374);
-        return assets is not null && AbyssVision.IsFullFamilyGauge(rgba, lower.X, lower.Y, 58) &&
-            Characters().IsPepper(rgba, lower) ? lower : null;
+        if (assets is null || !NinjutsuGauge.IsFull(rgba, lower.X, lower.Y, 58)) return null;
+        // Some relays move the primary down even on the ground. The icon can
+        // belong to an unknown character. Require a bordered, charged icon,
+        // and never reinterpret the last continuation as a new primary.
+        if (Characters().IsPepper(rgba, lower)) return lower;
+        if (lastFollowUp != 0 && Qpc.Now - lastFollowUp < Qpc.Milliseconds(12_000)) return null;
+        return NinjutsuGauge.HasArt(rgba, lower.X, lower.Y) ? lower : null;
     }
 
     internal bool HadRecentHudCast(long capturedAt) =>
@@ -77,6 +81,7 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
         // The quota wait measures observed readiness, even on a slow frame.
         // Only fresh evidence can drive branches, presses or their cancellation.
         if (now - captured > Qpc.Milliseconds(200)) return;
+        if (ready is null) primaryRetry.Interrupt();
         bool delay = readySince is { } since && captured - since < Qpc.Milliseconds(10_000);
         int interval = mode is NinjutsuMode.Bounty ? 100 : mode is NinjutsuMode.Race ? 550 : mode is NinjutsuMode.Hayabusa ? 125 : 230;
 
@@ -98,10 +103,13 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
         }
         if (followUp is { } stage)
         {
+            primaryRetry = default;
             if (now - lastFollowUp >= Qpc.Milliseconds(interval) &&
                 (mode == NinjutsuMode.Bounty || now - lastCast >= Qpc.Milliseconds(interval)) &&
+                blueContinuation.CanPress(rgba, stage, captured, followUpPress, out int remaining) &&
                 Submit(screen, touch, stage, Finger, Hold) is { } pressed)
             {
+                blueContinuation.Submitted(remaining, captured);
                 lastCast = lastFollowUp = now;
                 followUpPress = pressed;
                 submitted?.Invoke(pressed);
@@ -111,16 +119,17 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
         }
         else if (ready is { } point)
         {
-            if (delay ||
-                SinglePrimary && primaryPress is { IsCompletedSuccessfully: true, Result: true } ||
-                mode != NinjutsuMode.Bounty && now - lastCast < Qpc.Milliseconds(interval))
-                return;
+            bool retry = primaryPress is { IsCompletedSuccessfully: true, Result: true };
+            if (delay || mode != NinjutsuMode.Bounty && now - lastCast < Qpc.Milliseconds(interval)) return;
+            if (retry && (SinglePrimary || mode == NinjutsuMode.Abyss) &&
+                !primaryRetry.Confirmed(rgba, point, captured)) return;
             if (Submit(screen, touch, point, Finger, Hold) is { } pressed)
             {
                 if (mode == NinjutsuMode.Abyss && now - lastCast > Qpc.Milliseconds(1000))
                     status?.Invoke($"家族深渊已提交忍术 ({point.X},{point.Y})。");
                 else if (mode == NinjutsuMode.WarmSnow)
                     status?.Invoke($"雪落忍界：共用忍术控制器已提交忍术 ({point.X},{point.Y})。");
+                primaryRetry.Submitted(point, now, retry);
                 primaryPress = pressed;
                 lastCast = now;
                 submitted?.Invoke(pressed);
@@ -144,6 +153,8 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
     internal void Reset()
     {
         primaryPress = followUpPress = null;
+        primaryRetry = default;
+        blueContinuation = default;
         relocatedReady = null;
         readySince = null;
         lastReadyFrame = lastCast = lastFollowUp = 0;
@@ -158,4 +169,39 @@ internal sealed class BattleNinjutsu(NinjutsuMode mode, string? assets = null, B
     }
 
     public void Dispose() => character?.Dispose();
+}
+
+// A successful SDK down does not prove consumption. Recheck the same fully
+// charged icon on two consecutive fresh frames, without queuing future input.
+internal struct NinjutsuRetry
+{
+    private ScreenPoint target;
+    private long next, lastSeen;
+    private int attempts;
+
+    internal void Interrupt() => lastSeen = 0;
+
+    internal void Submitted(ScreenPoint point, long now, bool retry, bool hasBranches = false)
+    {
+        target = point;
+        attempts = retry ? Math.Min(attempts + 1, 2) : 0;
+        // A character's first stage can remain visible while the branch appears.
+        int interval = hasBranches ? 2000 : 1000;
+        next = now + Qpc.Milliseconds(Math.Min(4000, interval << attempts));
+        lastSeen = 0;
+    }
+
+    internal bool Confirmed(Mat? rgba, ScreenPoint point, long captured)
+    {
+        if (next == 0 || captured < next || rgba is null ||
+            Math.Abs(point.X - target.X) > 6 || Math.Abs(point.Y - target.Y) > 6 ||
+            !NinjutsuGauge.StillCharged(rgba, point))
+        {
+            lastSeen = 0;
+            return false;
+        }
+        bool repeat = lastSeen != 0 && captured > lastSeen && captured - lastSeen <= Qpc.Milliseconds(350);
+        lastSeen = captured;
+        return repeat;
+    }
 }

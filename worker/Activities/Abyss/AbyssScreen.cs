@@ -18,20 +18,23 @@ internal readonly record struct AbyssScreen(FrameStamp Frame, AbyssPhase Phase, 
     public ScreenPoint? CollectReward(int row) =>
         Phase == AbyssPhase.Rewards && (uint)row < RewardRows.Length ? new(920, RewardRows[row]) : null;
 
-    public bool Tap(ScreenPoint point, TouchLoop touch, int finger = 3, int holdMs = 70) =>
-        new GameScreen(Frame, GameScene.Unknown).TapAt(point, touch, finger, holdMs);
+    public bool Tap(ScreenPoint point, TouchLoop touch, int finger = 3, int holdMs = 70,
+        TaskCompletionSource<bool>? pressed = null) =>
+        new GameScreen(Frame, GameScene.Unknown).TapAt(point, touch, finger, holdMs, pressed);
 }
 
 internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
 {
-    private static readonly (double X, double Y)[] Angles = Enumerable.Range(0, 48)
-        .Select(i => (Math.Cos(i * Math.Tau / 48), Math.Sin(i * Math.Tau / 48))).ToArray();
     private readonly Mat white = new();
 
     public static bool AdventureLayout(Mat rgba) =>
         Ratio(rgba, new(395, 8, 170, 58), Dark) >= .95 &&
         Ratio(rgba, new(298, 553, 30, 28), Gold) >= .9 &&
         Ratio(rgba, new(956, 553, 30, 28), Gold) >= .9;
+
+    public static bool ResultLayout(Mat rgba) =>
+        Ratio(rgba, new(80, 534, 1120, 3), static p => Minimum(p) > 185) > .2 &&
+        Ratio(rgba, new(270, 253, 730, 274), Dark) > .65;
 
     public AbyssScreen Read(FrameStamp frame, Mat rgba, bool inRound, bool allowRelay = true)
     {
@@ -45,8 +48,7 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
                         return new(frame, AbyssPhase.Relay, FreeRelay: new(x, 350));
             return new(frame, AbyssPhase.Relay);
         }
-        if (Ratio(rgba, new(80, 534, 1120, 3), static p => Minimum(p) > 185) > .2 &&
-            Ratio(rgba, new(270, 253, 730, 274), Dark) > .65)
+        if (ResultLayout(rgba))
             return new(frame, AbyssPhase.Result);
         if (!inRound && Ratio(rgba, new(503, 19, 278, 65), Dark) <= .65)
             return new(frame, AbyssPhase.Unknown);
@@ -117,49 +119,6 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
         return selected;
     }
 
-    private static readonly (int X, int Y, int Radius)[] FamilyGauges =
-        [(64, 68, 50), (64, 220, 50), (64, 362, 50), (75, 334, 57), (82, 338, 64), (75, 374, 58)];
-    private const int RingThickness = 9;
-    private static readonly Dictionary<int, Point[]> RingOffsets = FamilyGauges
-        .SelectMany(g => new[] { g.Radius, g.Radius - 8, g.Radius + 8 }).Distinct()
-        .ToDictionary(radius => radius, radius => Angles.SelectMany(angle => Enumerable.Range(-4, RingThickness)
-            .Select(offset => new Point((int)Math.Round((radius + offset) * angle.X),
-                (int)Math.Round((radius + offset) * angle.Y)))).ToArray());
-
-    public static ScreenPoint? FullFamilyGauge(Mat rgba, bool knownLowerSkill = false, bool includePortrait = true)
-    {
-        foreach (var (x, y, r) in FamilyGauges)
-        {
-            if (y == 220 && !includePortrait) continue;
-            // The large blue follow-up button at y374 keeps a white ring after all its charges are spent.
-            if (y == 374 && !knownLowerSkill) continue;
-            if (IsFullFamilyGauge(rgba, x, y, r)) return new(x, y);
-        }
-        return null;
-    }
-
-    internal static bool IsFullFamilyGauge(Mat rgba, int x, int y, int r)
-    {
-        // The gauge fills counterclockwise towards the top separator. The first segment to its right fills last.
-        bool filled = false;
-        for (int radius = r - 3; radius <= r + 3 && !filled; radius++)
-            filled = Lit(rgba.At<Vec4b>(y - (int)Math.Round(radius * Math.Cos(Math.PI / 30)),
-                x + (int)Math.Round(radius * Math.Sin(Math.PI / 30))));
-        if (!filled) return false;
-        // The blue primary turns solid white during its cutscene. Its ready ring has a gold arc.
-        if (y == 334 && !HasRing(rgba, x, y, r, Gold, .1)) return false;
-        return HasRing(rgba, x, y, r, Lit, .96) && HasRing(rgba, x, y, r - 8, Dark, .90) &&
-            HasRing(rgba, x, y, r + 8, Dark, .90);
-
-        static bool Lit(Vec4b p) => Gold(p) || Minimum(p) > 190 && Maximum(p) - Minimum(p) < 52;
-    }
-
-    internal static bool FamilyGaugeHasGold(Mat rgba, ScreenPoint center)
-    {
-        int r = Array.Find(FamilyGauges, g => g.X == center.X && g.Y == center.Y).Radius;
-        return r > 0 && HasRing(rgba, center.X, center.Y, r, Gold, .1);
-    }
-
     internal static unsafe bool IsFreeRelay(Mat rgba, int x, Mat white)
     {
         using var patch = new Mat(rgba, new Rect(x - 8, 439, 47, 34));
@@ -187,38 +146,6 @@ internal sealed class AbyssVision(BountyBattleReader combat) : IDisposable
             }
         }
         return edges > (digit.Height * 2 / 3 - digit.Height / 3) * .8 && hole > count * .8;
-    }
-
-    private static bool HasRing(Mat frame, int x, int y, int radius, Func<Vec4b, bool> predicate, double threshold) =>
-        Ring(frame, x, y, radius, predicate, (int)Math.Ceiling(threshold * Angles.Length)) >= threshold;
-
-    private static unsafe double Ring(Mat frame, int x, int y, int radius, Func<Vec4b, bool> predicate,
-        int minimumHits = 0)
-    {
-        byte* pixels = (byte*)frame.Data;
-        long stride = frame.Step();
-        int hits = 0;
-        var offsets = RingOffsets[radius];
-        for (int sample = 0; sample < offsets.Length; sample += RingThickness)
-        {
-            for (int i = sample; i < sample + RingThickness; i++)
-            {
-                int row = y + offsets[i].Y;
-                int column = x + offsets[i].X;
-                if ((uint)row < FrameLoop.Height && (uint)column < FrameLoop.Width &&
-                    predicate(((Vec4b*)(pixels + row * stride))[column]))
-                {
-                    hits++;
-                    break;
-                }
-            }
-            if (minimumHits != 0)
-            {
-                if (hits >= minimumHits) break;
-                if (hits + Angles.Length - 1 - sample / RingThickness < minimumHits) return 0;
-            }
-        }
-        return (double)hits / Angles.Length;
     }
 
     private static unsafe double Ratio(Mat frame, Rect area, Func<Vec4b, bool> matches)

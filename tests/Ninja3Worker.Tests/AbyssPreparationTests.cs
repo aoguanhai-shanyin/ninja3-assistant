@@ -6,6 +6,32 @@ namespace Ninja3Worker;
 public sealed class AbyssPreparationTests
 {
     [Fact]
+    public void OnlyAPressedChallengeExtendsTheInitialLoadingWindow()
+    {
+        long start = Qpc.Now;
+        long At(int ms) => start + Qpc.Milliseconds(ms);
+        var receipt = new TaskCompletionSource<bool>();
+        var entry = new AbyssPreparation.ChallengeEntry(start, receipt.Task);
+        Assert.True(default(AbyssPreparation.ChallengeEntry).TimedOut(AbyssPhase.Unknown, start, At(35_001)));
+        Assert.True(entry.HoldPreparation(At(1300)));
+        Assert.True(entry.TimedOut(AbyssPhase.Unknown, start, At(35_001)));
+        var rejected = entry with { Receipt = Task.FromResult(false) };
+        Assert.False(rejected.HoldPreparation(At(1300)));
+        Assert.True(rejected.TimedOut(AbyssPhase.Unknown, start, At(35_001)));
+
+        receipt.SetResult(true);
+        Assert.True(entry.HoldPreparation(At(1300)));
+        Assert.False(entry.HoldPreparation(At(4000)));
+        Assert.True((entry with { Retried = true }).HoldPreparation(At(9000)));
+        foreach (AbyssPhase phase in new[] { AbyssPhase.Preparation, AbyssPhase.Rewards, AbyssPhase.Result, AbyssPhase.Relay })
+            Assert.True(entry.TimedOut(phase, start, At(35_001)));
+        // 185 was still loading at +41 s. A new capture generation cannot renew the deadline.
+        Assert.False(entry.TimedOut(AbyssPhase.Unknown, start, At(41_000)));
+        Assert.False(entry.TimedOut(AbyssPhase.Unknown, start, At(89_999)));
+        Assert.True(entry.TimedOut(AbyssPhase.Unknown, At(86_000), At(90_000)));
+    }
+
+    [Fact]
     public void CoinRouteJumpsOnlyForAnApproachingRisingArc()
     {
         using var detector = new AbyssCoinRoute();

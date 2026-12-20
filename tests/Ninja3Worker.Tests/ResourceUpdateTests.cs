@@ -8,6 +8,158 @@ public sealed class ResourceUpdateTests
     private const string Recording = "tests/fixtures/evidence/2026-12-03/client-update/resource-download.png";
     private const string Home = "tests/fixtures/runtime/daily-cleanup/runs/20261122-073950-848600-pet_feed/0001-home-done.png";
     private const string Restart = "tests/fixtures/evidence/2026-12-03/client-update/restart-client-synthetic.png";
+    private const string Network = "tests/fixtures/evidence/2026-12-19/weekend-185/";
+
+    private static readonly string[] OtherPrompts =
+    [
+        "2026-12-05/weekend-brawl-squad/ten-confirm-live.png",
+        "2026-12-03/family-abyss-rejoin/kick-notice.png",
+        "2026-12-11/family-boss-152/leave-confirm.png",
+        "2026-11-27/daily-exploration/195848-abyss152-leave-captain.png",
+    ];
+
+    public static IEnumerable<object[]> ActivityPrompts =>
+        OtherPrompts.Select(name => new object[] { name });
+
+    [LocalActivityPrompts]
+    [MemberData(nameof(ActivityPrompts))]
+    public async Task ShortActivityDialogsStillReachTheirOwner(string file)
+    {
+        using var dialog = Cv2.ImRead(Path.Combine(Root!, "tests/fixtures/evidence", file));
+        var pixels = SimulationReplay.ToCapture(dialog);
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        var downstream = new BackgroundTask();
+        using var guard = new PresetConfirmation(ocr, downstream, systemAssets: Path.Combine(Root!, "assets"));
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        for (int i = 1; i <= 3; i++)
+        {
+            Assert.True(touch.TryStamp(i, out var stamp));
+            guard.Recognize(stamp, pixels);
+            guard.Decide(stamp, touch);
+        }
+        Assert.Equal(3, downstream.Decisions);
+        Assert.Empty(device.Presses);
+        Assert.Equal(0, ocr.Submissions);
+    }
+
+    private sealed class LocalActivityPromptsAttribute : TheoryAttribute
+    {
+        public LocalActivityPromptsAttribute()
+        {
+            if (Root is not { } root || OtherPrompts.Any(file => !File.Exists(Path.Combine(root, "tests/fixtures/evidence", file))))
+                Skip = "需要小队确认、深渊移出与离队实拍。";
+        }
+    }
+
+    [LocalNetworkReplay]
+    [InlineData("083947-355.png")]
+    public async Task StandaloneReconnectKeepsItsDeadlineAcrossAFlash(string file)
+    {
+        using var dialog = Cv2.ImRead(Path.Combine(Root!, Network, file));
+        var prompt = SimulationReplay.ToCapture(dialog);
+        await using var ocr = new OcrQueue(Path.Combine(Root!, "assets"));
+        using var guard = new PresetConfirmation(ocr, networkOnly: true);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        long start = Qpc.Now;
+        while (Volatile.Read(ref device.UpCount) == 0 && Qpc.Now - start < Qpc.Milliseconds(5_000))
+        {
+            Tick(prompt);
+            await Task.Delay(40);
+        }
+        Assert.Single(device.Presses);
+        Tick(prompt);
+        Tick(new byte[FrameLoop.BufferSize]);
+        Tick(prompt);
+        await Task.Delay(TimeSpan.FromSeconds(8.1) - System.Diagnostics.Stopwatch.GetElapsedTime(start));
+        Assert.Throws<InvalidOperationException>(() => Tick(prompt));
+        Assert.Single(device.Presses);
+        Assert.False(guard.Completion.IsCompleted);
+
+        void Tick(byte[] pixels)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            guard.Recognize(stamp, pixels);
+            guard.Decide(stamp, touch);
+        }
+    }
+
+    [LocalNetworkReplay]
+    [InlineData("083649-523.png", false)]
+    [InlineData("083947-355.png", true)]
+    public async Task ReconnectNeedsThePromptAndFreshConfirmation(string name, bool networkOnly)
+    {
+        using var dialog = Cv2.ImRead(Path.Combine(Root!, Network, name));
+        var prompt = SimulationReplay.ToCapture(dialog);
+        using var changed = dialog.Clone();
+        Cv2.Rectangle(changed, new Rect(525, 374, 231, 54), new Scalar(30, 10, 8), -1);
+        var incomplete = SimulationReplay.ToCapture(changed);
+        var assets = Path.Combine(Root!, "assets");
+        await using var ocr = new OcrQueue(assets);
+        var downstream = new BackgroundTask();
+        using var guard = new PresetConfirmation(ocr, networkOnly ? null : downstream, networkOnly, assets);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+
+        Tick(prompt);
+        Tick(prompt);
+        Assert.Equal(0, downstream.Decisions);
+        Assert.Equal(1, ocr.Submissions);
+        long end = Qpc.Now + Qpc.Milliseconds(3000);
+        while (ocr.Submissions < 2 && Qpc.Now < end)
+        {
+            await Task.Delay(60);
+            Tick(incomplete);
+        }
+        Assert.True(ocr.Submissions >= 2);
+        Assert.Empty(device.Presses);
+        end = Qpc.Now + Qpc.Milliseconds(4000);
+        while (device.UpCount == 0 && Qpc.Now < end)
+        {
+            await Task.Delay(60);
+            Tick(prompt);
+        }
+        Tick(prompt);
+        Assert.Equal(0, downstream.Decisions);
+        var target = Assert.Single(device.Presses);
+        Assert.InRange(target.X, 605, 675);
+        Assert.InRange(target.Y, 508, 550);
+        Assert.Equal(1, device.UpCount);
+        Assert.False(guard.Completion.IsCompleted);
+
+        // A failed reconnect briefly exposes the loading screen, then shows
+        // the same prompt. A scene change must not reset the retry delay.
+        long requests = ocr.Submissions;
+        Tick(new byte[FrameLoop.BufferSize]);
+        Tick(prompt);
+        Tick(prompt);
+        Assert.Equal(requests, ocr.Submissions);
+        Assert.Single(device.Presses);
+
+        void Tick(byte[] pixels)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            guard.Recognize(stamp, pixels);
+            guard.Decide(stamp, touch);
+        }
+    }
+
+    private sealed class LocalNetworkReplayAttribute : TheoryAttribute
+    {
+        public LocalNetworkReplayAttribute()
+        {
+            if (Root is not { } root || !File.Exists(Path.Combine(root, Network, "083649-523.png")) ||
+                !File.Exists(Path.Combine(root, Network, "083947-355.png")) ||
+                !File.Exists(Path.Combine(root, "assets/ocr/ppocrv6-small/det.onnx")))
+                Skip = "需要 185 结算页、登录页网络弹窗和 OCR 模型。";
+        }
+    }
 
     [LocalUpdateReplay(needsHome: true)]
     [InlineData(false)]

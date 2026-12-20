@@ -1,0 +1,215 @@
+using System.Collections.Concurrent;
+using OpenCvSharp;
+using Xunit;
+
+namespace Ninja3Worker;
+
+public sealed class VillageRecheckTests
+{
+    private const string Screens = "tests/fixtures/evidence/2026-12-19/weekend-185/";
+    private const string FourRice = Screens + "075738-949.png";
+    private const string FiveRice = Screens + "082245-485.png";
+    private const string NoRice = Screens + "082306-837.png";
+    private static readonly DateTimeOffset Start = new(2026, 12, 19, 8, 0, 0, TimeSpan.FromHours(8));
+
+    [Theory]
+    [InlineData(5, 150, 0)]
+    [InlineData(4, 180, 30)]
+    [InlineData(4, 179, 180)]
+    [InlineData(8, 31, 60)]
+    [InlineData(9, 0, 30)]
+    [InlineData(5, null, 150)]
+    [InlineData(10, null, 0)]
+    public void EachRecoveryRecomputesWhatMustBeKeptForTraining(int food, int? deadlineMinutes, int waitMinutes)
+    {
+        DateTimeOffset? deadline = deadlineMinutes is { } value ? Start.AddMinutes(value) : null;
+        Assert.Equal(Start.AddMinutes(waitMinutes), VillageSweep.EarliestSweep(food, deadline, Start));
+    }
+
+    [Fact]
+    public void AfterRenewalTheLiveBalanceAndNewDeadlineReplaceTheOldReserve()
+    {
+        Assert.Equal(Start.AddMinutes(30), VillageSweep.EarliestSweep(9, Start, Start));
+        var renewed = Start.AddMinutes(1);
+        Assert.Equal(renewed.AddMinutes(30), VillageSweep.EarliestSweep(4, renewed.AddHours(23), renewed));
+    }
+
+    [Fact]
+    public void OnlyRecheckBeforeTheFiveAmGameDayReset()
+    {
+        var reset = Start.AddHours(21);
+        var last = reset.AddMinutes(-30).AddSeconds(-1);
+        Assert.Equal(reset.AddSeconds(-1), VillageSweep.EarliestSweep(4, reset.AddHours(8), last));
+        Assert.Null(VillageSweep.EarliestSweep(4, reset.AddHours(8), reset.AddMinutes(-30)));
+        Assert.Null(VillageSweep.EarliestSweep(0, null, reset.AddMinutes(-1).ToUniversalTime()));
+    }
+
+    [Fact]
+    public void OnlyACompleteScanProvesThereAreNoAttemptsLeft()
+    {
+        var stages = new VillageSweep.StageScan();
+        stages.Unavailable.UnionWith([2, 3, 4, 5]);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(VillageSweep.ScanAction.Right, stages.Next(1, 5, 1162));
+            stages.RememberRightSwipe(5, 1162);
+        }
+        Assert.Equal(VillageSweep.ScanAction.Incomplete, stages.Next(1, 5, 1162));
+        stages.Unavailable.Add(1);
+        Assert.Equal(VillageSweep.ScanAction.Complete, stages.Next(1, 5, 1162));
+    }
+
+    [Fact]
+    public void ReturnAcrossKnownStagesRenewsTheTimeoutOnlyWhenItReachesAnEarlierHeading()
+    {
+        // 152 reached the locked card after stage 46 at 08:38:20. The return across
+        // previously classified stages was still making progress when the old timer expired at 08:39:02.
+        var stages = new VillageSweep.StageScan();
+        stages.Unavailable.UnionWith(Enumerable.Range(31, 16));
+        var renewals = new List<int>();
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(VillageSweep.ScanAction.Right, Read(43, 46));
+            stages.RememberRightSwipe(46, 930);
+        }
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(43, 46));
+        Assert.Empty(renewals);
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(40, 44));
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(36, 41));
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(33, 38));
+        Assert.Equal([40, 36, 33], renewals);
+
+        for (int i = 0; i < 10; i++)
+            Assert.Equal(VillageSweep.ScanAction.Left, Read(33, 38));
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(36, 41));
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(33, 38));
+        Assert.Equal([40, 36, 33], renewals);
+        Assert.Equal(VillageSweep.ScanAction.Left, Read(31, 36));
+        Assert.Equal([40, 36, 33, 31], renewals);
+        Assert.True(stages.Unavailable.SetEquals(Enumerable.Range(31, 16)));
+
+        VillageSweep.ScanAction Read(int lowest, int highest) =>
+            stages.Next(lowest, highest, highest == 46 ? 930 : 1150, lockedEndCard: highest == 46,
+                onReturnProgress: () => renewals.Add(lowest));
+    }
+
+    [LocalReplay]
+    [InlineData(FourRice, 30)]
+    [InlineData(NoRice, 150)]
+    [InlineData(FourRice, null)]
+    public async Task OnlyKnownLowBalancesScheduleAnotherCheckWithoutTouching(string file, int? minutes)
+    {
+        string assets = Path.Combine(Root!, "assets");
+        using var image = Cv2.ImRead(Path.Combine(Root!, file));
+        if (minutes is null)
+            Cv2.Rectangle(image, new Rect(1160, 15, 65, 60), Scalar.Black, -1);
+        byte[] pixels = SimulationReplay.ToCapture(image);
+        await using var ocr = new OcrQueue(assets);
+        using IVillageActivity village = new VillageSweep(assets, ocr, () => Start.AddHours(8), () => Start);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long until = Qpc.Now + Qpc.Milliseconds(8000);
+        for (long sequence = 1; !village.Completion.IsCompleted && Qpc.Now < until; sequence++)
+        {
+            Assert.True(touch.TryStamp(sequence, out var frame));
+            village.Recognize(frame, pixels);
+            village.Decide(frame, touch);
+            if (minutes is null && ocr.Submissions >= 3) break;
+            await Task.Delay(25);
+        }
+        Assert.Empty(device.Presses);
+        if (minutes is null)
+        {
+            Assert.True(ocr.Submissions >= 3);
+            Assert.False(village.Completion.IsCompleted);
+            Assert.Null(village.RecheckAt);
+            return;
+        }
+        await village.Completion.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(Start.AddMinutes(minutes.Value), village.RecheckAt);
+    }
+
+    [LocalReplay(FiveRice)]
+    [InlineData(480, 180)]
+    [InlineData(180, 330)]
+    public async Task SchedulerWaitsForFiveRiceThenSweepsOnceAndRechecksFromZero(int houseMinutes, int nextMinutes)
+    {
+        string assets = Path.Combine(Root!, "assets");
+        await using var ocr = new OcrQueue(assets);
+        var now = Start;
+        var checks = new ConcurrentQueue<DateTimeOffset?>();
+        int starts = 0;
+        using var daily = new DailySequence(_ => { }, clock: () => now, stayOnline: true);
+        daily.AddLongRunning("忍村试炼", () =>
+        {
+            Interlocked.Increment(ref starts);
+            var village = new VillageSweep(assets, ocr, () => Start.AddMinutes(houseMinutes), () => now);
+            return new(village, village, village.Completion, () => checks.Enqueue(village.RecheckAt),
+                RecheckAt: () => village.RecheckAt);
+        }, periodic: true);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        await Until(Capture(FourRice), () => checks.Count == 1);
+        Assert.Equal(Start.AddMinutes(30), Assert.Single(checks));
+        byte[] recovered = Capture(FiveRice);
+        now = Start.AddMinutes(30).AddSeconds(-1);
+        for (int i = 0; i < 5; i++) await Tick(recovered);
+        Assert.Equal(1, Volatile.Read(ref starts));
+        Assert.Empty(device.Presses);
+
+        now = Start.AddMinutes(30);
+        await Until(recovered, () => Volatile.Read(ref device.UpCount) >= 2);
+        await Until(Capture(NoRice), () => checks.Count == 2);
+        Assert.Equal(2, Volatile.Read(ref starts));
+        Assert.Equal(Start.AddMinutes(nextMinutes), checks.Last());
+        Assert.Collection(device.Presses, stage =>
+        {
+            Assert.InRange(stage.X, 694, 701);
+            Assert.Equal(262, stage.Y);
+        }, sweep => Assert.Equal(new ScreenPoint(895, 649), sweep));
+
+        static byte[] Capture(string name)
+        {
+            using var image = Cv2.ImRead(Path.Combine(Root!, name));
+            return SimulationReplay.ToCapture(image);
+        }
+
+        async Task Until(byte[] pixels, Func<bool> done)
+        {
+            long until = Qpc.Now + Qpc.Milliseconds(9000);
+            while (!done() && Qpc.Now < until) await Tick(pixels);
+            Assert.True(done(), $"启动 {starts} 次，已复查 {checks.Count} 次，触点 {string.Join(", ", device.Presses)}");
+        }
+
+        async Task Tick(byte[] pixels)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var frame));
+            daily.Recognize(frame, pixels);
+            daily.Decide(frame, touch);
+            await Task.Delay(25);
+        }
+    }
+
+    private static string? Root
+    {
+        get
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+                if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj"))) return dir.FullName;
+            return null;
+        }
+    }
+
+    private sealed class LocalReplayAttribute : TheoryAttribute
+    {
+        public LocalReplayAttribute(params string[] extra)
+        {
+            string[] files = [FourRice, NoRice, .. extra, "assets/daily-cleanup/trial.png", "assets/ocr/ppocrv6-small/det.onnx"];
+            if (Root is not { } root || files.Any(file => !File.Exists(Path.Combine(root, file))))
+                Skip = "需要 185 的忍村试炼饭团不足实拍、试炼和识别素材。";
+        }
+    }
+}

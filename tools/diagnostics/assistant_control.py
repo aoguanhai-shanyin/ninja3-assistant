@@ -4,6 +4,8 @@ Run with --folder and --index, then send {"id":1,"command":"status"} on stdin.
 Use --serve for a 127.0.0.1 endpoint and --command for separate CLI requests.
 start modes are hayabusa (inputs), observe (Hayabusa observation), capture
 (continuous generic observation, no inputs), and run (normal assistant).
+For long run-mode sessions, --include-timed-dailies keeps the server instance's
+selected house, pet_feed and village tasks. Explicit reward options take priority.
 """
 import argparse
 import base64
@@ -13,6 +15,7 @@ from dataclasses import asdict
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import subprocess
 import struct
@@ -28,6 +31,7 @@ from ninja3_assistant.paths import project_root, published_worker
 ROOT = project_root()
 BOUNTY_TASKS = {'bounty', 'bounty_s', 'bounty_order'}
 WORKER_DAILY_CHOICES = (*CHORES, 'bounty_order', 'warm_snow', 'warm_snow_multi')
+TIMED_DAILIES = ('house', 'pet_feed', 'village')
 WEEKEND_MODES = ('daily', 'silver', 'unlimited', *(str(n) for n in range(4, 26)))
 WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni', 'brawl')
 ABYSS_DEFAULTS = dict(abyss_squad=0, abyss_first_relay=0, abyss_second_relay=0,
@@ -45,6 +49,51 @@ def weekend_rotation_option(value):
             raise ValueError('weekend_rotation needs distinct activity=goal pairs')
         seen.add(activity)
     return value
+
+
+def read_timed_dailies(folder, index: int) -> tuple[list[str], str | None]:
+    """Read only the timed chores selected for this WinUI instance, never global defaults."""
+    if type(index) is not int or index < 0:
+        raise ValueError('invalid instance index for timed dailies')
+    local = os.environ.get('LOCALAPPDATA')
+    if not local:
+        raise ValueError('LOCALAPPDATA is required to locate settings-v2.json')
+    path = Path(local) / 'Ninja3Assistant' / 'settings-v2.json'
+    try:
+        document = json.loads(path.read_text(encoding='utf-8-sig'))
+    except (OSError, ValueError) as error:
+        raise ValueError('cannot read timed dailies from settings-v2.json') from error
+    if not isinstance(document, dict) or document.get('Version') != 2:
+        raise ValueError('unsupported settings-v2.json version')
+    settings = document.get('Settings')
+    profiles = settings.get('InstanceProfiles') if isinstance(settings, dict) else None
+    if not isinstance(profiles, dict):
+        raise ValueError('missing instance profiles in settings-v2.json')
+    # Match WinUI's full path (without its trailing separator) + "|" + index, case-insensitively.
+    target = os.path.abspath(folder).lower()
+    key = f'{target}|{index}'
+    matches = [name for name in profiles if name.lower() == key]
+    if len(matches) != 1:
+        raise ValueError(f'missing or ambiguous timed daily profile for instance {index}')
+    profile = profiles[matches[0]]
+    if (not isinstance(profile, dict) or type(profile.get('Index')) is not int or profile['Index'] != index or
+            not isinstance(profile.get('Folder'), str) or not profile['Folder'] or
+            os.path.abspath(profile['Folder']).lower() != target):
+        raise ValueError(f'timed daily profile does not match instance {index}')
+    if type(profile.get('DailyEnabled')) is not bool:
+        raise ValueError('invalid DailyEnabled in instance profile')
+    if not profile['DailyEnabled']:
+        return [], None
+    tasks = profile.get('DailyTasks')
+    if not isinstance(tasks, list) or not all(isinstance(task, str) for task in tasks):
+        raise ValueError('invalid DailyTasks in instance profile')
+    selected = [task for task in TIMED_DAILIES if task in tasks]
+    if 'pet_feed' not in selected:
+        return selected, None
+    reward = profile.get('PetFeedReward', DEFAULT_PET_FEED_REWARD)
+    if not isinstance(reward, str) or reward not in PET_FEED_REWARDS:
+        raise ValueError('invalid PetFeedReward in instance profile')
+    return selected, reward
 
 
 class AssistantController:
@@ -76,6 +125,7 @@ class AssistantController:
         self.family_abyss_settings = ABYSS_DEFAULTS.copy()
         self.capture_fps = CAPTURE_FPS_DEFAULTS.copy()
         self.daily_tasks, self.bounty_grade = [], None
+        self.include_timed_dailies = False
         self.bounty_squad = 0
         self.bounty_active_invite = self.bounty_passive_invite = True
         self.bounty_alt_name = None
@@ -106,6 +156,7 @@ class AssistantController:
                     'family_boss_help': self.family_boss_help,
                     **self.capture_fps,
                     'daily_tasks':list(self.daily_tasks), 'bounty_grade':self.bounty_grade,
+                    'include_timed_dailies': self.include_timed_dailies,
                     'bounty_squad':self.bounty_squad,
                     'bounty_active_invite':self.bounty_active_invite,
                     'bounty_alt_name':self.bounty_alt_name,
@@ -184,7 +235,8 @@ class AssistantController:
 
     def start(self, mode='hayabusa', *, activity_enabled=False, activity_mode='daily',hide_game_window=False,
               weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer', weekend_rotation=None, weekend_squad=0,
-              xumi_enabled=False, reverse_bounty_enabled=False, daily_tasks=(), join_interval_ms=30,
+              xumi_enabled=False, reverse_bounty_enabled=False, daily_tasks=(), include_timed_dailies=False,
+              join_interval_ms=30,
               bounty_grade=None, bounty_squad=0, pet_feed_reward=None,
               bounty_active_invite=True, bounty_passive_invite=True, bounty_alt_name=None,
               abyss_enabled=False,
@@ -283,6 +335,13 @@ class AssistantController:
             raise ValueError('daily_tasks must be a list of known daily chores')
         if daily_tasks and mode != 'run':
             raise ValueError('daily chores are available only in run mode')
+        if type(include_timed_dailies) is not bool or include_timed_dailies and mode != 'run':
+            raise ValueError('include_timed_dailies must be a boolean and requires run mode')
+        if include_timed_dailies:
+            selected, reward = read_timed_dailies(self.folder, self.index)
+            daily_tasks = [*daily_tasks, *selected]
+            if pet_feed_reward is None:
+                pet_feed_reward = reward
         if bounty_grade is not None and (bounty_grade not in ('D','C','B','A') or
                                         mode != 'run' or 'bounty' not in daily_tasks):
             raise ValueError('bounty_grade must be D, C, B, or A and requires the bounty daily task')
@@ -330,6 +389,7 @@ class AssistantController:
             self.family_boss_help = family_boss_help
             self.capture_fps = capture_fps
             self.daily_tasks = list(dict.fromkeys(daily_tasks))
+            self.include_timed_dailies = include_timed_dailies
             self.bounty_grade = bounty_grade or ('D' if 'bounty' in self.daily_tasks else None)
             self.bounty_squad = bounty_squad
             self.bounty_active_invite = bounty_active_invite
@@ -650,6 +710,7 @@ class AssistantController:
                               family_war_autofill=message.get('family_war_autofill', False),
                               family_boss_help=message.get('family_boss_help', False),
                               daily_tasks=message.get('daily_tasks',()),
+                              include_timed_dailies=message.get('include_timed_dailies', False),
                               bounty_grade=message.get('bounty_grade'),
                               bounty_squad=message.get('bounty_squad',0),
                               bounty_active_invite=message.get('bounty_active_invite',True),
@@ -768,6 +829,8 @@ def main():
         parser.add_argument('--' + key.replace('_', '-'), type=int, choices=range(1, 61), metavar='1..60',
                             help=f'capture FPS in run mode (default {default})')
     parser.add_argument('--daily-tasks',nargs='+',choices=WORKER_DAILY_CHOICES,default=[])
+    parser.add_argument('--include-timed-dailies', action='store_true',
+                        help='also run house, pet_feed and village if selected for the server instance in WinUI')
     parser.add_argument('--bounty-grade',choices=('D','C','B','A'))
     parser.add_argument('--bounty-squad',type=int,choices=range(21),default=0,
                         help='bounty squad 1..20; 0 keeps the current squad')
@@ -834,6 +897,8 @@ def main():
         parser.error('abyss requires --command start --mode run')
     if args.daily_tasks and (args.command != 'start' or args.mode != 'run'):
         parser.error('daily chores require --command start --mode run')
+    if args.include_timed_dailies and (args.command != 'start' or args.mode != 'run'):
+        parser.error('--include-timed-dailies requires --command start --mode run')
     if args.bounty_grade is not None and (args.command != 'start' or args.mode != 'run' or
                                          'bounty' not in args.daily_tasks):
         parser.error('bounty-grade requires the bounty daily task in run mode')
@@ -846,7 +911,7 @@ def main():
             BOUNTY_TASKS.intersection(args.daily_tasks)):
         parser.error('bounty invitation options require a bounty daily task in run mode')
     if args.pet_feed_reward is not None and (args.command != 'start' or args.mode != 'run' or
-                                             'pet_feed' not in args.daily_tasks):
+                                             'pet_feed' not in args.daily_tasks and not args.include_timed_dailies):
         parser.error('pet-feed-reward requires the pet_feed daily task in run mode')
     if args.hide_game_window and args.command not in ('start','launch'):
         parser.error('hide-game-window requires --command start or launch')
@@ -895,6 +960,8 @@ def main():
                 message['family_boss_help'] = True
             if args.daily_tasks:
                 message['daily_tasks'] = args.daily_tasks
+            if args.include_timed_dailies:
+                message['include_timed_dailies'] = True
             if args.bounty_grade is not None:
                 message['bounty_grade'] = args.bounty_grade
             if args.bounty_squad:

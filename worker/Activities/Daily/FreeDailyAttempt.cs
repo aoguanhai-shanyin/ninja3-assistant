@@ -147,9 +147,9 @@ internal sealed partial class FreeDailyAttempt(string assets, OcrQueue ocr, Free
         {
             string text = string.Concat((checkedText.Text ?? "").Normalize(NormalizationForm.FormKC)
                 .Where(c => !char.IsWhiteSpace(c)));
-            if (kind == FreeDailyKind.Blessing && submitted && text.Contains("服务器维护期间", StringComparison.Ordinal))
+            if (kind == FreeDailyKind.Blessing && submitted && MaintenanceNotice.IsClosure(text))
             {
-                completion.TrySetException(new InvalidOperationException("家族祈福处于维护，保留今日次数待重试。"));
+                completion.TrySetException(new ActivityMaintenanceException());
                 return;
             }
             if (IsCompleted(kind, text))

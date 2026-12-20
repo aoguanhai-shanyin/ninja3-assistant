@@ -788,6 +788,7 @@ internal static class Program
                     "每日商店忍币商品已检查。"));
             });
         }
+        const string villageLabel = "忍村试炼";
         if (tasks.Contains("house", StringComparer.Ordinal))
         {
             if (storedDeadline is { } cached)
@@ -800,10 +801,12 @@ internal static class Program
                 {
                     var finishes = house.Completion.Result;
                     progress.ConfirmHouseDeadline(finishes);
-                    Interlocked.Exchange(ref houseDeadlineTicks, finishes.UtcTicks);
+                    // The first confirmed timer can free rice held back while the house was unreadable.
+                    if (Interlocked.Exchange(ref houseDeadlineTicks, finishes.UtcTicks) == 0)
+                        daily.RecheckSooner(villageLabel, DateTimeOffset.UtcNow);
                     Emit("status", $"小屋修炼预计于 {finishes.ToLocalTime():g} 结束。");
                 }, RecheckAt: () => house.Completion.Result);
-            }, recheckAt: storedDeadline);
+            }, recheckAt: storedDeadline, periodic: true);
         }
         if (tasks.Contains("bounty_order", StringComparer.Ordinal))
         {
@@ -841,11 +844,12 @@ internal static class Program
         }
         if (tasks.Contains("village", StringComparer.Ordinal))
         {
-            daily.AddLongRunning("忍村试炼", () =>
+            daily.AddLongRunning(villageLabel, () =>
             {
                 var village = Activities.VillageSweep.Factory(assets, ocr, HouseDeadline);
-                return new(village, village, village.Completion, () => Emit("status", village.CompletionStatus));
-            });
+                return new(village, village, village.Completion, () => Emit("status", village.CompletionStatus),
+                    RecheckAt: () => village.RecheckAt);
+            }, periodic: true);
         }
         if (tasks.Contains("rank", StringComparer.Ordinal))
         {
@@ -875,7 +879,7 @@ internal static class Program
                         progress.ConfirmPetMaterialsUsed(day, used + pet.UsedMaterials);
                     Emit("status", pet.CompletionStatus);
                 }, RecheckAt: () => pet.RecheckAt);
-            });
+            }, periodic: true);
         }
         if (tasks.Contains("arena_reward", StringComparer.Ordinal))
         {
@@ -930,7 +934,7 @@ internal static class Program
                 var rotation = Activities.WeekendRotation.Factory(assets, ocr, weekendRotation, StartWeekend,
                     Status);
                 return new(rotation, rotation, rotation.Completion, rotation.Save, () => rotation.RecheckAt);
-            }, eligible: () => WeekendRotation.IsOpen(DateTimeOffset.UtcNow), squad: weekendSquad,
+            }, eligible: () => WeekendRotation.IsOpen(DateTimeOffset.UtcNow, weekendRotation.ContainsKey("oni")), squad: weekendSquad,
                 afterOtherTasks: unlimitedBrawl, background: unlimitedBrawl);
 
             async Task<DailySequence.Entry> StartWeekend(string active, string goal)

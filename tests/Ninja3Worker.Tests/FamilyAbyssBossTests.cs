@@ -31,7 +31,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
         foreach (string name in new[] { "weili-partial.jpg", "weili-almost-charged.jpg" })
         {
             using var partial = Load(Ninjas + name);
-            Assert.Null(AbyssVision.FullFamilyGauge(partial));
+            Assert.Null(NinjutsuGauge.FindFull(partial));
             await Show(partial, 4);
             Assert.DoesNotContain(device.Presses, p => p.X < 120 && p.Y < 120);
         }
@@ -47,7 +47,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
         using var firing = Load(Ninjas + "weili-sword-firing.png");
         var center = new ScreenPoint(82, 338);
         var sword = new ScreenPoint(218, 349);
-        Assert.Equal(center, AbyssVision.FullFamilyGauge(ready));
+        Assert.Equal(center, NinjutsuGauge.FindFull(ready));
         await Show(ready, 3);
         Assert.Contains(notices, msg => msg.Contains("卫鲤忍术"));
         Assert.Equal(center, Assert.Single(device.Presses, IsSkill));
@@ -69,7 +69,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
         await touch.Initialized;
         using var ready = Load(Ninjas + "blood-relay-ready.jpg");
         var center = new ScreenPoint(82, 338);
-        Assert.Equal(center, AbyssVision.FullFamilyGauge(ready));
+        Assert.Equal(center, NinjutsuGauge.FindFull(ready));
         using var policy = new CharacterNinjutsu(Path.Combine(Repository!, "assets"), new());
         Assert.True(policy.Update(new(Stamp(), GameScene.Battle), ready, touch, center, notices.Add));
         await Task.Delay(90);
@@ -86,7 +86,7 @@ public sealed class FamilyAbyssBossTests : IDisposable
         using var burst = Load(Ninjas + "hayabusa-burst.jpg");
         using var after = Load(Ninjas + "hayabusa-after.jpg");
         var center = new ScreenPoint(82, 338);
-        Assert.Equal(center, AbyssVision.FullFamilyGauge(ready));
+        Assert.Equal(center, NinjutsuGauge.FindFull(ready));
         // A late plugin start can see a full-looking, all-white ring during the existing cast.
         using (var late = new CharacterNinjutsu(Path.Combine(Repository!, "assets"), new()))
         {
@@ -238,8 +238,8 @@ public sealed class FamilyAbyssBossTests : IDisposable
         Assert.DoesNotContain(new ScreenPoint(1090, 630), device.Presses);
         Assert.False(FamilyAbyssBattle.IsAbyssHud(boss));
         var ready = new ScreenPoint(75, 334);
-        Assert.Equal(ready, AbyssVision.FullFamilyGauge(boss));
-        Assert.Null(AbyssVision.FullFamilyGauge(after));
+        Assert.Equal(ready, NinjutsuGauge.FindFull(boss));
+        Assert.Null(NinjutsuGauge.FindFull(after));
         await Show(boss, 5);
         Assert.Contains(ready, device.Presses);
         Assert.DoesNotContain(device.Presses, p => p.X is >= 475 and <= 800 && p.Y is >= 521 and < 600);
@@ -484,13 +484,13 @@ public sealed class FamilyAbyssBossTests : IDisposable
 public sealed class FamilyAbyssGaugeTests
 {
     [Fact]
-    public void BlueNinjaPrimaryRingNeedsTheReadyGoldArc()
+    public void EmptyWhiteCircleWithoutSkillArtDoesNotStandInForThePrimary()
     {
         using var frame = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
         Point center = new(75, 334);
         Cv2.Circle(frame, center, 57, Scalar.All(255), 3);
-        Assert.Null(AbyssVision.FullFamilyGauge(frame));
+        Assert.Null(NinjutsuGauge.FindFull(frame));
         Cv2.Ellipse(frame, center, new Size(57, 57), 0, 30, 120, new Scalar(255, 195, 65, 255), 3);
-        Assert.Equal(new ScreenPoint(center.X, center.Y), AbyssVision.FullFamilyGauge(frame));
+        Assert.Equal(new ScreenPoint(center.X, center.Y), NinjutsuGauge.FindFull(frame));
     }
 }

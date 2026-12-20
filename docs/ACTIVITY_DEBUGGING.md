@@ -26,10 +26,13 @@ $out = ".\build\debug-activities\$id"
 | 要定位的问题 | 离线操作 | 看什么 |
 | --- | --- | --- |
 | 某项日常识别或决策错误 | `& $py -m tools.testing.verify_daily_worker --worker $worker --assets $assets --tasks bounty_s` | 只回放该任务的固定画面，检查退出码和该项 `passed`。需要本地历史素材，精确路径在 [cases()](../tools/testing/verify_daily_worker.py)。 |
+| 不停服维护时反复点入口 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-activity-settlement --activity maintenance --repository . --assets $assets` | [维护回放](../tests/Ninja3Worker.Tests/Replays/MaintenanceReplay.cs)使用本地 `tests/fixtures/evidence/2026-12-17/maintenance/` 的深渊和祈福画面，核对停止连点、保留进度、下一项继续及 5 分钟后复查。无截图时运行 `MaintenanceTests`。 |
 | 忍术出手、武器二段、连携或周末活动识别延迟 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-combat-performance --repository . --assets $assets --rounds 5` | 使用完整候选包资源。查看各组的平均值、P50、P95 和周末推理后端，详见[回放范围](../tests/README.md#忍术武器连携和周末活动)。 |
 | 悬赏列表出现邀请后错误进队 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-activity-settlement --activity board-invite-152 --repository . --assets $assets` | 使用固定画面检查接受、拒绝及进入房间的动作。其他场景的输入见[场景分发](../tests/Ninja3Worker.Tests/Replays/ActivitySettlementReplay.cs)。 |
 | 缺少游戏截图，先查调度或计数 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-regional-boss-progress` | 使用临时进度目录和子进程，检查重复结算、并发计数和次日重置。 |
 | 验证选中的 Boss 策略 DLL | 运行下一段版本校验 | 暂停、过期帧及触控回执断言直接运行候选 DLL 的时间线实现。 |
+
+普通 S 和逆袭 S 用 [TeamBoardJoin](../worker/Navigation/TeamBoardJoin.cs) 处理刷新后的新帧、首按、跟按与停止。刷新和入队准备时暂用 60 Hz 请求帧，保留用户的常规帧率。首卡在固定位置严格匹配成功即可读同卡加入键，位置偏移或不确定时普通悬赏回退到局部模板，逆袭回退到 WinML 六卡识别。校验弹窗、房间等级和准备状态。测量从画面可见到 SDK 按下时要计入等帧时间，不能只报识别耗时。用 `TeamBoardJoinTests` 和 `BountyOrderSpeedReplayTests` 检查跨代、滑动错位、不同等级和拒绝提示。
 
 要复现已有共享素材的 S 级悬赏录制，选 `--tasks bounty_s_115602`。素材、入口点击和连点停止条件见[三帧回放说明](../tests/README.md#s-级悬赏的三帧回放)。
 
@@ -69,13 +72,13 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 | `pet_feed` | [PetPatrol.cs](../worker/Activities/Daily/PetPatrol.cs) | 日常，主页入口用 `verify-pet --home <空闲主页图> --after <巡逻倒计时主页图>` | 日常 `pet_feed`，可指定 `--pet-feed-reward` |
 | `arena_reward` | [ArenaRewards.cs](../worker/Activities/Daily/ArenaRewards.cs) | 日常 | 日常 `arena_reward` |
 | `landlady_quiz` | [LandladyQuiz.cs](../worker/Activities/Daily/LandladyQuiz.cs) | `quiz-six` 验证答案反馈，`quiz-152-gift` 验证送分题的两个相同错误选项以及普通题重复保护 | 日常 `landlady_quiz` |
-| `bounty`、`bounty_s` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 日常，分别传 ID，场景 `bounty-defeat`、`bounty-s-refresh` | 日常，传对应 ID，普通悬赏按配置传 `--bounty-grade` |
-| `bounty_order` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) / [BountyOwnedOrderPage.cs](../worker/Activities/Bounty/BountyOwnedOrderPage.cs) | `verify-owned-bounty --board <公开列表帧> --owned-list <我的召令列表帧>` 检查选卡。地区招募由 `BountyRecruitmentTests` 检查 | `--daily-tasks bounty_order`，只清自己持有的 S 级召令。开启主动邀请且未指定小号时，先扫描好友、再扫描族员；返回房间确认仍缺人后，通过邀请抽屉的地区频道招募一次 |
+| `bounty`、`bounty_s` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 日常，分别传 ID。场景 `bounty-quick-join` 核对普通悬赏快捷加入、结算后重试、等级不符和次数用完，可传 `--plugin <bounty.dll>`。另有 `bounty-defeat`、`bounty-s-refresh` | 日常，传对应 ID，普通悬赏按配置传 `--bounty-grade` |
+| `bounty_order` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) / [BountyOwnedOrderPage.cs](../worker/Activities/Bounty/BountyOwnedOrderPage.cs) | `verify-owned-bounty --board <公开列表帧> --owned-list <我的召令列表帧>` 检查选卡。`BountyRecruitmentTests` 检查人数和回执，`BountyOwnedInviteReplayTests` 回放邀请至组队频道的实拍 | `--daily-tasks bounty_order`，只清自己持有的 S 级召令。开启主动邀请且未指定小号时，先扫描好友，再扫描族员。返回房间仍缺人时在组队频道招募一次。至少两名队友准备且允许出发后才开战 |
 | `bounty-invite` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 场景 `board-invite-152`、`hall-invite`、`bounty-guest-room` | 日常 `bounty` 或 `bounty_s`，开启被动邀请后由符合配置的来邀触发 |
 | `mail` | [MailboxRewards.cs](../worker/Activities/Daily/MailboxRewards.cs) | 场景 `mailbox-empty`、`mailbox-attachment` | 日常 `mail` |
 | `battle_pass` | [BattlePassRewards.cs](../worker/Activities/Daily/BattlePassRewards.cs) | 场景 `battle-pass` | 日常 `battle_pass` |
 | `workshop` | [CreativeWorkshop.cs](../worker/Activities/Workshop/CreativeWorkshop.cs) | 场景 `creative-workshop`、`workshop-course` | 日常 `workshop` |
-| `regional_boss` | [RegionalBoss.cs](../worker/Activities/Regional/RegionalBoss.cs) | `verify-regional-boss-progress`。有素材时运行 `verify-regional-boss-policy --repository .` | 日常 `regional_boss` |
+| `regional_boss` | [RegionalBoss.cs](../worker/Activities/Regional/RegionalBoss.cs) | `verify-regional-boss-progress`。有素材时运行 `verify-regional-watch --repository .` 和 `RegionalJoinDeadlineTests`，核对新队优先、无提示和满员时持续连点、其他黑色提示停点、预排一秒及撤销。战斗用 `verify-regional-boss-policy --repository .` | 日常 `regional_boss` |
 | `family-boss`、`family-boss-invite` | [FamilyBoss.cs](../worker/Activities/Family/FamilyBoss.cs) | `family-boss-create`、`family-boss-claim` 覆盖建队领奖。场景 `family-boss-roster` 检查裁切名单、跳过战斗中成员、过期输入重试、未就绪时继续邀请第 4 人及能出发时优先开战。加 `--plugin <family-boss.dll>` 可核对实际加载的策略及 SHA-256。`family-boss-152-abyss-recovery`、`family-boss-152-slow-load`、`family-boss-152-hard-locked` 回放误入深渊、慢载入和困难未解锁 | 自建用日常 `family_boss`。来宾用 `--family-boss-help`，等待邀请 |
 | `family-war` | [FamilyWarActivity.cs](../worker/Activities/Family/FamilyWarActivity.cs) | `family-war-152-shortcut`、`family-war-152-team-settlement`、`family-war-152-top-scroll` 覆盖进场、团本提交和积分页。`family-war-152-head-decision`、`family-war-152-head-defeat`、`family-war-152-final-score-scroll` 回放头目战决策、战败和赛后积分页。另有 `family-war-return-for-upper-chest`、`family-war-last-five-seconds` | `--family-war-enabled`。补位用 `--family-war-autofill` |
 | `family-abyss`、`family-abyss-rewards` | [FamilyAbyssChallenge.cs](../worker/Activities/Abyss/FamilyAbyssChallenge.cs) | [调度回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssScheduleReplay.cs)用 `verify-family-abyss-schedule`，无需截图。[战斗回放](../tests/Ninja3Worker.Tests/Replays/FamilyAbyssBattleReplay.cs)用 `verify-family-abyss-battle`。配卡场景 `family-abyss-card-prestart`、`family-abyss-card-attempt-drop` 验证开战前六白及掉次数换保命卡。其他固定场景包括 `family-abyss-preparation`、`family-abyss-rewards`、`family-abyss-settlement` | `--family-abyss-enabled`，调度器按时段分别创建挑战或领奖策略 |
@@ -127,12 +130,29 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 在仓库根目录运行 `dotnet test tests/Ninja3Worker.Tests -c Release --filter FullyQualifiedName~FamilyAbyss` 可单测深渊调度、房间图标和配卡规则。本地准备 152 和 185 的固定截图后，[周五实机截图回放](../tests/Ninja3Worker.Tests/FamilyAbyssFridayRoomTests.cs)会检查跨 20:00、部署栏收起、退队弹窗、掉次数换卡，以及接力回到战斗后只释放一次保命卡。
 
+### 周末活动与深渊备战交接
+
+在 `DailySequence.Decide` 检查 `YieldsToWeekend`。首次选取、运行中跨入开放时段、复查和恢复都要遵守同一顺序。备战收到 `RequestHandoff(true)` 后在局间退出，确认主页并置位 `Parked` 后才可交接。等待期间保留备战实例，周末活动暂缓或结束后由 `Resume()` 继续。无限乱斗仍需等待其他日常，等待条件应排除已经让位的备战。
+
+用 `WeekendPriorityTests` 核对周六 09:00、周日只启用竞速或乱斗、跨 09:00 的入口复查和定时任务插入。只有勾选讨伐鬼族时才从周日 05:00 开始检查轮换。实机分开核对发出通知、结算回主页、读到本期活动、进入本局四个时间点。
+
 ### 共用战斗内核与场景边界
 
-- 悬赏（含召令、地区/家族首领）、家族深渊及备战/团本、雪落单人/多人、须弥、隼白及周末战斗均共用忍术和武器状态机；地面滑步和绳索撤回由内核持有运动状态。周末同屏/多人竞速、忍界乱斗和讨伐鬼族保留各自的加速、地形、避障和道具策略，不共用 Boss 进场判定。
-- 活动策略负责进出场、队伍、专属 HUD、卡栏、宗派、规则选择和结算。活动 DLL 仍随活动加载，触控连续性和是否允许技能由本局决定。
-- 主副武器默认要求当前帧可见首领血条，首段、续段和补按都要检查。无首领的同屏竞速、多人竞速、忍界乱斗和讨伐鬼族在脚本构造战斗控制器时传入 `requireBossBar: false`。这是脚本内部参数，不影响忍术和连携。
-- 主副武器互换时，从另一把武器最近一次按下算起至少等 1 秒。同一把武器的二段需要首次按下后新出现的计时条和次数标记。核对两侧按钮各自的冷却变化，SDK 回执只能证明按下成功。
+[BattleKernel](../worker/Combat/BattleKernel.cs) 分别处理忍术和武器。先核对本帧是否允许出手，再核对按钮、SDK 按下回执和下一帧技能是否消耗。录屏要保留接力前后、按下前后和退出战斗的画面。
+
+| 场景 | 放技能的条件 | 需单独保留的处理 |
+| --- | --- | --- |
+| 每日悬赏、S、召令、逆袭、地区首领、家族首领、须弥 | 使用悬赏战斗控制器，到首领阶段才用主技能 | 奖励次数用尽时的忍术等待，须弥阵法和红色忍术。专属图标没命中时继续识别常规按钮和分招 |
+| 深渊备战、家族战组队副本 | 确认在战斗内即可用两侧武器，跑道无须首领血条 | 展开卡栏时中间槽让位给卡牌。团本另查下移的中间行。备战免费接力重试前再验费用 |
+| 家族战野外、家族深渊 | 野外主副武器需血条。家族深渊在首领血条可见且没有避障或接力保护占用时放技能 | 接力要重置角色和输入。保命卡、百分比卡和角色分招各自确认 |
+| 雪落单人、多人 | 保留首领血条限制。多人保留何罗神阶段的忍术时机 | 先看符文、满环和宗派技能，核对武器是否进入冷却 |
+| 同屏及多人竞速、忍界乱斗、讨伐鬼族 | 识别到相应战斗控件即可使用外侧武器 | 保留双跳、道具和加速。乱斗排除封印、头像，钱包角标遮挡时另验可见环段 |
+| 隼白及训练 | 沿用策略的危险判断、保留和训练设置 | 隼白试炼的武器走动作建议，生存训练可留技。训练所可分别指定忍术和武器的释放时机 |
+
+- [NinjutsuGauge](../worker/Combat/NinjutsuGauge.cs) 检查完整的白环、金环或金白混合环。用末段和内外暗边排除灰弧、半圈和闪屏。接力后检查下方按钮，不能只根据角色模板判断。区分忍术特写、真实分招和没有剩余次数的白边。
+- [BattleNinjutsu](../worker/Combat/BattleNinjutsu.cs) 处理主忍术、连段与回执。补按要有连续新帧确认，分招优先。冷却、暂停和切场时不得继续使用旧帧。
+- [HayabusaWeapons](../worker/Activities/Hayabusa/HayabusaWeapons.cs) 给另一把武器保留至少一秒的切换间隔。已确认按下、图标仍稳定就绪且没有冷却或充能标记时，再按 1、2、4 秒间隔复核。新出现的二段提示和另一把已就绪武器优先于补按。
+- 快速回归选用 `SharedNinjutsuGaugeTests`、`ActivityNinjutsuHudTests`、`CombatWeaponRecoveryTests`、`AbyssPreparationCombatTests`、`FamilyWarTeamCombatTests`、`FamilyAbyssBossTests` 和 `SeasonUpdateTests`。缺少本地实拍时要单列跳过项。
 - 备战、悬赏和雪落分别验证：正常入场、出手/冷却、场景切换后撤回、结算或安全退出。家族深渊挑战受开放时段约束；有已完成或不开放的情况，记录实机停在什么画面，并附原实机帧回放，不报打通。
 
 训练所共用战斗验证：先在 185 训练所确认敌人攻击力「练习 20%」、出战角色和三星忍宗。手动进场后用候选 Worker 的 `--mode training-probe --shared-combat --folder <MuMu目录> --index 1 --assets <资源目录>` 接管，期间不得并行启动正式 Worker。探针不负责进场、匹配、接力或领取。默认等 Boss 出现再放忍术，`--cast-when-ready` 验证满即开；武器与忍术的时机独立。`--combat-scene-mod <training-combat.dll>` 加载经 Worker 构建标识校验的单局规则，结束时撤回触控并卸载。
@@ -157,7 +177,7 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 ## 单模块实测与交付
 
-先确认目标实例只有一个输入控制者。控制器启动、状态、暂停、恢复及退出见[实测约定](../AGENTS.md#游戏实测)。例如，已连接目标服务后，只调邮件可用 `python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail`。普通日常会按业务规则实际点击或领取。`--mode run` 必须显式启用至少一项任务。抢队间隔可用 `--join-interval-ms` 设置，默认 30 毫秒。
+先确认目标实例只有一个输入控制者。控制器启动、状态、暂停、恢复及退出见[实测约定](../AGENTS.md#游戏实测)。例如，已连接目标服务后，只调邮件可用 `python -m tools.diagnostics.assistant_control --command start --mode run --daily-tasks mail`。长期实测周末活动时，在 `--command start --mode run` 后加 `--include-timed-dailies`，会从控制服务绑定实例的本机设置中合并已开启的 `house`、`pet_feed`、`village`，保留通灵兽奖励偏好。用 `status` 核对 `include_timed_dailies` 和 `daily_tasks`。未传该参数时仍只运行显式指定的任务。普通日常会按业务规则实际点击或领取，续练和扫荡会消耗饭团，巡逻会消耗特制兵粮丸。`--mode run` 必须显式启用至少一项任务。抢队间隔可用 `--join-interval-ms` 设置，默认 30 毫秒。
 
 需要测试独立更新时，对目标 Worker 构建单个 ID 并加 `--install`。当前用户使用同一构建的实例共享该版本。用 `--versions` 查看下一次冷启动的选择，用 `--rollback` 恢复已校验的上个版本。让 Worker **新建该活动**，在状态日志中核对载入的文件名及哈希前缀，然后通过新帧、期望动作及完成或重试状态验收。Boss 可用完整 `strategyVersion` 核对预检和运行时的策略身份。自动留证的画面可先做[离线异常回放](../worker/README.md#离线异常回放)。
 
@@ -167,7 +187,7 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 在已授权的单一实例上使用 `--mode run --abyss-enabled --review-prep-three`，将本次启动限制为备战活动。复盘按消灭蝙蝠、切西瓜、收集金币各打一次；即使已领奖，也不重复领奖或把复盘登记为日常完成。对照组追加 `--review-prep-baseline`，只关掉新共用的地面避障，不改当前构建的攻击、金币路线或免费接力规则。两轮使用相同帧率、小队与角色。比较确认的结算贡献，以及首次墙、断面前后的连续实拍，不以“提交两段跳”日志代替越障证据。
 
-`AbyssCourseReplayTests` 验证平地和断面；实拍回放输入只保存在本地，用 `NINJA3_ABYSS_COURSE_FRAMES` 指定 12 月 13 日备战首关样本目录。仅在识别出地面双按钮时执行跑道避障，绳索不走此路径。备战和家族战团本复用角色忍术与武器/连携控制器。卡栏以展开标记和黑底白字次数角标确认；卡栏展开时不识别中间武器位，卡牌与武器共享触点，不能同帧下发两个动作。
+`AbyssCourseReplayTests` 验证平地和断面。默认读取随代码提交的首关地形片段。需要与完整原图对照时，将 `NINJA3_ABYSS_COURSE_FRAMES` 指向 12 月 13 日的 `prep-185-passive` 目录，测试会额外检查同一段原图。仅在识别出地面双按钮时执行跑道避障，绳索不走此路径。备战和家族战团本复用角色忍术与武器/连携控制器。卡栏以展开标记和黑底白字次数角标确认；卡栏展开时不识别中间武器位，卡牌与武器共享触点，不能同帧下发两个动作。
 
 ### 同屏竞速单局复盘
 

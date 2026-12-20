@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using Microsoft.ML.OnnxRuntime;
 using OpenCvSharp;
@@ -180,6 +181,29 @@ internal sealed class WeekendModel : IDisposable
         return true;
     }
 
+    // Most obstacle maps have no hit. Skip a whole vector only when no
+    // element beats the current best, preserving the first peak on ties.
+    internal static int StrongestPeak(ReadOnlySpan<float> scores, float threshold)
+    {
+        int best = -1;
+        for (int i = 0; i < scores.Length;)
+        {
+            if (Vector.IsHardwareAccelerated && scores.Length - i >= Vector<float>.Count &&
+                !Vector.GreaterThanAny(new Vector<float>(scores[i..]), new Vector<float>(threshold)))
+            {
+                i += Vector<float>.Count;
+                continue;
+            }
+            if (scores[i] > threshold)
+            {
+                best = i;
+                threshold = scores[i];
+            }
+            i++;
+        }
+        return best;
+    }
+
     private WeekendScores Run()
     {
         using var output = session.Run(run, names, inputs, session.OutputNames);
@@ -203,14 +227,7 @@ internal sealed class WeekendModel : IDisposable
             ReadOnlySpan<float> scores = values.Current.GetTensorDataAsSpan<float>();
             for (int i = 0; i < 6; i++)
             {
-                int peak = -1;
-                float maximum = (float)sprite.Threshold;
-                for (int point = 0; point < scores.Length; point++)
-                    if (scores[point] > maximum)
-                    {
-                        peak = point;
-                        maximum = scores[point];
-                    }
+                int peak = StrongestPeak(scores, (float)sprite.Threshold);
                 if (peak < 0)
                     break;
                 int x = peak % width, y = peak / width;
@@ -218,7 +235,7 @@ internal sealed class WeekendModel : IDisposable
                     (int)Math.Round(sprite.Box[1] + y / sprite.Scale),
                     Math.Max(1, (int)Math.Round(sprite.Width / sprite.Scale)),
                     Math.Max(1, (int)Math.Round(sprite.Height / sprite.Scale)));
-                detected.Add(new(sprite.Name, bounds, maximum));
+                detected.Add(new(sprite.Name, bounds, scores[peak]));
                 if (i == 5) break;
                 // Only a positive map needs a writable copy for subsequent peaks.
                 if (i == 0)

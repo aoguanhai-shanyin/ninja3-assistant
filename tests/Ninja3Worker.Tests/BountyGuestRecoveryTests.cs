@@ -10,6 +10,71 @@ public sealed class BountyGuestRecoveryTests
     private const string Combat = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/battle.png";
     private const string Pair = "tests/fixtures/experiments/2026-11-30/bounty-alt-final-pair/152-08-18-";
     private const string Snow = "tests/fixtures/evidence/2026-12-15/snow-invite-1/snow-";
+    private const string Abyss = "tests/fixtures/evidence/2026-12-18/family-abyss-152/";
+
+    [LocalReplay(abyss: true)]
+    public async Task FamilyAbyssResumesSearchingOnlyWhenTheInvitationLeavesTheListVisible()
+    {
+        string assets = Path.Combine(Repository!.FullName, "assets");
+        await using var ocr = new OcrQueue(assets);
+        var list = Capture(Abyss + "193809-129.png");
+        foreach (bool joined in new[] { true, false })
+        {
+            var messages = new List<string>();
+            using var nav = new TaskMenuNavigation(assets, ocr, offer => offer.Grade is 'A' or 'S');
+            using var daily = new DailySequence(messages.Add, navigation: nav, resumeInvitation: grade =>
+            {
+                var guest = new DailyBounty(assets, ocr, grade, null, false, false, invitedMatch: true, status: messages.Add);
+                return new(guest, guest, guest.Completion, () => throw new InvalidOperationException("Unexpected settlement"));
+            });
+            daily.AddLongRunning("家族深渊挑战", () =>
+            {
+                var abyss = new FamilyAbyssChallenge(assets, ocr, new(0, 0, 0, 40, "remaining", 1),
+                    false, messages.Add, () => 0, _ => throw new InvalidOperationException("Unexpected challenge"),
+                    () => new DateTimeOffset(2026, 12, 18, 19, 38, 0, TimeSpan.FromHours(8)));
+                return new(abyss, abyss, abyss.Completion, () => throw new InvalidOperationException("Unexpected completion"));
+            });
+            var device = new MockTouch();
+            using var touch = new TouchLoop(device);
+            await touch.Initialized;
+            long seq = 0;
+            await Until(Capture(Pair + "17.png"), () => daily.DiagnosticContext.Policy is FamilyAbyssChallenge);
+            var original = daily.DiagnosticContext.Policy;
+            var refresh = new ScreenPoint(145, 685);
+            await Until(list, () => device.Presses.Contains(refresh));
+            await Until(Capture(Abyss + (joined ? "193312-980.png" : "193805-113.png")),
+                () => device.Presses.Any(p => p.Y is >= 505 and <= 545 && p.X > 750));
+            var loading = new byte[FrameLoop.BufferSize];
+            await Until(loading, () => daily.DiagnosticContext.Policy is DailyBounty);
+            int presses = device.DownCount;
+            if (joined)
+            {
+                await Until(Capture(Abyss + "193314-972.png"), () => messages.Any(m => m.Contains("已进入受邀的A级悬赏队伍")));
+                Assert.IsType<DailyBounty>(daily.DiagnosticContext.Policy);
+                Assert.DoesNotContain(messages, m => m.Contains("已识别家族深渊挑战画面"));
+                continue;
+            }
+            await Until(list, () => messages.Any(m => m.Contains("已识别家族深渊挑战画面")));
+            Assert.Same(original, daily.DiagnosticContext.Policy);
+            Assert.Equal(presses, device.DownCount);
+            await Until(list, () => device.DownCount > presses);
+            Assert.Equal(refresh, device.LastPoint);
+            Assert.DoesNotContain(messages, m => m.Contains("未确认进入受邀") || m.Contains("已开战"));
+
+            async Task Until(byte[] frame, Func<bool> reached)
+            {
+                var deadline = DateTime.UtcNow.AddSeconds(6);
+                while (!reached() && DateTime.UtcNow < deadline)
+                {
+                    Assert.True(touch.TryStamp(++seq, out var stamp));
+                    daily.Recognize(stamp, frame);
+                    daily.Decide(stamp, touch);
+                    await Task.Delay(35);
+                }
+                Assert.True(reached(), string.Join(" | ", messages));
+            }
+        }
+    }
 
     [LocalReplay(snow: true)]
     public async Task AcceptingAnSInviteDoesNotClaimAnotherBattle()
@@ -292,12 +357,15 @@ public sealed class BountyGuestRecoveryTests
 
     private sealed class LocalReplayAttribute : FactAttribute
     {
-        public LocalReplayAttribute(bool victory = false, bool snow = false)
+        public LocalReplayAttribute(bool victory = false, bool snow = false, bool abyss = false)
         {
             if (Repository is not { } repo ||
                 new[] { Root + "lobby-1.png", Root + "lobby-2.png", Combat, Pair + "21.png" }.Any(path => !File.Exists(Path.Combine(repo.FullName, path))) ||
                 snow && new[] { Snow + "combat.png", Snow + "chest.png", Snow + "portal.png", Pair + "17.png", Pair + "19.png",
                     "assets/ocr/ppocrv6-small/rec.onnx" }.Any(path => !File.Exists(Path.Combine(repo.FullName, path))) ||
+                abyss && new[] { Abyss + "193312-980.png", Abyss + "193314-972.png", Abyss + "193805-113.png",
+                    Abyss + "193809-129.png", Pair + "17.png", "assets/ocr/ppocrv6-small/rec.onnx" }
+                    .Any(path => !File.Exists(Path.Combine(repo.FullName, path))) ||
                 victory && !File.Exists(Path.Combine(repo.FullName, Victory)) ||
                 !File.Exists(Path.Combine(repo.FullName, "assets/bounty-combat/boss-level-label.png")))
                 Skip = "需要 152 的本地故障帧、战斗帧及正式识别资源。";

@@ -9,7 +9,8 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         new PetPatrol(assets, ocr, reward, materialsLeft);
 
     internal const int DailyLimit = 25;
-    private static readonly Rect HomeCountdown = new(96, 294, 101, 32);
+    // Exclude the moving clock icon, which OCR sometimes reads as a leading digit.
+    private static readonly Rect HomeCountdown = new(110, 298, 72, 21);
     private static readonly Rect PatrolCountdown = new(825, 625, 238, 92);
     private static readonly Rect Title = new(110, 15, 235, 75);
     private static readonly Rect MainAction = new(915, 625, 300, 91);
@@ -18,7 +19,10 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
     private static readonly Rect StartButton = new(995, 610, 255, 80);
     private static readonly Rect RewardPreview = new(239, 595, 108, 109);
     private static readonly Rect FoodStock = new(1214, 25, 39, 32);
-    private const string Countdown = @"(?:[0-9]{1,2}小时(?:[0-9]{1,2}分)?|[0-9]{1,2}分钟?|[0-9]{1,2}秒|[0-9]{1,2}:[0-9]{2}:[0-9]{2})";
+    private const string Countdown = @"(?:(?<h>[0-9]{1,2})小时(?:(?<m>[0-9]{1,2})分钟?)?|" +
+        @"(?<m>[0-9]{1,2})分钟?(?:(?<s>[0-9]{1,2})秒)?|(?<s>[0-9]{1,2})秒|" +
+        @"(?<h>[0-9]{1,2}):(?<m>[0-9]{2}):(?<s>[0-9]{2}))";
+    private const string FullCountdown = "^" + Countdown + "$";
     private readonly GameScreenReader reader = new(assets, freeAttempts: true, petPatrol: true);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
@@ -43,6 +47,7 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
     private long nextAction;
     private bool sentClaim;
     private bool startedPatrol;
+    private bool retriedHomeTimer;
     private PendingPatrol? stockCheck;
     private PendingPatrol? submitted;
 
@@ -139,8 +144,16 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
     {
         if (screen.Is(GameScene.Home))
         {
-            var timer = Label(words, Countdown, HomeCountdown);
-            return (timer is not null || HomeTimer(rgba)) && ConfirmPatrol(timer?.Text);
+            var remaining = Remaining(Label(words, FullCountdown, HomeCountdown)?.Text);
+            if (remaining is null && !HomeTimer(rgba))
+                return false;
+            // A second can tick between OCR submission and the glyph check.
+            if (remaining is null && !retriedHomeTimer)
+            {
+                retriedHomeTimer = true;
+                return false;
+            }
+            return ConfirmPatrol(remaining);
         }
 
         if (Label(words, "通灵兽巡逻", Title) is not { } routeTitle)
@@ -153,9 +166,9 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
                     return sentClaim = true;
                 return false;
             }
-            var timer = Label(words, Countdown, PatrolCountdown);
-            if (timer is not null || PatrolTimer(rgba))
-                return ConfirmPatrol(timer?.Text);
+            var remaining = Remaining(Label(words, Countdown, PatrolCountdown)?.Text);
+            if (remaining is not null || PatrolTimer(rgba))
+                return ConfirmPatrol(remaining);
             var patrol = OcrLabels.Find(words, ".+", MainAction);
             if (materialsLeft < 2 && patrol is [{ Text: "巡逻" } idle] && Fresh(idle))
                 return Finish("通灵兽今日剩余用量不足一轮，05:00 后再检查。");
@@ -248,22 +261,25 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         return true;
     }
 
-    private bool ConfirmPatrol(string? timer)
+    internal static TimeSpan? Remaining(string? timer)
+    {
+        if (timer is null)
+            return null;
+        var match = Regex.Match(timer, FullCountdown);
+        if (!match.Success)
+            return null;
+        int hours = Part("h"), minutes = Part("m"), seconds = Part("s");
+        if (minutes > 59 || seconds > 59)
+            return null;
+        var remaining = new TimeSpan(hours, minutes, seconds);
+        return remaining <= TimeSpan.FromHours(8) ? remaining : null;
+
+        int Part(string name) => int.TryParse(match.Groups[name].Value, out int value) ? value : 0;
+    }
+
+    private bool ConfirmPatrol(TimeSpan? remaining)
     {
         var now = DateTimeOffset.UtcNow;
-        TimeSpan? remaining = null;
-        if (timer is not null)
-        {
-            if (timer.Contains(':') && TimeSpan.TryParse(timer, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
-                remaining = parsed;
-            else
-            {
-                var match = Regex.Match(timer, @"^(?:(\d+)小时)?(?:(\d+)分钟?)?(?:(\d+)秒)?$");
-                if (match.Success)
-                    remaining = TimeSpan.FromSeconds(Part(1) * 3600 + Part(2) * 60 + Part(3));
-                int Part(int group) => int.TryParse(match.Groups[group].Value, out int value) ? value : 0;
-            }
-        }
         if (submitted is { } patrol)
         {
             UsedMaterials = patrol.Cost;

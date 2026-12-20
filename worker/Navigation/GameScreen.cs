@@ -163,10 +163,12 @@ internal enum WorkshopPanel { None, Hub, Challenges, Details, Tasks }
 internal sealed class GameScreenReader : IDisposable
 {
     private const string RegionalRoomFailed = "regional-boss/join-room-failed";
+    private const string RegionalRoomFull = "regional-room-full";
     // Bounds of all the join-feedback template search areas below, including the started tail.
     private static readonly Rect RegionalFeedbackArea = new(420, 220, 445, 116);
     private readonly Dictionary<string, ScreenTemplate> templates = new(StringComparer.Ordinal);
     private readonly ScreenMatcher matcher = new();
+    private readonly BountyBadgeMatcher? reverseBadge;
     internal ScreenMatcher PreparedMatcher => matcher;
     private readonly Mat matches = new();
     private Mat gray => matcher.Gray;
@@ -389,7 +391,13 @@ internal sealed class GameScreenReader : IDisposable
             if (regionalChat)
             {
                 Add("regional-boss/home-chat", new(16, 387, 78, 131), .94, 29);
-                Add(RegionalRoomFailed, new(495, 229, 290, 61), .92, 28);
+                // The toast stretches as it appears. Match the distinctive words inside both scan areas.
+                Add(RegionalRoomFailed, new(495, 229, 290, 61), .88, 40, crop: new(138, 0, 117, 33));
+                // Only the four characters 人数已满. The banner briefly shrinks, then overshoots.
+                foreach (var (name, scale) in new[] { (RegionalRoomFull, 1d),
+                    ("regional-full-small", .96), ("regional-full-large", 1.04) })
+                    Add("warm-snow/multi-join-full", new(495, 229, 145, 61), .81,
+                        alias: name, crop: new(54, 0, 106, 28), scale: scale);
                 regionalFeedbackPrevious = new();
                 regionalFeedbackUpright = new();
                 regionalFeedbackGray = new();
@@ -503,6 +511,7 @@ internal sealed class GameScreenReader : IDisposable
             if (arena)
             {
                 Add("daily-cleanup/duel-arena-menu", new(275, 105, 330, 145), .92, 28);
+                AddFixedExitTemplate("family-war/list-back", new(8, 4, 96, 88), .96);
                 Add("daily-cleanup/arena-previous-coins-title", new(451, 74, 378, 76), .94, 28);
                 Add("daily-cleanup/arena-previous-coins-label", new(571, 406, 144, 67), .94, 28);
             }
@@ -654,6 +663,7 @@ internal sealed class GameScreenReader : IDisposable
             }
             if (bountyBoard)
             {
+                if (reverseBounty) reverseBadge = new(assets);
                 Add("bounty-daily/order-title", new(90, 0, 350, 110), .92, 28);
                 // The channel's floating icon can cover the top half of this title.
                 Add("bounty-daily/order-title", new(95, 42, 291, 50), .92, 28,
@@ -667,6 +677,9 @@ internal sealed class GameScreenReader : IDisposable
                 Add("battle-word", new(680, 220, 180, 75), .85, 28);
                 Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28);
                 Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28, alias: "order-join-success-early", scale: .84);
+                Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28, alias: "order-join-success-large", scale: 1.25);
+                Add("warm-snow/multi-join-full", new(640, 220, 220, 75), .90, 40,
+                    alias: "bounty-room-full", crop: new(54, 0, 106, 28));
                 using var notice = Cv2.ImRead(Path.Combine(assets, "bounty-daily/order-join-started.png"), ImreadModes.Grayscale);
                 double[] scales = [1, .992, .986, .98, .974, .968];
                 Rect words = new(4, 4, notice.Width - 8, 27);
@@ -864,34 +877,101 @@ internal sealed class GameScreenReader : IDisposable
     public BountyBoard? ReadBountyBoard(FrameStamp frame, Mat upright, IBountyRankMatcher rank, bool reverse, bool rgba)
     {
         matcher.Prepare(upright, rgba);
-        if (reverse ? Match("board-title") is null :
-            !BountyMatches("order-title") && !BountyMatches("order-locked-title"))
-            return null;
-        GradeFilter a = Filter(766), s = Filter(876), ss = Filter(978);
-        JoinFeedback feedback = ReadJoinFeedback(gray, default);
-        var board = new BountyBoard(frame, a, s, ss, Match("refresh"), null, feedback);
+        return ReadPreparedBountyBoard(frame, upright, rank, reverse, rgba);
+    }
+
+    private static readonly ScreenPoint[] BoardBadges = [new(90, 185), new(460, 185), new(830, 185),
+        new(90, 361), new(460, 361), new(830, 361)];
+
+    // Only while a verified board is open. On interruption or a page change
+    // the caller reads the same frame again through its normal navigation.
+    internal unsafe BountyBoard? ReadLiveBountyBoard(FrameStamp frame, ReadOnlySpan<byte> pixels,
+        IBountyRankMatcher rank, bool reverse, bool checkRefreshOnCard)
+    {
+        if (PresetConfirmation.TeamInviteButtonsVisible(pixels)) return null;
+        fixed (byte* source = pixels)
+        {
+            using var capture = Mat.FromPixelData(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, (nint)source);
+            if (!reverse && (BountyOwnedOrderPage.IsList(capture, bottomUp: true) ||
+                BountyRosterPage.Read(frame, capture, bottomUp: true) is not null)) return null;
+            var first = BoardBadges[0];
+            // A strong badge match can avoid conversion of unrelated pixels and the
+            // reverse board's six-card scan. Verify the same title, filters, toast area
+            // and join strip on this frame. Any ambiguity uses the normal search.
+            if (!checkRefreshOnCard && (rank as BountyBadgeMatcher ?? reverseBadge)?.AlignedSFromCapture(capture, first) == true)
+            {
+                PrepareTop(808, 348);
+                if (!MayHaveBoardNotice(gray) && HasBoardTitle(reverse))
+                {
+                    var board = ReadBoardFilters(frame, capture, rgba: true, bottomUp: true);
+                    if (board.ShowsOnlyS(reverse) &&
+                        Match(reverse ? "join" : "bounty-daily/join-daily", JoinStrip(first, reverse)) is { } join)
+                        return board with { JoinS = join };
+                }
+            }
+            // The lower row of cards ends at y=550. Color checks above use the full capture.
+            PrepareTop(FrameLoop.Width, 550);
+            return ReadPreparedBountyBoard(frame, capture, rank, reverse, rgba: true, bottomUp: true,
+                checkRefreshOnCard: checkRefreshOnCard);
+
+            void PrepareTop(int width, int height)
+            {
+                using var top = new Mat(capture, new Rect(0, capture.Rows - height, width, height));
+                matcher.Prepare(top, bottomUp: true);
+            }
+        }
+    }
+
+    internal BountyBoard? ReadPreparedBountyBoard(FrameStamp frame, Mat colors, IBountyRankMatcher rank,
+        bool reverse, bool rgba, bool bottomUp = false, bool checkRefreshOnCard = true)
+    {
+        if (!HasBoardTitle(reverse)) return null;
+        var board = ReadBoardFilters(frame, colors, rgba, bottomUp);
+        JoinFeedback feedback = JoinFeedback.None;
+        if (MayHaveBoardNotice(gray))
+        {
+            feedback = ReadJoinFeedback(gray, default);
+            if (feedback == JoinFeedback.None && (Match("bounty-room-full") is not null || HasRegionalNotice(gray, default)))
+                feedback = JoinFeedback.Unavailable;
+        }
+        board = board with { Feedback = feedback };
         if (feedback != JoinFeedback.None || !board.ShowsOnlyS(reverse))
-            return board;
-        ReadOnlySpan<ScreenPoint> badges = [new(90, 185), new(460, 185), new(830, 185),
-            new(90, 361), new(460, 361), new(830, 361)];
-        ReadOnlySpan<float> errors = rank.Errors(frame, gray, badges);
+            return board with { Refresh = Match("refresh") };
+        var badges = BoardBadges;
+        var local = rank as BountyBadgeMatcher;
+        ReadOnlySpan<float> errors = local is null ? rank.Errors(frame, gray, badges) : default;
         for (int i = 0; i < badges.Length; i++)
         {
-            if (errors[i] >= .012)
-                continue;
             var badge = badges[i];
+            float error = local is null ? errors[i] : local.ErrorAt(gray, badge, i);
+            if (!(error < .012f)) continue;
             Rect card = new(badge.X + 5, badge.Y + 13, 360, 176);
-            ScreenPoint? join = reverse ? Match("join", card) : Match("bounty-daily/join-daily", card) ?? Match("join", card);
+            // Search the sliding button's strip first. Older card variants
+            // and clipped lower rows still use the full verified card.
+            Rect button = JoinStrip(badge, reverse);
+            ScreenPoint? join = reverse ? Match("join", button) ?? Match("join", card) :
+                Match("bounty-daily/join-daily", button) ?? Match("bounty-daily/join-daily", card) ?? Match("join", card);
             if (reverse && join is null && Match("join-bottom", card) is { } bottom)
                 join = bottom with { Y = bottom.Y - 16 };
             if (join is not null)
-                return board with { JoinS = join };
+                return board with { JoinS = join, Refresh = checkRefreshOnCard ? Match("refresh") : null };
         }
-        return board;
+        return board with { Refresh = Match("refresh") };
+    }
+
+    private static Rect JoinStrip(ScreenPoint badge, bool reverse) => reverse ?
+        new(badge.X + 254, badge.Y + 82, 94, 80) : new(badge.X + 273, badge.Y + 102, 58, 40);
+
+    private bool HasBoardTitle(bool reverse) => reverse ? Match("board-title") is not null :
+        BountyMatches("order-title") || BountyMatches("order-locked-title");
+
+    private static BountyBoard ReadBoardFilters(FrameStamp frame, Mat colors, bool rgba, bool bottomUp)
+    {
+        return new(frame, Filter(766), Filter(876), Filter(978), null, null, JoinFeedback.None);
 
         GradeFilter Filter(int x)
         {
-            using var box = new Mat(upright, new Rect(x - 3, 168, 7, 7));
+            using var box = new Mat(colors, new Rect(x - 3, bottomUp ? colors.Rows - 175 : 168, 7, 7));
             var color = Cv2.Mean(box);
             double r = rgba ? color.Val0 : color.Val2, g = color.Val1, b = rgba ? color.Val2 : color.Val0;
             if (r is >= 45 and <= 135 && g <= 90 && b <= 50 && r >= g + 25)
@@ -900,6 +980,22 @@ internal sealed class GameScreenReader : IDisposable
                 return GradeFilter.Off;
             return GradeFilter.Unconfirmed;
         }
+    }
+
+    // All join notices have a dark background behind their centered text.
+    // On the usual unobstructed parchment, skip the multi-scale toast searches.
+    private static unsafe bool MayHaveBoardNotice(Mat gray)
+    {
+        byte* first = (byte*)gray.Data;
+        long stride = gray.Step();
+        for (int y = 220; y < 336; y += 3)
+        {
+            byte* row = first + y * stride;
+            int dark = 0;
+            for (int x = 535; x < 805; x += 4)
+                if (row[x] < 135 && ++dark >= 6) return true;
+        }
+        return false;
     }
 
     internal JoinFeedback ReadRegionalJoinFeedback(Mat capture, bool includeBountyFeedback = true, bool bottomUp = false)
@@ -921,11 +1017,41 @@ internal sealed class GameScreenReader : IDisposable
         else Cv2.CvtColor(crop, localGray, ColorConversionCodes.RGBA2GRAY);
         Point origin = search.Location;
         JoinFeedback feedback = HasJoinFeedback(RegionalRoomFailed, localGray, origin) ? JoinFeedback.RoomFailed :
+            HasJoinFeedback(RegionalRoomFull, localGray, origin) ? JoinFeedback.RoomFull :
             includeBountyFeedback ? ReadJoinFeedback(localGray, origin) : JoinFeedback.None;
+        if (feedback == JoinFeedback.None && HasRegionalNotice(localGray, origin))
+            feedback = HasJoinFeedback("regional-full-small", localGray, origin) ||
+                HasJoinFeedback("regional-full-large", localGray, origin)
+                ? JoinFeedback.RoomFull : JoinFeedback.Unavailable;
         crop.CopyTo(previous);
         regionalFeedbackBottomUp = bottomUp;
         regionalFeedbackIncludesBounty = includeBountyFeedback;
         return regionalFeedbackResult = feedback;
+    }
+
+    private static unsafe bool HasRegionalNotice(Mat gray, Point origin)
+    {
+        // A centered toast has two dark margins spanning the chat and bright text between them.
+        // Ignore the very small, unreadable first/last animation frames.
+        byte* start = (byte*)gray.Data + 500 - origin.X;
+        long stride = gray.Step();
+        for (int y = 231; y <= 251; y += 2)
+        {
+            byte* top = start + (y - origin.Y) * stride;
+            byte* bottom = top + 36 * stride;
+            int dark = 0;
+            for (int x = 0; x < 280; x += 5)
+                if (top[x] < 100 && bottom[x] < 100) dark++;
+            if (dark < 50) continue;
+            int text = 0;
+            for (int dy = 5; dy < 34; dy += 3)
+            {
+                byte* row = top + dy * stride;
+                for (int x = 60; x < 220; x += 3)
+                    if (row[x] > 155 && ++text >= 30) return true;
+            }
+        }
+        return false;
     }
 
     private static unsafe bool SameFeedbackPixels(Mat capture, Rect area, Mat previous)
@@ -943,7 +1069,8 @@ internal sealed class GameScreenReader : IDisposable
     private JoinFeedback ReadJoinFeedback(Mat source, Point origin)
     {
         if (HasJoinFeedback("bounty-daily/order-join-success", source, origin) ||
-            HasJoinFeedback("order-join-success-early", source, origin))
+            HasJoinFeedback("order-join-success-early", source, origin) ||
+            HasJoinFeedback("order-join-success-large", source, origin))
             return JoinFeedback.Joined;
         if (HasJoinFeedback("join-disbanded", source, origin) || HasJoinFeedback("join-closed", source, origin) ||
             HasJoinFeedback("battle-word", source, origin) || HasJoinFeedback("order-join-started-tail", source, origin))
@@ -1639,6 +1766,8 @@ internal sealed class GameScreenReader : IDisposable
     internal GameScreen? ReadTeamRoomFooter(FrameStamp frame) =>
         Match("prepared") is not null ? new(frame, GameScene.TeamRoom) :
         Match("ready") is { } ready ? new(frame, GameScene.TeamRoom, Ready: ready) : null;
+    internal GameScreen? ReadVerifiedSRoom(FrameStamp frame) =>
+        BountyMatches("room-grade-S") && BountyMatches("room-footer") ? ReadTeamRoomFooter(frame) : null;
     public bool IsReverseSettlement() => Match("result-boss") is not null;
     internal bool ReserveHayabusaWeapons { get; set; }
     internal bool RetryUnspentHayabusaWeapons { set { if (guidance is not null) guidance.RetryUnspentWeapons = value; } }
@@ -1686,8 +1815,13 @@ internal sealed class GameScreenReader : IDisposable
 
     public GameScreen ReadDailyBounty(FrameStamp frame, Mat upright)
     {
-        if (PresetSwitch.IsVisible(upright, rgba: true)) return new(frame, GameScene.DefaultPreset);
         PrepareUprightGray(upright);
+        return ReadPreparedDailyBounty(frame, upright);
+    }
+
+    internal GameScreen ReadPreparedDailyBounty(FrameStamp frame, Mat upright)
+    {
+        if (PresetSwitch.IsVisible(upright, rgba: true)) return new(frame, GameScene.DefaultPreset);
         if (ReadBountyDefeat(frame) is { } defeat) return defeat;
         if (ReadReward(frame) is { } reward) return reward;
         var page = ReadBountyPage(GameScene.Unknown);
@@ -1863,6 +1997,7 @@ internal sealed class GameScreenReader : IDisposable
         foreach (var template in templates.Values)
             template.Dispose();
         matcher.Dispose();
+        reverseBadge?.Dispose();
         regionalFeedbackPrevious?.Dispose();
         regionalFeedbackUpright?.Dispose();
         regionalFeedbackGray?.Dispose();

@@ -20,6 +20,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
 
     private static readonly Rect RoomGrade = new(270, 0, 105, 90);
     private static readonly Rect GradeButton = new(680, 625, 112, 90);
+    private static readonly Rect QuickJoinButton = new(1010, 630, 220, 75);
     private static readonly Rect Footer = new(940, 620, 340, 95);
     private static readonly Rect OrderCounter = new(351, 156, 27, 31);
     private static readonly int[] GradeRows = [246, 306, 365, 423];
@@ -27,13 +28,12 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         bountyBoard: true, dailyBounty: true);
     private readonly BountyBattleReader battleReader = new(assets, readGroundCoins: true);
     private readonly BountyBattle combat = new(assets: assets);
-    private readonly RegionRecruitment recruitment = new(teamChannel: !ownedOrdersOnly);
+    private readonly RegionRecruitment recruitment = new(teamChannel: true);
     private readonly BountyRewardQuotas rewards = rewardQuotas ?? new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
     private readonly Mat evidence = new();
-    private readonly Mat counterEvidence = new();
     private readonly Mat counterZoom = new();
     private readonly Mat counterInput = new();
     private readonly Mat pendingHsv = new();
@@ -56,16 +56,15 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     private long generation;
     private long lastKnown;
     private long? battleLostSince;
+    private BountyCaptainDeparture? captainDeparture;
     private long? invitationAcceptedAt;
     private Task<bool>? settlementPress;
     private long nextAction;
     private readonly TeamRoomWait roomWait = new();
     private bool guestHeaderRead;
     private long joinedAt;
-    private long refreshedAt;
-    private ScreenPoint? orderJoinPoint;
-    private long orderJoinSeenAt, orderJoinFrameAfter;
-    private bool orderJoinAccepted;
+    private readonly TeamBoardJoin orderJoin = new(joinInterval);
+    private bool publicRoomPrepared;
     private readonly Mat hallTitles = new(), lastHallTitles = new(), titlesBeforeSwipe = new();
     private long hallStableSince;
     private bool lookingLater = true, sawEarlierEnd, sawLaterEnd, afterHallSwipe;
@@ -90,14 +89,14 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     private bool ownsRoom;
     private bool sawBattle;
     private bool done;
-    private int unavailableDailyJoins;
+    private int quickJoinMisses;
+    private Task<bool>? quickJoinPress;
     private bool checkedOrderCount;
-    private bool refreshOrderAfterMiss;
     private int lastReportedOrderCount = -1;
     private bool recheckAfterDefeat;
     private BountyRosterPage? panel;
-    private bool recruiting, quickJoin, ownedRegionFallback;
-    private long openedAt, quickJoinAt, finalRoomCheck;
+    private bool recruiting, leftDailyRoom, ownedTeamFallback;
+    private long openedAt, finalRoomCheck;
     private long? ownedRostersScannedAt;
     private long? lastInvitePressedAt;
     private bool yieldForOrders, offeredOrdersTurn, returning, socialOnly, passiveWaiting, offerBreak;
@@ -135,8 +134,12 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     private bool CanPostRecruitment => ownsRoom && confirmedRoom && recruiting && activeInvite && !Paired &&
         (ownedOrdersOnly || !Order && quotaKnown && !socialOnly && !RewardQuotaExhausted);
     public Task Completion => completion.Task;
+    private bool PublicOrderGuest => Order && !ownedOrdersOnly && !invitedMatch && !qualifiedInvitation &&
+        !ownsRoom && !socialOnly && joinedAt != 0 && !done && !returning && !sawBattle;
     public CaptureContext CaptureMode => screen.Is(GameScene.Battle) ? CaptureContext.Combat :
-        (ownedOrdersOnly ? recruitment.Active : Order && !socialOnly && screen.Is(GameScene.BountyOrders))
+        (ownedOrdersOnly ? recruitment.Active : Order && !socialOnly && screen.Is(GameScene.BountyOrders) ||
+            PublicOrderGuest && !publicRoomPrepared && screen.Scene is GameScene.TeamRoom or GameScene.Unknown &&
+            Qpc.Now - joinedAt < Qpc.Milliseconds(8500))
             ? CaptureContext.Responsive : CaptureContext.Work;
     public int CaptureRate => CaptureMode == CaptureContext.Work ? FrameLoop.MenuRate : FrameLoop.FullRate;
     internal GameScene Scene => screen.Scene;
@@ -147,6 +150,17 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
 
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
+        board = null;
+        if (screen.Is(GameScene.BountyOrders) && stamp.Generation == generation && Order && !ownedOrdersOnly &&
+            checkedOrderCount && checkedTasks && !socialOnly && !done && !returning && rank is not null &&
+            reader.ReadLiveBountyBoard(stamp, pixels, rank, reverse: false, orderJoin.CheckRefreshOnCard) is { } live)
+        {
+            screen = new(stamp, GameScene.BountyOrders);
+            board = live;
+            declineInvitation = null;
+            panel = null;
+            return;
+        }
         GameScreenReader.CopyUpright(pixels, rgba);
         var gray = reader.PrepareUprightGray(rgba);
         panel = BountyRosterPage.Read(stamp, rgba);
@@ -177,7 +191,8 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                 return;
             }
         }
-        screen = panel?.Screen ?? reader.ReadDailyBounty(stamp, rgba);
+        screen = panel?.Screen ?? (PublicOrderGuest ? reader.ReadVerifiedSRoom(stamp) : null)
+            ?? reader.ReadPreparedDailyBounty(stamp, rgba);
         if (screen.Is(GameScene.BountyOrders) && BountyOwnedOrderPage.IsList(rgba))
             screen = screen with { Scene = GameScene.BountyOwnedOrders };
         animatedTaskPanel = false;
@@ -193,7 +208,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             }
         }
         board = Order && screen.Is(GameScene.BountyOrders) && rank is not null && declineInvitation is null
-            ? reader.ReadBountyBoard(stamp, rgba, rank, reverse: false, rgba: true) : null;
+            ? reader.ReadPreparedBountyBoard(stamp, rgba, rank, reverse: false, rgba: true) : null;
         if (screen.Scene is GameScene.Unknown or GameScene.Battle)
         {
             if (!battleRead) battle = battleReader.Read(stamp, rgba, gray);
@@ -237,7 +252,8 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         if (!invitations.WaitingForPress) altInvitePending = false;
         if (stamp.Generation != generation)
         {
-            ResetOrderJoin();
+            orderJoin.Reset();
+            if (screen.Is(GameScene.BountyOrders)) checkedOrderCount = false;
             if (generation == 0 && invitedMatch)
             {
                 joinedAt = now;
@@ -298,6 +314,8 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         if (screen.Scene != previous)
         {
             guestHeaderRead = false;
+            if (screen.Scene is not (GameScene.Unknown or GameScene.TeamRoom))
+                captainDeparture = null;
             if (screen.Is(GameScene.BountyDefeat))
                 status?.Invoke("本次悬赏挑战失败，返回后复查剩余次数和组队奖励。");
             if (previous == GameScene.TeamRoom && screen.Scene is GameScene.Battle or GameScene.Settlement)
@@ -311,8 +329,11 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             }
             if (previous == GameScene.BountyOrders)
             {
+                if (PublicOrderGuest && !orderJoin.JoinPressed) joinedAt = 0;
+                // The public quota changes on settlement, not on a list refresh.
+                // Clear it on departure instead of re-reading through animated highlights.
                 checkedOrderCount = false;
-                ResetOrderJoin();
+                orderJoin.Reset();
             }
             if (screen.Is(GameScene.BountyOrders) && !sawBattle && (confirmedRoom || roomWait.Entered))
                 ClearRoom();
@@ -341,6 +362,13 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         combat.Update(new(stamp, BountyTerrain.Unconfirmed, null), touch);
         if (now < nextAction)
             return;
+        if (confirmedRoom && ownsRoom && !sawBattle && captainDeparture is { } launch && launch.Loading(screen.Scene))
+        {
+            // Loading cards and black frames are not interactive. Anchor the deadline
+            // to departure, independently of scene generation and OCR progress.
+            if (launch.Expired(now)) Fail("悬赏出发后 90 秒仍未确认开战。");
+            return;
+        }
         bool teamRoom = screen.Is(GameScene.TeamRoom);
         if (now - lastKnown > Qpc.Milliseconds(teamRoom ? 75_000 : 40_000))
         {
@@ -365,12 +393,19 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             roomWait.Enter(now);
             if (HandoffGuest() is GuestRoomHandoff.ReadyRequested or GuestRoomHandoff.WaitingForCaptain) return;
         }
-        Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
-        if (checkedOrderCount && screen.Is(GameScene.BountyOrders) &&
-            !OcrLabels.SameGlyphs(counterEvidence, bgra, OrderCounter, 5, dark: true))
-            checkedOrderCount = false;
-        bool recruitInDrawer = CanPostRecruitment && (!ownedOrdersOnly || ownedRegionFallback && panel is not null &&
-            RoomRecruitmentOrder.MayPostOwnedOrder(triedTabs, BountyTeamRoomPage.HasReadyGuest(rgba, rosterOpen: true),
+        if (PublicOrderGuest && teamRoom && panel is null && decline is null && !roomWait.Expired(now) &&
+            screen.Ready is not null && reader.BountyMatches("room-grade-S"))
+        {
+            confirmedRoom = true;
+            roomWait.Enter(now);
+            if (HandoffGuest() == GuestRoomHandoff.ReadyRequested) return;
+        }
+        if (PublicOrderGuest && teamRoom && screen.Ready is null && reader.Match("prepared") is not null &&
+            reader.BountyMatches("room-grade-S"))
+            publicRoomPrepared = true;
+        if (board is null || !checkedOrderCount) Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
+        bool recruitInDrawer = CanPostRecruitment && (!ownedOrdersOnly || ownedTeamFallback && panel is not null &&
+            RoomRecruitmentOrder.MayPostOwnedOrder(triedTabs, BountyTeamRoomPage.HasReadyOrderParty(rgba, rosterOpen: true),
                 !BountyRosterPage.RoomLooksFull(rgba)));
         if (decline is null && ActWithoutOcr())
             return;
@@ -498,7 +533,9 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                 var nextSource = RoomRecruitmentOrder.NextSource(RecruitGoals, triedTabs);
                 bool expired = RoomWaitExpired() && !FinishingActiveScan();
                 bool full = BountyRosterPage.RoomLooksFull(rgba);
-                bool guestReady = !SearchingAlt && !reviewedReadyGuest && BountyTeamRoomPage.HasReadyGuest(rgba, rosterOpen: true);
+                bool guestReady = !SearchingAlt && !reviewedReadyGuest && (ownedOrdersOnly
+                    ? BountyTeamRoomPage.HasReadyOrderParty(rgba, rosterOpen: true)
+                    : BountyTeamRoomPage.HasReadyGuest(rgba, rosterOpen: true));
                 if (recruitInDrawer && !expired && !full && !guestReady)
                 {
                     if (recruitment.Active)
@@ -524,7 +561,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         if (ownedOrdersOnly && recruitment.Active) recruitment.Reset();
                         reviewedReadyGuest |= guestReady;
                         if (expired || full) ReportVisitedTabs(full ? "房间已满" : "组队等待时间已到");
-                        recruiting = ownedRegionFallback = false;
+                        recruiting = ownedTeamFallback = false;
                         scanningTab = null;
                         rosterScan.ResetCursor();
                     }
@@ -547,7 +584,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             {
                 // A sent invitation can collapse the drawer. Keep the per-room identities and completed tabs.
                 if (ownedOrdersOnly && recruitment.Active) recruitment.Reset();
-                recruiting = ownedRegionFallback = false;
+                recruiting = ownedTeamFallback = false;
                 scanningTab = null;
                 rosterScan.ResetCursor();
             }
@@ -615,8 +652,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                     if (Tap(new(810, 525)))
                     {
                         ClearRoom();
-                        quickJoin = !Paired && !recheckAfterDefeat;
-                        quickJoinAt = 0;
+                        leftDailyRoom = !Order && !Paired && !recheckAfterDefeat;
                         return true;
                     }
                     return false;
@@ -653,7 +689,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                     return Tap(new(330, 670));
                 case GameScene.BountyOrders when !checkedTasks && !ownedOrdersOnly:
                     return Tap(new(65, 50));
-                case GameScene.BountyOrders when reader.BountyMatches("order-locked"):
+                case GameScene.BountyOrders when !checkedOrderCount && reader.BountyMatches("order-locked"):
                     quotaExhausted?.Invoke();
                     deferred = "S级召令悬赏须通过等级测试后开启。";
                     return ReturnHome();
@@ -674,45 +710,16 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                             SetAction(700);
                         return true;
                     }
-                    if (teams.Feedback == JoinFeedback.Unavailable)
-                    {
-                        joinedAt = 0;
-                        ResetOrderJoin();
-                        refreshOrderAfterMiss = true;
-                    }
-                    else if (orderJoinPoint is { } target)
-                    {
-                        orderJoinAccepted |= teams.Feedback == JoinFeedback.Joined;
-                        if (orderJoinAccepted) return true;
-                        if (teams.JoinS == target)
-                        {
-                            // A queued frame taken before the previous touch released cannot reconfirm the button.
-                            if (stamp.CapturedAt < orderJoinFrameAfter) return true;
-                            orderJoinSeenAt = now;
-                        }
-                        else if (now - orderJoinSeenAt < Qpc.Milliseconds(500))
-                            return true; // Wait out a short obstruction without clicking an unconfirmed card.
-                        else
-                        {
-                            joinedAt = 0;
-                            ResetOrderJoin();
-                            refreshOrderAfterMiss = true;
-                        }
-                    }
-                    if (!refreshOrderAfterMiss && teams.JoinSRoom(touch, reverse: false))
+                    var action = orderJoin.Update(screen, touch, now, teams.JoinS, teams.Refresh, teams.Feedback);
+                    if (action == BoardAction.Join)
                     {
                         if (joinedAt == 0) joinedAt = now;
-                        orderJoinPoint = teams.JoinS;
-                        orderJoinSeenAt = now;
-                        orderJoinFrameAfter = now + Qpc.Milliseconds(30); // 15 ms dispatch window + 15 ms press.
-                        SetAction(joinInterval);
-                        return true;
+                        lastKnown = now;
                     }
-                    if (now - refreshedAt >= Qpc.Milliseconds(500) && teams.RefreshTeams(touch))
+                    else if (!orderJoin.Joining)
                     {
-                        refreshedAt = now;
-                        refreshOrderAfterMiss = false;
-                        SetAction(180);
+                        joinedAt = 0;
+                        if (action == BoardAction.Refresh) lastKnown = now;
                     }
                     return true;
             }
@@ -868,11 +875,25 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         return WaitForSocial("当前未找到可推进组队任务的队员");
                     if (socialOnly && !activeInvite)
                         return WaitForSocial("每日悬赏奖励次数已用完");
-                    if (socialOnly && quickJoin)
+                    if (socialOnly && leftDailyRoom)
                     {
-                        quickJoin = false;
+                        leftDailyRoom = false;
                         offerBreak = true;
                         return true;
+                    }
+                    if (quickJoinPress is { } press)
+                    {
+                        if (!press.IsCompleted) return true;
+                        if (press.IsCompletedSuccessfully && press.Result)
+                        {
+                            if (now - joinedAt >= Qpc.Milliseconds(5000) ||
+                                Find("加入失败.{0,3}队伍已经开始战斗|加入队伍失败|当前暂未找到队伍", new(390, 220, 510, 120)) is not null)
+                                WaitForTeams();
+                            return true;
+                        }
+                        // An expired touch never reached the game. Recheck the button without counting a miss.
+                        quickJoinPress = null;
+                        joinedAt = 0;
                     }
                     if (joinedAt != 0)
                     {
@@ -880,35 +901,15 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         joinedAt = 0;
                         ownsRoom = false;
                     }
-                    if (!Paired)
+                    if (!Paired && count > 0 && quickJoinMisses < 2)
                     {
-                        if (Find("加入失败.{0,3}队伍已经开始战斗|加入队伍失败|当前暂未找到队伍", new(390, 220, 510, 120)) is not null &&
-                            unavailableDailyJoins < 2)
-                        {
-                            unavailableDailyJoins++;
-                            quickJoin = false;
-                            quickJoinAt = joinedAt = 0;
-                            SetAction(650);
-                            return true;
-                        }
-                        if (count > 0 && unavailableDailyJoins < 2 && GradeJoin() is { } join && Tap(join))
-                        {
-                            joinedAt = now;
-                            return true;
-                        }
-                        if (quickJoin)
-                        {
-                            if (quickJoinAt == 0 && Find("[快捷筷袂][捷速]加入", Footer) is { } quick && Tap(quick.Center))
-                                quickJoinAt = joinedAt = now;
-                            else if (quickJoinAt != 0 && now - quickJoinAt >= Qpc.Milliseconds(5000))
-                                WaitForTeams();
-                            return true;
-                        }
-                        if (count > 0 && refreshedAt == 0 && screen.Refresh is { } refresh && Tap(refresh))
-                        {
-                            refreshedAt = now;
-                            return true;
-                        }
+                        if (Find("[快捷筷袂][捷速]加入", QuickJoinButton) is null) return false;
+                        var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        if (!AfterTap(screen.TapAt(new(1120, 670), touch, holdMs: 70, pressed: receipt))) return false;
+                        quickJoinPress = receipt.Task;
+                        joinedAt = now;
+                        offerBreak = false;
+                        return true;
                     }
                     if (Tap(new(875, 670)))
                     {
@@ -938,7 +939,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         return true;
                     }
                     confirmedRoom |= actual == grade || joinedAt != 0 && !invitedMatch && !qualifiedInvitation;
-                    if (actual == grade) unavailableDailyJoins = 0;
                     if ((invitedMatch || qualifiedInvitation) && !reportedGuestRoom)
                     {
                         if (actual != grade) return false;
@@ -951,27 +951,27 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         HandoffGuest();
                         return true;
                     }
-                    bool minimum = reader.BountyMatches("minimum-players") || Find("至少需要二人", Footer) is not null;
+                    bool minimum = reader.BountyMatches("minimum-players") || Find("至少需要[二三23]人", Footer) is not null;
                     bool qualified = UseNamedAlt
                         ? altInvited && invitations.HasInvitedTeammate(words, evidence, bgra,
                             slot => BountyTeamRoomPage.IsGuestReady(rgba, slot))
                         : !socialOnly || !ownsRoom || invitations.HasInvitedTeammate(words, evidence, bgra);
-                    if (!BountyTeamRoomPage.HasReadyGuest(rgba)) reviewedReadyGuest = false;
-                    if (ownsRoom && confirmedRoom && qualified && !minimum && !SearchingAlt &&
-                        BountyTeamRoomPage.FindCaptainDeparture(rgba) is { } departure)
-                    {
-                        if (Tap(departure)) return true;
-                        return false;
-                    }
+                    bool readyParty = ownedOrdersOnly ? BountyTeamRoomPage.HasReadyOrderParty(rgba) :
+                        BountyTeamRoomPage.HasReadyGuest(rgba);
+                    if (!readyParty) reviewedReadyGuest = false;
                     bool waitingForReady = ownedOrdersOnly && Find("队[员友](?:尚未|还未|未)准备|队[员友]未就绪", Footer) is not null;
-                    if (ownedOrdersOnly && !minimum && !waitingForReady && qualified && !SearchingAlt &&
-                        Find("开始(?:战斗|挑战)?|出发", Footer) is { } ownedStart && Tap(ownedStart.Center))
-                        return true;
-                    bool postToRegion = ownedOrdersOnly && (minimum || waitingForReady) && !Paired && recruitment.Available(now) &&
+                    bool captainCanStart = ownsRoom && confirmedRoom && qualified && !minimum && !waitingForReady &&
+                        !SearchingAlt && readyParty;
+                    if (captainCanStart && BountyTeamRoomPage.FindCaptainDeparture(rgba, ownedOrdersOnly) is { } departure)
+                        return StartCaptain(departure);
+                    if (ownedOrdersOnly && captainCanStart &&
+                        Find("开始(?:战斗|挑战)?|出发", Footer) is { } ownedStart)
+                        return StartCaptain(ownedStart.Center);
+                    bool postToTeam = ownedOrdersOnly && (minimum || waitingForReady) && !Paired && recruitment.Available(now) &&
                         (lastInvitePressedAt is not { } lastPress || now - lastPress >= Qpc.Milliseconds(3000)) &&
-                        RoomRecruitmentOrder.MayPostOwnedOrder(triedTabs, BountyTeamRoomPage.HasReadyGuest(rgba), hasVacancy: true);
+                        RoomRecruitmentOrder.MayPostOwnedOrder(triedTabs, readyParty, hasVacancy: true);
                     if (ownsRoom && confirmedRoom && activeInvite &&
-                        (postToRegion || !altInvited && (RecruitGoals & ~triedTabs) != 0) &&
+                        (postToTeam || !altInvited && (RecruitGoals & ~triedTabs) != 0) &&
                         (!RoomWaitExpired() || FinishingActiveScan()))
                     {
                         if (BountyRosterPage.FindRoomInviteButton(reader) is { } slot)
@@ -979,7 +979,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                             if (!recruiting && Tap(slot))
                             {
                                 recruiting = true;
-                                ownedRegionFallback = postToRegion;
+                                ownedTeamFallback = postToTeam;
                                 openedAt = now;
                             }
                             return true;
@@ -987,8 +987,8 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                     }
                     if (!ownedOrdersOnly && !minimum && qualified && (!ownsRoom || !SearchingAlt))
                     {
-                        if (Find("开始(?:战斗|挑战)?|出发", Footer) is { } start && Tap(start.Center))
-                            return true;
+                        if (Find("开始(?:战斗|挑战)?|出发", Footer) is { } start)
+                            return ownsRoom && confirmedRoom ? StartCaptain(start.Center) : Tap(start.Center);
                     }
                     if (!ownsRoom && confirmedRoom)
                         return HandoffGuest() is GuestRoomHandoff.ReadyRequested or GuestRoomHandoff.ExitRequested;
@@ -1050,24 +1050,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                         return hit;
                 return null;
             }
-
-            ScreenPoint? GradeJoin()
-            {
-                foreach (int top in new[] { 185, 361 })
-                    foreach (int left in new[] { 95, 465, 835 })
-                    {
-                        Rect badge = new(left - 5, top, 110, 75);
-                        bool trusted = Find($"{grade}级", badge) is not null ||
-                            grade == 'A' && reader.BountyMatches("rank-A", badge);
-                        if (!trusted)
-                            continue;
-                        Rect card = new(left, top + 13, 360, 176);
-                        if ((reader.Match("bounty-daily/join-daily", card) ?? reader.Match("join", card)) is { } join)
-                            return join;
-                    }
-                return null;
-            }
-
         }
 
         bool CloseOwnedList()
@@ -1105,7 +1087,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                 return WaitForSocial("S级奖励次数已用完");
             }
             checkedOrderCount = true;
-            bgra.CopyTo(counterEvidence);
             OfferBreakAfterDefeat();
             return true;
         }
@@ -1183,18 +1164,19 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
 
         void WaitForTeams()
         {
-            if (!offerBreak) status?.Invoke($"当前没有可加入的{grade}级队伍，稍后复查队伍列表，其他任务可继续。");
+            quickJoinMisses++;
+            if (!offerBreak) status?.Invoke($"未能快捷加入{grade}级队伍，稍后重试，其他任务可继续。");
             offerBreak = true;
-            quickJoin = false;
-            quickJoinAt = joinedAt = refreshedAt = 0;
+            quickJoinPress = null;
+            joinedAt = 0;
             SetAction(3000);
         }
 
         bool RoomWaitExpired() => confirmedRoom && roomWait.Expired(now, shortCaptainWait: ownsRoom) &&
-            !(ownedOrdersOnly && CanUseOwnedRegionFallback() && ownedRostersScannedAt is { } scanned &&
+            !(ownedOrdersOnly && CanUseOwnedTeamFallback() && ownedRostersScannedAt is { } scanned &&
                 now - scanned < Qpc.Milliseconds(10_000));
 
-        bool CanUseOwnedRegionFallback() => activeInvite && !Paired && !recruitment.Finished;
+        bool CanUseOwnedTeamFallback() => activeInvite && !Paired && !recruitment.Finished;
 
         void CompleteRoster(BountyRecruitTab tab)
         {
@@ -1207,7 +1189,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         {
             invitationAcceptedAt = null;
             confirmedRoom = true;
-            unavailableDailyJoins = 0;
             if (reportedGuestRoom) return;
             reportedGuestRoom = true;
             status?.Invoke($"已进入受邀的{grade}级悬赏队伍，等待队长开战。");
@@ -1267,7 +1248,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             int count = invitations.CountFrom(tab);
             if (reportedInvites.TryGetValue(tab, out int reported) && reported == count) return;
             reportedInvites[tab] = count;
-            status?.Invoke($"{reason}，本轮已邀请{count}名在线{GoalTitle(BountyRosterPage.SourceOf(tab))}。");
+            status?.Invoke($"{reason}，本轮已尝试邀请{count}名在线{GoalTitle(BountyRosterPage.SourceOf(tab))}。");
         }
 
         void ReportVisitedTabs(string reason)
@@ -1293,6 +1274,15 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             status?.Invoke($"{grade}级悬赏奖励次数已用完，好友组队{friend}，家族组队{family}{recruitment}。");
         }
 
+        bool StartCaptain(ScreenPoint point)
+        {
+            if (captainDeparture is { } previousLaunch && !previousLaunch.MayRetry(now)) return true;
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!AfterTap(screen.TapAt(point, touch, holdMs: 70, pressed: receipt))) return false;
+            captainDeparture = new(now, receipt.Task);
+            return true;
+        }
+
         bool ConfirmRoundAt(ScreenPoint point)
         {
             if (!invitedMatch)
@@ -1314,8 +1304,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             if (socialOnly && !invitedMatch) lastRoundGoals = goals;
             ClearRoom();
             done = invitedMatch;
-            quickJoin = false;
-            quickJoinAt = refreshedAt = 0;
             checkedOrderCount = checkedTasks = false;
             openedOwnList = selectingOwnCard = ownedRoomTimedOut = false;
         }
@@ -1326,11 +1314,16 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             confirmedRoom = ownsRoom = sawBattle = qualifiedInvitation = reportedGuestRoom = false;
             invitationAcceptedAt = null;
             battleLostSince = null;
+            captainDeparture = null;
             roomWait.Reset();
             guestHeaderRead = false;
+            leftDailyRoom = false;
+            quickJoinPress = null;
+            quickJoinMisses = 0;
             joinedAt = 0;
-            ResetOrderJoin();
-            recruiting = ownedRegionFallback = false;
+            orderJoin.Reset();
+            publicRoomPrepared = false;
+            recruiting = ownedTeamFallback = false;
             ownedRostersScannedAt = lastInvitePressedAt = null;
             requestedTab = scanningTab = null;
             rosterImageTab = null;
@@ -1359,13 +1352,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             SetAction(wait);
             return true;
         }
-    }
-
-    private void ResetOrderJoin()
-    {
-        orderJoinPoint = null;
-        orderJoinSeenAt = orderJoinFrameAfter = 0;
-        orderJoinAccepted = false;
     }
 
     private static string GoalTitle(BountySocialGoal group) => group switch
@@ -1433,7 +1419,6 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
         lastHallTitles.Dispose();
         titlesBeforeSwipe.Dispose();
         evidence.Dispose();
-        counterEvidence.Dispose();
         counterZoom.Dispose();
         counterInput.Dispose();
         pendingHsv.Dispose();

@@ -16,13 +16,24 @@ internal sealed class WarmSnowCombat(string assets, bool multiplayer = false) : 
     internal (ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, WarmSnowBattleControls controls,
         bool chaining = false)
     {
+        // Only override the shared button location for a confirmed dragon.
+        // A relocated primary may have an instruction hand pointing to its own center.
+        if (Ninjutsu.UsesHudFollowUp && NinjutsuGauge.IsFull(rgba, 82, 338, 64))
+        {
+            if (runes.FollowUp(rgba, out bool dragon) is { } lit) return (null, lit);
+            if (dragon) return (new ScreenPoint(82, 338), null);
+        }
         if (chaining && Ninjutsu.UsesHudFollowUp && reader.ReadMovedBlueContinuation(rgba) is { } moved)
             return (null, moved);
         var (ready, followUp) = reader.ReadButtons(rgba, controls.OnRope, allowWhiteCharge: true);
-        if (followUp is null && Ninjutsu.UsesHudFollowUp)
-            followUp = runes.FollowUp(rgba);
-        if (followUp is not null) return (null, followUp);
-        return (Ninjutsu.ReadPrimary(rgba, ready, includePortrait: false, requireGold: true), null);
+        if (Ninjutsu.UsesHudFollowUp)
+        {
+            if (followUp.HasValue) return (null, followUp);
+            var rune = runes.FollowUp(rgba, out bool dragonVisible);
+            // A spent dragon can outlive its last rune. Ignore the portrait above it.
+            if (dragonVisible) return (null, rune);
+        }
+        return (Ninjutsu.ReadPrimary(rgba, ready, includePortrait: false), null);
     }
 
     internal void Decide(GameScreen frame, TouchLoop touch, Mat rgba, WarmSnowBattleControls controls,
@@ -54,7 +65,7 @@ internal sealed class WarmSnowCombat(string assets, bool multiplayer = false) : 
         var offer = controls.Guanri
             ? guanri.Observe(controls, !normalCast && TeamBattleHud.HasBossBar(rgba), now, status, allowCounter: !holdNinjutsu)
             : school.Observe(rgba, controls, normalCast, now, status, allowCounter: !holdNinjutsu);
-        if (offer is { } technique &&
+        if (!kernel.WeaponPressPending && offer is { } technique &&
             BattleNinjutsu.Submit(frame, touch, technique.Point, finger: 4, hold: 35) is { } submitted)
         {
             if (controls.Guanri) guanri.Submitted(technique.Slot, now, submitted);

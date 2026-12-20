@@ -1,17 +1,53 @@
 using OpenCvSharp;
+using static Ninja3Worker.WarmSnowFrames;
 using Xunit;
 
 namespace Ninja3Worker;
 
 public sealed class WarmSnowRelicTests
 {
-    private static string Root()
+    private const string YellowPaper = "relic-yellow-paper";
+    private const string ThirdSlot = "relic-third-slot";
+    private const string BlueHeart = "relic-blue-heart";
+    private const string Occluded = "relic-occluded";
+    private const string Guide = "relic-guide";
+    private const string Edge = "relic-guide-edge";
+    private const string Confirm = "relic-chapter-confirm";
+    private static readonly Rect ChapterTitle = new(552, 232, 165, 39);
+    private static readonly Rect EnterChapter = new(550, 445, 180, 41);
+
+    private static GameScreenReader GearReader(string name) => CreateReader(directory =>
     {
-        var p = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(p.FullName,"global.json")))
-            p = p.Parent ?? throw new DirectoryNotFoundException();
-        return p.FullName;
-    }
+        using var pick = Read("relic-pick-reference");
+        using var replace = Read(name == YellowPaper ? ThirdSlot : YellowPaper);
+        SaveTemplate(directory, "gear-menu", pick, new(22, 13, 72, 60));
+        SaveTemplate(directory, "gear-close", pick, new(1138, 79, 54, 58));
+        SaveTemplate(directory, "gear-empty", pick, new(126, 483, 55, 63));
+        SaveTemplate(directory, "gear-current-empty", pick, new(433, 147, 86, 32));
+        SaveTemplate(directory, "gear-pick", pick, new(1108, 504, 90, 87));
+        SaveTemplate(directory, "gear-replace", replace, new(1111, 505, 84, 80));
+    });
+
+    private static GameScreenReader RoomReader(string name) => CreateReader(directory =>
+    {
+        // An unobstructed drop supplies both icon sizes, with the room clock and menu.
+        using var ground = Read("relic-ground-reference");
+        SaveTemplate(directory, "room-time", ground, new(119, 81, 130, 23));
+        SaveTemplate(directory, "room-menu", ground, new(1190, 24, 68, 56));
+        SaveTemplate(directory, "loot-relic", ground, new(502, 448, 68, 74));
+        SaveTemplate(directory, "loot-relic-right", ground, new(547, 457, 22, 50));
+
+        // Cross-check different NPC poses so partial matches require the nearby dialogue.
+        using var guide = Read(name == Guide ? Edge : Guide);
+        SaveTemplate(directory, "chapter-guide", guide, new(name == Guide ? 1080 : 854, 403, 76, 68));
+        SaveTemplate(directory, "chapter-guide-dialog", guide, new(name == Guide ? 1119 : 894, 229, 126, 130));
+
+        // Only one capture shows the confirmation. Independently remove each
+        // anchor below to check that neither alone can trigger the action.
+        using var confirm = Read(Confirm);
+        SaveTemplate(directory, "chapter-title", confirm, ChapterTitle);
+        SaveTemplate(directory, "chapter-enter", confirm, EnterChapter);
+    });
 
     [Fact]
     public void FillsEmptySlotsThenOnlyStrictlyUpgradesTheWeakestKnownSlot()
@@ -27,66 +63,82 @@ public sealed class WarmSnowRelicTests
     }
 
     [Theory]
-    [InlineData("185045-snow-study-equip-yellowpaper.png", (int)WarmSnowRelicRank.Purple,(int)WarmSnowRelicRank.Blue)]
-    [InlineData("185142-snow-study-third-equip.png",(int)WarmSnowRelicRank.Purple,(int)WarmSnowRelicRank.Purple)]
+    [InlineData(YellowPaper, (int)WarmSnowRelicRank.Purple, (int)WarmSnowRelicRank.Blue)]
+    [InlineData(ThirdSlot, (int)WarmSnowRelicRank.Purple, (int)WarmSnowRelicRank.Purple)]
     public void ReadsTitleQualityRatherThanTheRelicArt(string name, int worn, int drop)
     {
-        string path=Path.Combine(Root(),"data/evidence/2026-12-12/daily-exploration",name);
-        if (!File.Exists(path)) return;
-        using var image=Cv2.ImRead(path);
-        using var rgba=image.CvtColor(ColorConversionCodes.BGR2RGBA);
-        Assert.Equal(worn, (int)WarmSnowRelics.ReadRank(rgba,new(400,143,147,42)));
-        Assert.Equal(drop, (int)WarmSnowRelics.ReadRank(rgba,new(820,143,147,42)));
-        using var reader=new GameScreenReader(Path.Combine(Root(),"assets"),warmSnow:true);
-        var choice=reader.ReadWarmSnowRun(rgba,3,3,false,explore:true);
-        Assert.Equal(WarmSnowRunStage.EmptySlot,choice.Stage);
-        Assert.Equal(new ScreenPoint(156,522),choice.Point);
+        using var rgba = Read(name);
+        Assert.Equal(worn, (int)WarmSnowRelics.ReadRank(rgba, new(400, 143, 147, 42)));
+        Assert.Equal(drop, (int)WarmSnowRelics.ReadRank(rgba, new(820, 143, 147, 42)));
+        using var reader = GearReader(name);
+        var choice = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
+        Assert.Equal(WarmSnowRunStage.EmptySlot, choice.Stage);
+        Assert.Equal(new ScreenPoint(156, 522), choice.Point);
     }
 
     [Theory]
-    [InlineData("091410-0914-live-relic-follow.png",(int)WarmSnowRunStage.RelicLoot)]
-    [InlineData("091428-0914-open-blue-heart.png",(int)WarmSnowRunStage.EmptySlot)]
-    public void RecoversOccludedGroundIconAndBlueHeartPreview(string file, int wanted)
+    [InlineData(Occluded, (int)WarmSnowRunStage.RelicLoot, 502, 574)]
+    [InlineData(BlueHeart, (int)WarmSnowRunStage.EmptySlot, 156, 522)]
+    public void RecoversOccludedGroundIconAndBlueHeartPreview(string name, int wanted, int x, int y)
     {
-        string path=Path.Combine(Root(),"data/evidence/2026-12-13/daily-exploration",file);
-        if (!File.Exists(path)) return;
-        using var image=Cv2.ImRead(path);
-        using var rgba=image.CvtColor(ColorConversionCodes.BGR2RGBA);
-        using var reader=new GameScreenReader(Path.Combine(Root(),"assets"),warmSnow:true);
-        var choice=reader.ReadWarmSnowRun(rgba,3,3,false,explore:true);
-        Assert.Equal(wanted,(int)choice.Stage);
+        using var rgba = Read(name);
+        using var reader = name == BlueHeart ? GearReader(name) : RoomReader(name);
+        var choice = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
+        Assert.Equal(wanted, (int)choice.Stage);
+        Assert.NotNull(choice.Point);
+        Assert.Equal(new ScreenPoint(x, y), choice.Point);
+    }
+
+    [Fact]
+    public void RejectsOccludedGroundIconWithoutTheRelicGlow()
+    {
+        using var rgba = Read(Occluded);
+        using var reader = RoomReader(Occluded);
+        using var glow = rgba.SubMat(new Rect(462, 540, 80, 57));
+        glow.SetTo(new Scalar(0, 0, 0, 255));
+        var choice = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
+        Assert.Null(reader.Match("warm-snow/loot-relic"));
+        Assert.NotNull(reader.Match("warm-snow/loot-relic-right"));
+        Assert.NotEqual(WarmSnowRunStage.RelicLoot, choice.Stage);
+    }
+
+    [Theory]
+    [InlineData(Guide, (int)WarmSnowRunStage.ChapterGuide)]
+    [InlineData(Edge, (int)WarmSnowRunStage.ChapterGuide)]
+    [InlineData("relic-guide-open", (int)WarmSnowRunStage.ChapterGuide)]
+    [InlineData(Confirm, (int)WarmSnowRunStage.ChapterConfirm)]
+    public void ReadsConfirmedChapterAdvanceControls(string name, int wanted)
+    {
+        using var rgba = Read(name);
+        using var reader = RoomReader(name);
+        var choice = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
+        Assert.Equal(wanted, (int)choice.Stage);
         Assert.NotNull(choice.Point);
     }
 
     [Theory]
-    [InlineData("091650-0916-advance-after-npc.png",(int)WarmSnowRunStage.ChapterGuide)]
-    [InlineData("094854-0948-185-current.png",(int)WarmSnowRunStage.ChapterGuide)]
-    [InlineData("094927-0949-guide-open.png",(int)WarmSnowRunStage.ChapterGuide)]
-    [InlineData("091709-0917-npc-conversation.png",(int)WarmSnowRunStage.ChapterConfirm)]
-    public void ReadsConfirmedChapterAdvanceControls(string file, int wanted)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RequiresBothChapterTitleAndEnterButton(bool hideTitle)
     {
-        string path=Path.Combine(Root(),"data/evidence/2026-12-13/daily-exploration",file);
-        if (!File.Exists(path)) return;
-        using var image=Cv2.ImRead(path);
-        using var rgba=image.CvtColor(ColorConversionCodes.BGR2RGBA);
-        using var reader=new GameScreenReader(Path.Combine(Root(),"assets"),warmSnow:true);
-        var choice=reader.ReadWarmSnowRun(rgba,3,3,false,explore:true);
-        Assert.Equal(wanted,(int)choice.Stage);
-        Assert.NotNull(choice.Point);
+        using var rgba = Read(Confirm);
+        using var reader = RoomReader(Confirm);
+        using var hidden = rgba.SubMat(hideTitle ? ChapterTitle : EnterChapter);
+        hidden.SetTo(new Scalar(0, 0, 0, 255));
+        var choice = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
+        Assert.NotNull(reader.Match(hideTitle ? "warm-snow/chapter-enter" : "warm-snow/chapter-title"));
+        Assert.NotEqual(WarmSnowRunStage.ChapterConfirm, choice.Stage);
     }
 
     [Theory]
-    [InlineData("090956-0910-safe-room.png",true)]
-    [InlineData("091015-0910-after-portal-pan.png",true)]
-    [InlineData("091107-0911-blank-portal-open.png",false)]
-    public void DetectsDarkUnlabelledPortalButNotItsFadeOrScenery(string path,bool want)
+    [InlineData("relic-portal-edge", true)]
+    [InlineData("relic-portal-pan", true)]
+    [InlineData("relic-portal-fade", false)]
+    public void DetectsDarkUnlabelledPortalButNotItsFadeOrScenery(string name, bool want)
     {
-        string file=Path.Combine(Root(),"data/evidence/2026-12-13/daily-exploration",path);
-        if (!File.Exists(file)) return;
-        using var image=Cv2.ImRead(file);
-        using var rgba=image.CvtColor(ColorConversionCodes.BGR2RGBA);
-        var found=WarmSnowUnlabelledPortal.Read(rgba);
+        using var rgba = Read(name);
+        var found = WarmSnowUnlabelledPortal.Read(rgba);
         Assert.Equal(want, found.HasValue);
-        if (found is { } p) Assert.InRange(p.X,1080,1246);
+        if (found is { } p) Assert.InRange(p.X, 1080, 1246);
     }
 }

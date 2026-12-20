@@ -74,6 +74,24 @@ public sealed class BattleActionTests
     }
 
     [Fact]
+    public async Task RaceWeaponProtectsItsFingerFromSubmissionEvenOnALateFrame()
+    {
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        using var kernel = new BattleKernel(null, NinjutsuMode.Race, requireBossBar: false)
+            { Weapons = { MultiplayerRace = true } };
+        using var hud = BossFrame();
+        await touch.Initialized;
+        var fresh = Stamp(touch, 1).Frame;
+        var delayed = fresh with { CapturedAt = fresh.CapturedAt - Qpc.Milliseconds(75) };
+        long submitting = Qpc.Now;
+        Assert.True(kernel.TryWeapon(new(delayed, GameScene.Battle), touch, hud, null, hold: 55, first: Main));
+        Assert.True(kernel.LastWeapon >= submitting);
+        Assert.True(SpinWait.SpinUntil(() => device.Presses.Count == 1, 650));
+        Assert.Equal(Main, Assert.Single(device.Presses));
+    }
+
+    [Fact]
     public async Task PendingWeaponKeepsItsFingerButDoesNotBlockNinjutsu()
     {
         using var blocked = new ManualResetEventSlim();
@@ -91,6 +109,7 @@ public sealed class BattleActionTests
 
             var next = Stamp(touch, 2);
             Assert.False(kernel.TryWeapon(next, touch, hud, null, first: new(900, 628), minimumGapMs: 0));
+            Assert.True(kernel.WeaponPressPending);
             Task<bool>? ninja = null;
             kernel.UpdateNinjutsu(next, touch, new(60, 65), new(82, 338), submitted: receipt => ninja = receipt);
             Assert.NotNull(ninja);

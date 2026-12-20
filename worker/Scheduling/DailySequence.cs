@@ -1,6 +1,7 @@
 namespace Ninja3Worker;
 
 internal sealed class ActivityDeferredTodayException(string reason) : Exception(reason);
+internal sealed class ActivityMaintenanceException() : Exception("服务器维护，当前功能暂时关闭");
 
 internal interface IActivityCheckpoint
 {
@@ -65,18 +66,23 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         public bool Extras { get; } = extras;
         public Func<bool>? Eligible { get; } = eligible;
         public bool CheckDailyBeforeOpening { get; } = checkDailyBeforeOpening;
+        public bool Periodic { get; init; }
         public bool AfterOtherTasks { get; } = afterOtherTasks;
         public bool HighPriority { get; } = highPriority;
         public bool Background { get; } = background || idleObserver;
         public bool IdleObserver { get; } = idleObserver;
+        public bool IsPreparation { get; } = label == "深渊备战";
+        public bool IsWeekend { get; } = label is "周末活动" or "周末竞速" or "讨伐鬼族";
         public int Squad { get; } = squad;
         public DateOnly? LastAttemptDay { get; set; }
         public long RetryAt { get; set; }
         public long LastRun { get; set; }
         public bool Done { get; set; }
         public DateOnly? DeferredDay { get; set; }
+        public DateTimeOffset? MaintenanceUntil { get; set; }
         public DateTimeOffset? RecheckAt { get; set; } = recheckAt;
         public bool WakeupClaimed { get; set; }
+        public bool NeedsFirstTimerCheck => Periodic && LastRun == 0 && RecheckAt is null;
         public DateTimeOffset? IdleRecruitAt { get; set; }
         public Entry? Parked { get; set; }
         public bool Interrupted { get; set; }
@@ -99,6 +105,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     private bool reportedWait;
     private bool hasSeenTaskMenu;
     private bool invitationOverlay;
+    private MaintenanceState maintenance;
     private (Work Work, long Since)? interruptedForInvite;
     private FrameStamp? interruptedScene;
     private bool waitingForWork;
@@ -106,7 +113,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
     public bool Empty => entries.Count == 0 && resumeFamilyBossInvitation is null && resumeInvitation is null;
     public int CaptureRate => active?.Policy.CaptureRate ?? FrameLoop.MenuRate;
-    public CaptureContext CaptureMode => invitationOverlay || active is null &&
+    public CaptureContext CaptureMode => invitationOverlay || maintenance == MaintenanceState.Checking || active is null &&
         (navigation?.HasIncomingInvitation == true || navigation?.ObservingReturn == true)
         ? CaptureContext.Responsive : active?.Policy.CaptureMode ?? CaptureContext.Work;
     public Task Completion => completion.Task;
@@ -151,19 +158,28 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
     public void Add(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
         DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false, bool highPriority = false,
-        int squad = 0, bool background = false, bool idleObserver = false) =>
+        int squad = 0, bool background = false, bool idleObserver = false, bool periodic = false) =>
         entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver)
-            { Done = recheckAt is not null });
+            { Done = recheckAt is not null, Periodic = periodic });
 
     public void AddLongRunning(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
         DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false,
-        bool highPriority = false, int squad = 0, bool background = false, bool idleObserver = false)
+        bool highPriority = false, int squad = 0, bool background = false, bool idleObserver = false, bool periodic = false)
     {
         Add(label, () =>
         {
             Entry? entry = start();
             return entry is null ? null : ValidateLongActivity(entry);
-        }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver);
+        }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver, periodic);
+    }
+
+    // Called from another task's Save while the scheduler is waiting for Finish.
+    // Exhausted tasks have no pending deadline and must stay complete until game-day reset.
+    internal void RecheckSooner(string label, DateTimeOffset when)
+    {
+        foreach (var item in entries)
+            if (item.Periodic && item.Label == label && item.Done && item.RecheckAt > when)
+                item.RecheckAt = when;
     }
 
     internal static Entry ValidateLongActivity(Entry entry)
@@ -176,6 +192,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
         invitationOverlay = false;
+        maintenance = MaintenanceState.None;
         interruptedScene = null;
         if (active is not { } entry)
         {
@@ -190,20 +207,26 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         }
         if (activityError is not null)
             return;
-        bool checkInvite = !entry.Completion.IsCompleted;
+        bool running = !entry.Completion.IsCompleted;
         bool familyAbyss = entry.Policy is IFamilyAbyssActivity;
-        if (checkInvite && navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss) == true)
+        if (running && navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss) == true)
         {
             invitationOverlay = true;
             return;
         }
         try
         {
+            if (running && entry.Policy.CaptureMode != CaptureContext.Combat &&
+                navigation?.Maintenance is { } notice && entries.Contains(current!))
+            {
+                maintenance = notice.Read(stamp, pixels);
+                if (maintenance != MaintenanceState.None) return;
+            }
             entry.Policy.Recognize(stamp, pixels);
-            if (checkInvite && entry.Policy is IBountyActivity { HasExpandedInvitation: true } &&
+            if (running && entry.Policy is IBountyActivity { HasExpandedInvitation: true } &&
                 navigation?.RecognizeActiveInvitation(stamp, pixels, familyAbyss, confirmedButtons: true) == true)
                 invitationOverlay = true;
-            else if (checkInvite && entry.Policy is IBountyActivity { CanRecheckInterruptedScene: true })
+            else if (running && entry.Policy is IBountyActivity { CanRecheckInterruptedScene: true })
                 CheckInterruptedScene(stamp, pixels);
         }
         catch (Exception error) { activityError = error; }
@@ -256,7 +279,12 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 }
                 return;
             }
+            // The active policy cannot revoke a burst when an overlay consumes its frame.
+            if (invitationOverlay || maintenance != MaintenanceState.None) touch.StopRepeatedTaps(stamp);
             if (invitationOverlay && HandleInvitation()) return;
+            if (maintenance == MaintenanceState.Checking) return;
+            if (maintenance == MaintenanceState.Closed && !entry.Completion.IsCompleted)
+                activityError = new ActivityMaintenanceException();
             if (activityError is null && !entry.Completion.IsCompleted)
             {
                 try
@@ -266,15 +294,21 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     bool acceptsHandoff = deferred?.AcceptsHandoffRequest == true;
                     bool canInterrupt = entry.Policy.CanReceiveBountyInvite &&
                         entry.Policy is not IBountyActivity { WaitingForInvitation: true };
-                    // A running timed task finishes first. Check priority before calling eligibility predicates.
+                    // A scheduled long run can start before any periodic task has read its timer after a restart.
+                    bool checkTimers = acceptsHandoff && ScheduledRun(current!);
+                    // Opening a weekend window changes eligibility without necessarily setting a deadline.
+                    // Ask the running preparation to finish its round, then apply the same rule when resuming.
+                    bool weekendOpening = YieldsToWeekend(current!);
                     bool interrupt = (acceptsHandoff || canInterrupt || checkpointState?.CanYield == true) &&
                         (acceptsHandoff || current!.RecheckAt is null || current.RecheckAt > wall) &&
-                        entries.Any(item => item != current &&
-                            (Due(item) || item.HighPriority && !current!.HighPriority ||
-                             current is { Background: true, AfterOtherTasks: true } && !item.Background && !item.IdleObserver) && Ready(item));
+                        (weekendOpening || entries.Any(item => item != current &&
+                            (Due(item) || checkTimers && item.NeedsFirstTimerCheck || item.HighPriority && !current!.HighPriority ||
+                             current is { Background: true, AfterOtherTasks: true } && !item.Background && !item.IdleObserver) && Ready(item)));
                     if (acceptsHandoff)
                     {
                         deferred!.RequestHandoff(interrupt || day != today && entries.Contains(current!));
+                        if (weekendOpening && !current!.Interrupted)
+                            status("周末活动已到开放时间，已通知深渊备战在局间交接。");
                         if (interrupt) current!.Interrupted = true;
                     }
                     if (interrupt && canInterrupt && !acceptsHandoff)
@@ -353,6 +387,13 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                 current!.Done = true;
                 current.RecheckAt = recheckAt;
             }
+            else if (failure is ActivityMaintenanceException)
+            {
+                current.Done = false;
+                current.Interrupted = false;
+                current.MaintenanceUntil = wall.AddMinutes(5);
+                status($"{current.Label} · {failure.Message}，保留进度，5 分钟后复查，期间继续其他任务。");
+            }
             else if (failure is ActivityDeferredTodayException)
             {
                 current!.DeferredDay = day;
@@ -401,6 +442,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     item.IdleRecruitAt = null;
                     item.Interrupted = false;
                     item.DeferredDay = null;
+                    item.MaintenanceUntil = null;
                     item.LastAttemptDay = null;
                 }
                 navigating = null;
@@ -431,9 +473,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             return;
         }
         var next = equipping ?? entries.Where(item => Ready(item) || item.HighPriority && item.IdleRecruitAt <= wall && Eligible(item))
-            // A failed timed entry retains its wakeup, but its retry should not jump ahead
-            // of all other ready daily work again (including with zero-delay replay clocks).
-            .OrderBy(item => Due(item) && item.RetryAt == 0 ? 0 : item.HighPriority ? 1 : item.IdleObserver ? 7 : item.Background ? 6 :
+            .OrderBy(item => WakeBeforeResume(item) ? 0 : item.HighPriority ? 1 : item.IdleObserver ? 7 : item.Background ? 6 :
                 item.Interrupted ? 2 : item.AfterOtherTasks ? 5 : item.RunsAsExtra ? 4 : 3)
             .ThenBy(item => item.Interrupted ? -item.LastRun : item.LastRun).FirstOrDefault()
             ?? entries.Where(item => item.IdleRecruitAt <= wall && Eligible(item)).MinBy(item => item.IdleRecruitAt);
@@ -515,6 +555,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         next.LastRun = ++sequence;
         next.LastAttemptDay = day;
         next.WakeupClaimed |= Due(next);
+        next.MaintenanceUntil = null;
         next.RetryAt = 0;
         next.IdleRecruitAt = null;
         next.Interrupted = false;
@@ -537,21 +578,34 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             else if (parked.Policy is IActivityCheckpoint { Parked: true } checkpoint) checkpoint.Resume();
         }
 
-        bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) &&
-            (!item.AfterOtherTasks || !entries.Any(other => other != item &&
+        bool YieldsToWeekend(Work item) => item.IsPreparation &&
+            entries.Any(other => other.IsWeekend && other.IdleRecruitAt is null && Eligible(other, allowEarlyCheck: false));
+        bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) && !YieldsToWeekend(item) &&
+            // Unlimited rotations still wait for ordinary daily work. Waiting for preparation
+            // as well would make the two activities block one another.
+            (!item.AfterOtherTasks || !entries.Any(other => other != item && !(item.IsWeekend && other.IsPreparation) &&
                 (!other.Background || item.IdleObserver && !other.IdleObserver) &&
                 !FinishedForNow(other, waitForRetry: item.IdleObserver) &&
                 !(item.Background && !item.IdleObserver && other.Extras && other.RetryAt > now)));
         // Idle observers yield to real background jobs, including between retries.
-        bool FinishedForNow(Work item, bool waitForRetry) => item.DeferredDay == day ||
-            !waitForRetry && item.RetryAt > now && item.RecheckAt.HasValue ||
+        bool FinishedForNow(Work item, bool waitForRetry) => item.DeferredDay == day || item.MaintenanceUntil > wall ||
+            !waitForRetry && item.RetryAt > now && (item.Periodic || item.RecheckAt.HasValue) ||
             item.Done && (item.RecheckAt is null || item.RecheckAt > wall) ||
             item.Eligible?.Invoke() == false && (!item.CheckDailyBeforeOpening || item.LastAttemptDay == day);
         // A parked activity has already used its wakeup; otherwise two due activities
         // could repeatedly park each other without making progress.
-        bool Due(Work item) => !item.WakeupClaimed && item.RecheckAt <= wall;
-        bool Eligible(Work item) => item.DeferredDay != day && (!item.Done || item.RecheckAt <= wall) && item.RetryAt <= now &&
-            (item.Eligible?.Invoke() != false || item.CheckDailyBeforeOpening && item.LastAttemptDay != day);
+        bool Due(Work item) => !item.WakeupClaimed && (item.RecheckAt <= wall || item.MaintenanceUntil <= wall ||
+            item.Periodic && item.RetryAt != 0 && item.RetryAt <= now);
+        bool ScheduledRun(Work item) => !item.Periodic && item.WakeupClaimed && item.RecheckAt <= wall;
+        // Only move a first check ahead of the run that yielded. The checks must not interrupt one another.
+        bool WakeBeforeResume(Work item) =>
+            item.NeedsFirstTimerCheck && entries.Any(other => other.Interrupted &&
+                other.Parked?.Policy is IDeferredActivityHandoff && ScheduledRun(other)) ||
+            Due(item) && (item.RetryAt == 0 || item.Periodic &&
+                entries.Any(other => other.Interrupted && other.Parked is not null && other.LastRun > item.LastRun));
+        bool Eligible(Work item, bool allowEarlyCheck = true) => item.DeferredDay != day && !(item.MaintenanceUntil > wall) &&
+            (!item.Done || item.RecheckAt <= wall) && item.RetryAt <= now &&
+            (item.Eligible?.Invoke() != false || allowEarlyCheck && item.CheckDailyBeforeOpening && item.LastAttemptDay != day);
 
         void WaitAtHome()
         {

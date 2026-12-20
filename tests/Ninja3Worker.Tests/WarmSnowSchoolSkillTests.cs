@@ -3,14 +3,24 @@ using Xunit;
 
 namespace Ninja3Worker;
 
-public sealed class WarmSnowSchoolSkillTests
+public sealed class WarmSnowSchoolSkillTests : IDisposable
 {
     private static readonly ScreenPoint SchoolButton = new(970, 535);
     private static readonly WarmSnowBattleControls Ready = new(true, new(188, 629), new(1093, 623),
         SchoolButton, SchoolReady: true);
     private static readonly WarmSnowBattleControls Cooling = Ready with { SchoolReady = false, SchoolCooling = true };
+    private DirectoryInfo? combatAssets;
 
     private static long At(int ms) => Qpc.Milliseconds(ms);
+
+    private WarmSnowCombat CreateCombat(bool multiplayer = false)
+    {
+        combatAssets = Directory.CreateTempSubdirectory("snow-school-");
+        SyntheticNinjutsuIcons.Write(combatAssets);
+        return new WarmSnowCombat(combatAssets.FullName, multiplayer);
+    }
+
+    public void Dispose() => combatAssets?.Delete(recursive: true);
 
     [Fact]
     public void RecognizedBossAndReadySlotAreRequiredAndFullNinjutsuTakesPriority()
@@ -81,7 +91,7 @@ public sealed class WarmSnowSchoolSkillTests
     {
         using var frame = new Mat(720, 1280, MatType.CV_8UC4, Scalar.All(0));
         PaintBossBar(frame);
-        using var combat = new WarmSnowCombat(Path.Combine(FindRoot()!, "assets"), multiplayer: true);
+        using var combat = CreateCombat(multiplayer: true);
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         await touch.Initialized;
@@ -111,7 +121,7 @@ public sealed class WarmSnowSchoolSkillTests
         Assert.Null(probe.Observe(frame, null, At(100)));
         Assert.Equal(new ScreenPoint(380, 628), probe.Observe(frame, null, At(200)));
         var hud = Ready with { BelowRope = true, FlightReady = new(310, 535) };
-        using var combat = new WarmSnowCombat(Path.Combine(FindRoot()!, "assets"));
+        using var combat = CreateCombat();
         var dodge = new WarmSnowRopeDodge();
         var device = new MockTouch();
         using var touch = new TouchLoop(device);

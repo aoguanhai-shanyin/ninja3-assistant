@@ -7,7 +7,7 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool allowSecondStage = false,
-    bool requireBossBar = true)
+    bool requireBossBar = true, bool verifyWeapons = false)
 {
     private const int SwitchDelayMs = 1000;
     private static readonly ScreenPoint First = new(380, 628), Second = new(522, 618),
@@ -31,6 +31,8 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
         public int ReadyFrames;
         public long MissingSince;
         public bool Used, ConfirmedFirst, PendingSecond, ConfirmedSecond, SawSecondCue, BlockOldSecondCue;
+        public bool HadChargeBadge, Cooled;
+        public int Retries;
         public long PendingVisualAt;
         public Task<bool>? Pressed;
         public ulong Icon, SubmittedIcon;
@@ -41,7 +43,18 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
     private readonly Slot[] slots = [new(), new(), new(), new()];
     private long lastObservation;
     internal bool RetryUnspent { get; set; }
+    internal bool MultiplayerRace { get; set; }
+    private bool VerifyWeapons => verifyWeapons || MultiplayerRace;
     internal ScreenPoint? RetryOffer { get; private set; }
+    internal int RetryNumber => VerifyWeapons && RetryOffer is { } point &&
+        (point == First || point == Fourth) ? slots[point == First ? 0 : 3].Retries + 1 : 0;
+    internal int RaceRetryNumber => MultiplayerRace ? RetryNumber : 0;
+
+    // The upper 49 bits describe the inner glyph. A bare white ring, a flash
+    // or a charge badge alone must never sustain retries across lost frames.
+    private static bool HasGlyph(Slot slot) => BitOperations.PopCount(slot.SubmittedIcon >> 15) is >= 5 and <= 44;
+    private static bool CanRecheck(Slot slot) => !slot.HadChargeBadge && !slot.Cooled &&
+        (slot.SecondAt == 0 || slot.PendingSecond) && !slot.ConfirmedSecond && HasGlyph(slot);
     internal ScreenPoint? SecondStageOffer { get; private set; }
     internal ScreenPoint? CooldownConfirmed { get; private set; }
 
@@ -51,8 +64,9 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
     public ScreenPoint? Observe(Mat pixels, ScreenPoint? first, long now, int? innerY, bool confirmCooldown = false,
         bool singleReadyFrame = false)
     {
-        bool continuous = lastObservation > 0 && now > lastObservation &&
-            (singleReadyFrame || now - lastObservation <= Qpc.Milliseconds(350));
+        bool ordered = lastObservation > 0 && now > lastObservation;
+        bool freshPair = ordered && now - lastObservation <= Qpc.Milliseconds(350);
+        bool continuous = freshPair || ordered && singleReadyFrame;
         lastObservation = now;
         ScreenPoint? next = null;
         bool? bossBar = null;
@@ -60,15 +74,21 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
         for (int index = 0; index < slots.Length; index++)
         {
             Slot slot = slots[index];
+            bool weapon = index is 0 or 3;
+            bool verify = weapon && VerifyWeapons;
             if (!continuous)
             {
                 slot.ReadyFrames = 0;
                 slot.MissingSince = 0;
             }
+            // Snow can start on one ready frame. Rechecking a delivered press
+            // by its rim alone still needs two new samples after a HUD gap.
+            else if (verify && !freshPair && slot.Used && !(index == 0 && first.HasValue))
+                slot.ReadyFrames = 0;
             if (slot.Pressed is { IsCompleted: true } pressed)
             {
                 bool accepted = pressed.IsCompletedSuccessfully && pressed.Result;
-                if (confirmCooldown && accepted)
+                if ((confirmCooldown || verify) && accepted)
                     slot.PendingVisualAt = slot.PendingSecond ? slot.SecondAt : slot.FirstAt;
                 if (slot.PendingSecond)
                 {
@@ -79,6 +99,8 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                         slot.SecondAt = 0;
                         slot.SecondAttempts--;
                     }
+                    else if (verify)
+                        slot.RetryAfter = 0;
                 }
                 else if (accepted)
                 {
@@ -102,7 +124,6 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 3 => ReadyAt(Fourth, large: true),
                 _ => null
             };
-            bool weapon = index is 0 or 3;
             if (allowSecondStage && weapon)
             {
                 var point = index == 0 ? First : Fourth;
@@ -116,7 +137,10 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 if (slot.SawSecondCue && !slot.BlockOldSecondCue)
                 {
                     slot.Ready = point;
-                    slot.RetryAfter = 0;
+                    // The cue can flash before the second press is admissible.
+                    // Suspend the first-stage retry until the cue disappears.
+                    // Only a delivered second press retires it permanently.
+                    if (!verify || !CanRecheck(slot)) slot.RetryAfter = 0;
                     slot.SecondHiddenFrames = 0;
                     if (slot.SecondAttempts < 4 && now - slot.FirstAt >= Qpc.Milliseconds(650) &&
                         (slot.SecondAt == 0 || now - slot.SecondAt >= Qpc.Milliseconds(500)) && MayCast(index))
@@ -126,7 +150,7 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                     now - slot.SecondAt >= Qpc.Milliseconds(120) && ++slot.SecondHiddenFrames >= 2)
                     slot.ConfirmedSecond = true;
             }
-            if (confirmCooldown && slot.PendingVisualAt > 0)
+            if ((confirmCooldown || verify) && slot.PendingVisualAt > 0)
             {
                 ScreenPoint? center = index switch
                 {
@@ -136,10 +160,15 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                     _ => null
                 };
                 if (center is { } point && now - slot.PendingVisualAt <= Qpc.Milliseconds(2000) &&
-                    !slot.Ready.HasValue && HasCenteredCooldown(pixels, point))
+                    !slot.Ready.HasValue && Cooling(point))
                 {
                     CooldownConfirmed ??= point;
                     slot.PendingVisualAt = 0;
+                    if (verify)
+                    {
+                        slot.Cooled = true;
+                        slot.RetryAfter = 0;
+                    }
                 }
                 else if (now - slot.PendingVisualAt > Qpc.Milliseconds(2000))
                     slot.PendingVisualAt = 0;
@@ -148,15 +177,38 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
             {
                 slot.MissingSince = 0;
                 slot.ReadyFrames = Math.Min(2, slot.ReadyFrames + 1);
-                if (RetryUnspent)
+                if (verify || RetryUnspent)
                 {
+                    ulong previousIcon = slot.Icon;
                     slot.Icon = ReadIcon(pixels, slot.Ready.Value);
-                    // The shared radial shade can temporarily change the icon while its
-                    // white ring stays visible. Only retry the original, unspent icon.
-                    if (!continuous || !weapon && slot.Icon != slot.SubmittedIcon ||
-                        now - slot.FirstAt > Qpc.Milliseconds(2000)) slot.RetryAfter = 0;
+                    if (verify && slot.ConfirmedFirst && slot.SawSecondCue)
+                        slot.ReadyFrames = 0;
+                    // A genuine cooldown might only have been observed on one
+                    // frame before a blind interval. The next use is a new cast.
+                    if (verify && slot.Cooled && !slot.SawSecondCue &&
+                        now - Math.Max(slot.FirstAt, slot.SecondAt) >= Qpc.Milliseconds(SwitchDelayMs))
+                    {
+                        slot.Used = slot.ConfirmedFirst = slot.ConfirmedSecond = slot.Cooled = false;
+                        slot.Retries = 0;
+                    }
+                    if (verify && !slot.Used)
+                    {
+                        // A white rim can precede the end of the switch shade or ready pulse.
+                        // Count the latest frame as the first stable sample when the icon moves.
+                        if (MultiplayerRace && slot.ReadyFrames == 2 && BitOperations.PopCount(previousIcon ^ slot.Icon) > 2)
+                            slot.ReadyFrames = 1;
+                        slot.HadChargeBadge = pixels.Type() != MatType.CV_8UC4 ||
+                            HasChargeBadge(pixels.AsRows<Vec4b>(), slot.Ready.Value);
+                    }
+                    // A brief HUD gap invalidates the samples, not an unconfirmed
+                    // weapon. SameWeapon requires fresh, stable evidence again.
+                    if (!(verify && CanRecheck(slot)) && (!continuous ||
+                        !weapon && slot.Icon != slot.SubmittedIcon ||
+                        now - slot.RetryAfter > Qpc.Milliseconds(verify ? 2000 : 1000)))
+                        slot.RetryAfter = 0;
                     if (slot.RetryAfter != 0 && now >= slot.RetryAfter && slot.Pressed is null &&
-                        slot.Icon == slot.SubmittedIcon && !slot.SawSecondCue && MayCast(index))
+                        !slot.SawSecondCue && MayCast(index) &&
+                        (verify ? SameWeapon(slot, previousIcon) : slot.Icon == slot.SubmittedIcon))
                         RetryOffer ??= slot.Ready;
                 }
                 if (!slot.Used && (singleReadyFrame || index == 0 && first.HasValue || slot.ReadyFrames == 2) &&
@@ -164,15 +216,52 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
             }
             else
             {
-                slot.RetryAfter = 0;
+                if (!verify || !CanRecheck(slot)) slot.RetryAfter = 0;
                 slot.ReadyFrames = 0;
                 if (slot.MissingSince == 0) slot.MissingSince = now;
                 else if (now - slot.MissingSince >= Qpc.Milliseconds(1000))
-                    slot.Used = slot.ConfirmedFirst = slot.ConfirmedSecond = false;
+                {
+                    slot.Used = slot.ConfirmedFirst = slot.ConfirmedSecond = slot.Cooled = false;
+                    slot.RetryAfter = slot.Retries = 0;
+                }
             }
         }
         if (next.HasValue || SecondStageOffer.HasValue) RetryOffer = null;
         return SecondStageOffer ?? next ?? RetryOffer;
+
+        // The white readiness pulse and weapon switch shade change a few icon
+        // samples. Wait for two matching frames and never guess across charges.
+        bool SameWeapon(Slot slot, ulong previousIcon)
+        {
+            // The white pulse can change a few samples in the lower-right
+            // badge area. The central 7x7 glyph must still agree on both frames.
+            ulong change = slot.Icon ^ previousIcon;
+            if (!slot.ConfirmedFirst || slot.SecondAt != 0 || slot.ReadyFrames != 2 ||
+                (change >> 15) != 0 || BitOperations.PopCount(change) > 3 ||
+                slot.HadChargeBadge || slot.Ready is not { } point || pixels.Type() != MatType.CV_8UC4 ||
+                HasChargeBadge(pixels.AsRows<Vec4b>(), point)) return false;
+
+            ulong delta = slot.Icon ^ slot.SubmittedIcon;
+            if (BitOperations.PopCount(delta) <= 8) return true;
+
+            // As the switch shade clears, glyph samples only brighten. The
+            // white pulse can simultaneously fade at the three badge samples
+            // outside radius 38 in ReadIcon's 3x5 grid. Keep the normal one-bit
+            // allowance elsewhere and never expand the glyph budget.
+            const ulong badge = (1UL << 15) - 1;
+            const ulong rim = 0b00000_00001_00011;
+            ulong badgeChange = delta & badge;
+            if ((slot.SubmittedIcon & ~slot.Icon & ~badge) == 0 &&
+                BitOperations.PopCount(delta & ~badge) <= 8 &&
+                (BitOperations.PopCount(badgeChange) == 1 ||
+                    (badgeChange & ~rim) == 0 && (badgeChange & slot.Icon) == 0))
+                return true;
+
+            // Two frames of the initial enlarged pulse may have been identical.
+            // Sample the settled glyph at the corresponding scale, keeping the
+            // badge samples at their original coordinates.
+            return BitOperations.PopCount(ReadIcon(pixels, point, step: 7) ^ slot.SubmittedIcon) <= 8;
+        }
 
         bool MayCast(int index)
         {
@@ -191,10 +280,13 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                 HasReadyRim(pixels, center, large ? LargeRim : SmallRim);
             // A combat flash can light the outer rim while the actual button
             // still displays its own cooldown number.
-            if (ready && confirmCooldown && HasCenteredCooldown(pixels, center)) return null;
+            if (ready && (confirmCooldown || large && VerifyWeapons) && Cooling(center)) return null;
             return ready && (!large || pixels.Channels() != 4 ||
                 !TeamBattleHud.DisabledWeapon(pixels, center)) ? center : null;
         }
+
+        bool Cooling(ScreenPoint point) => HasCenteredCooldown(pixels, point) ||
+            MultiplayerRace && HasRaceCooldown(pixels, point);
     }
 
     public void Accepted(ScreenPoint point, Task<bool>? pressed)
@@ -211,8 +303,25 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
                     slot.Pressed = pressed;
                     return;
                 }
-                slot.RetryAfter = RetryUnspent && !slot.Used ? lastObservation + Qpc.Milliseconds(1000) : 0;
+                bool verify = VerifyWeapons && (point == First || point == Fourth);
+                bool retry = verify && RetryOffer == point;
+                slot.Retries = retry ? slot.Retries + 1 : 0;
+                slot.Cooled = false;
                 slot.SubmittedIcon = slot.Icon;
+                // The SDK receipt proves delivery only. Back off while this
+                // uncharged weapon is still visibly ready, checking the HUD
+                // again before each attempt. Never queue a future press.
+                if (verify)
+                {
+                    int delay = slot.Retries switch { 0 => 1000, 1 => 2000, _ => 4000 };
+                    // Keep the explicit one-shot option and the race's original
+                    // first retry. Other fights need an identifiable weapon even then.
+                    bool eligible = retry ? CanRecheck(slot) : MultiplayerRace || RetryUnspent || HasGlyph(slot);
+                    slot.RetryAfter = pressed is not null && eligible && !slot.HadChargeBadge
+                        ? lastObservation + Qpc.Milliseconds(delay) : 0;
+                }
+                else
+                    slot.RetryAfter = RetryUnspent && !slot.Used ? lastObservation + Qpc.Milliseconds(1000) : 0;
                 slot.Used = true;
                 slot.FirstAt = lastObservation;
                 // A cue already in the same frame as the first press is not proof
@@ -234,7 +343,8 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
             slot.Ready = null;
             slot.ReadyFrames = 0;
             slot.SecondAttempts = slot.SecondHiddenFrames = 0;
-            slot.SawSecondCue = slot.BlockOldSecondCue = false;
+            slot.SawSecondCue = slot.BlockOldSecondCue = slot.HadChargeBadge = slot.Cooled = false;
+            slot.Retries = 0;
             slot.MissingSince = 0;
             slot.FirstAt = slot.SecondAt = slot.RetryAfter = slot.PendingVisualAt = 0;
         }
@@ -355,13 +465,13 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
     }
 
     // Include the charge badge: spending one charge may leave the main button ready.
-    private static unsafe ulong ReadIcon(Mat image, ScreenPoint center)
+    private static unsafe ulong ReadIcon(Mat image, ScreenPoint center, int step = 8)
     {
         ulong bits = 0;
         int channels = image.Channels(), stride = checked((int)image.Step());
         byte* origin = (byte*)image.Ptr(center.Y) + center.X * channels;
-        for (int y = -24; y <= 24; y += 8)
-            for (int x = -24; x <= 24; x += 8) Sample(x, y);
+        for (int y = -3; y <= 3; y++)
+            for (int x = -3; x <= 3; x++) Sample(x * step, y * step);
         for (int x = 20; x <= 26; x += 3)
             for (int y = 20; y <= 32; y += 3) Sample(x, y);
         return bits;
@@ -411,6 +521,24 @@ internal sealed class HayabusaWeapons(bool readTrainingCountdown = false, bool a
             if (glyph.Y is >= 7 and <= 13 && glyph.Bottom is >= 33 and <= 39 &&
                 glyph.Height is >= 21 and <= 30 && glyph.Width is >= 5 and <= 23 &&
                 Cv2.ContourArea(stroke) >= 62) return true;
+        }
+        return false;
+    }
+
+    // Multiplayer races paint the two weapon countdowns in green, including
+    // while the separate white utility timers are counting down between them.
+    internal static bool HasRaceCooldown(Mat image, ScreenPoint center)
+    {
+        using var label = image.SubMat(new Rect(center.X - 32, center.Y - 23, 65, 47));
+        using var mask = new Mat();
+        Cv2.InRange(label, new Scalar(0, 200, 0, 0), new Scalar(80, 255, 80, 255), mask);
+        Cv2.FindContours(mask, out Point[][] strokes, out _, RetrievalModes.External, ContourApproximationModes.ApproxSimple);
+        foreach (var stroke in strokes)
+        {
+            var glyph = Cv2.BoundingRect(stroke);
+            if (glyph.Y is >= 8 and <= 12 && glyph.Bottom is >= 34 and <= 38 &&
+                glyph.Height is >= 24 and <= 29 && glyph.Width is >= 8 and <= 22 &&
+                Cv2.ContourArea(stroke) >= 80) return true;
         }
         return false;
     }

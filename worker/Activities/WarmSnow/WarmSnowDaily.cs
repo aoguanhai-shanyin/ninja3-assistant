@@ -26,6 +26,9 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
     private long nextAction, nextGroundDodgeAt, started, lastTransition, generation, lastBattle;
     private long awaitingSince;
     private Task<bool>? pending;
+    private WarmSnowRunPage? pendingPortal;
+    private bool pendingRoomMenu;
+    private long roomMenuDeadline;
     private WarmSnowClaimAction pendingClaim;
     private const string UnknownState = "加载或未知";
     private string previous = "", lastConfirmedState = "";
@@ -75,6 +78,12 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             difficultyVerified: difficultyVerified);
         if (run.Stage == WarmSnowRunStage.SafeRoom)
             run = WarmSnowSafeRoom.Resolve(reader, rgba, run, exploreAfterDaily);
+        // A resumed daily can have only an unlabelled door at the screen edge.
+        // Prefer all regular room targets and require the actual daily readback.
+        if (!exploreAfterDaily && !readTasks && relicTaskClaimed && !killTaskClaimed && kills is >= 0 and < 3 &&
+            run is { Stage: WarmSnowRunStage.SafeRoom, Exit: not null } && blankPortalTries < 2 &&
+            WarmSnowUnlabelledPortal.Read(rgba) is { } door)
+            run = new(WarmSnowRunStage.Portal, door, run.Exit, Unlabelled: true);
     }
 
     public void Decide(FrameStamp frame, TouchLoop touch) => Decide(frame, touch, Qpc.Now);
@@ -88,6 +97,8 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             generation = frame.Generation;
             pageWait.Reset();
             pending = null;
+            pendingPortal = null;
+            pendingRoomMenu = false;
             pendingRestStatue = false;
             pendingClaim = WarmSnowClaimAction.None;
             claims.Reset();
@@ -100,6 +111,16 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             if (pending.IsCompletedSuccessfully && pending.Result)
             {
                 claims.ConfirmDispatch(pendingClaim, now);
+                if (pendingPortal is { } portal)
+                {
+                    portalIssued = true;
+                    if (portal.Unlabelled) blankPortalTries++;
+                    rooms++;
+                }
+                // The server can take over 30 s to open inventory before a temporary
+                // exit. Allow one bounded wait only for a dispatched recovery tap.
+                if (pendingRoomMenu && roomMenuDeadline == 0)
+                    roomMenuDeadline = awaitingSince + Qpc.Milliseconds(45_000);
                 if (pendingRestStatue)
                 {
                     approachedRestStatue = true;
@@ -107,6 +128,8 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
                 }
             }
             pending = null;
+            pendingPortal = null;
+            pendingRoomMenu = false;
             pendingRestStatue = false;
             pendingClaim = WarmSnowClaimAction.None;
         }
@@ -192,7 +215,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             status(state == UnknownState ? "自动恢复 · 雪落忍界 · 连续 69 秒未识别画面，等待确认本局进度。" :
                 "恢复失败 · 雪落忍界 · " + deferred);
         }
-        if (now - lastTransition > Qpc.Milliseconds(90_000))
+        if (now - lastTransition > Qpc.Milliseconds(90_000) && now >= roomMenuDeadline)
         {
             completion.TrySetException(new ActivityDeferredTodayException(deferred ?? "雪落忍界未确认进度。"));
             return;
@@ -351,7 +374,8 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         }
         if (deferred is not null || handoff.Returning || checkReachedSafeRoom)
         {
-            Tap(run.Exit, 1600);
+            if (Tap(run.Exit, 1600))
+                pendingRoomMenu = deferred is not null && run.Stage == WarmSnowRunStage.SafeRoom;
             return;
         }
 
@@ -388,13 +412,14 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
         if (run.Stage == WarmSnowRunStage.SkipLoot && !portalIssued) return;
         if (run.Stage == WarmSnowRunStage.SafeRoom) return;
         if (run.Stage == WarmSnowRunStage.RestStatueApproach && approachedRestStatue) return;
-        if (run.Stage == WarmSnowRunStage.Portal && Tap(run.Point, 2100))
+        if (run.Stage == WarmSnowRunStage.Portal)
         {
-            portalIssued = true;
-            if (run.Unlabelled) blankPortalTries++;
-            rooms++;
+            // Recognize ran before this frame consumed the previous press receipt.
+            if ((!run.Unlabelled || blankPortalTries < 2) && Tap(run.Point, 2100))
+                pendingPortal = run;
+            return;
         }
-        else if (run.Stage != WarmSnowRunStage.Portal && Tap(run.Point, run.Stage switch
+        if (Tap(run.Point, run.Stage switch
         {
             WarmSnowRunStage.TempleExit or WarmSnowRunStage.SkipLoot or WarmSnowRunStage.ChapterConfirm => 2900,
             WarmSnowRunStage.EmptySlot or WarmSnowRunStage.Equip or WarmSnowRunStage.Gear when exploreAfterDaily => 680,

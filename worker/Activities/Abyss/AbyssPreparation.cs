@@ -6,6 +6,32 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
 {
     internal enum DungeonDecision { Wait, Cleared, Challenge, SkipZeroContribution, Recheck }
 
+    internal readonly record struct ChallengeEntry(long SubmittedAt, Task<bool>? Receipt, bool Retried = false)
+    {
+        private bool Pressed => Receipt is { IsCompletedSuccessfully: true } && Receipt.Result;
+
+        internal bool HoldPreparation(long now) => Retried || Receipt is { IsCompleted: false } ||
+            Pressed && now - SubmittedAt < Qpc.Milliseconds(4000);
+
+        internal bool TimedOut(AbyssPhase phase, long progressAt, long now) =>
+            phase == AbyssPhase.Unknown && Pressed
+                ? now - SubmittedAt >= Qpc.Milliseconds(90_000)
+                : now - progressAt > Qpc.Milliseconds(35_000);
+    }
+
+    internal readonly record struct FreeRelayPress(ScreenPoint Button, long SubmittedAt, Task<bool>? Receipt, int PriorPresses)
+    {
+        private bool Pressed => Receipt is { IsCompletedSuccessfully: true } && Receipt.Result;
+        internal int Delivered => PriorPresses + (Pressed ? 1 : 0);
+
+        // Only the current frame can establish a zero price. A stale selection
+        // may be retried once, on the same button, after the game has had time to switch.
+        internal bool MaySubmit(ScreenPoint? freeButton, long now) =>
+            freeButton.HasValue && Receipt is not { IsCompleted: false } &&
+            (Delivered == 0 || Delivered == 1 && freeButton == Button &&
+                (!Pressed || now - SubmittedAt >= Qpc.Milliseconds(2500)));
+    }
+
     internal static DungeonDecision ReviewDungeon(AbyssReward[] rewards, int consecutiveZeros, int unreadableResults)
     {
         if (rewards.Any(state => state is AbyssReward.Unknown or AbyssReward.Available))
@@ -22,7 +48,7 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
 
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true, abyssResult: true);
     private readonly AbyssVision vision = new(new BountyBattleReader(assets));
-    private readonly AbyssDungeonCombat combat = new(assets);
+    private readonly AbyssDungeonCombat combat = new(assets, preparation: true);
     private const int CoinDungeon = 2;
     // In an explicit review each dungeon is entered once, even if its rewards were already claimed.
     private readonly bool review = Environment.GetCommandLineArgs().Contains("--review-prep-three");
@@ -45,6 +71,8 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
     private long nextTap;
     private int nextDungeon;
     private int? challenge;
+    private ChallengeEntry entry;
+    private FreeRelayPress relayPress;
     private int zeroResults, unreadableResults, completedRounds;
     private readonly List<int> zeroDungeons = [];
     private bool inRound;
@@ -100,6 +128,11 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
         }
         if (screen.Phase != previous)
         {
+            if (entry.Receipt is not null && screen.Phase is not (AbyssPhase.Preparation or AbyssPhase.Unknown))
+            {
+                entry = default;
+                challenge = null;
+            }
             previous = screen.Phase;
             combat.ResetObstacle();
             touch.ChangeScene(frame);
@@ -107,12 +140,17 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
         }
         if (screen.Phase == AbyssPhase.Battle && !leaving)
         {
+            if (relayPress.Receipt is not null)
+            {
+                combat.ResetTimers();
+                relayPress = default;
+            }
             inRound = true;
             progressAt = now;
             combat.Update(screen, rgba, touch, now, nextDungeon == CoinDungeon, useCourseAvoidance);
             return;
         }
-        if (now - progressAt > Qpc.Milliseconds(35_000))
+        if (entry.TimedOut(screen.Phase, progressAt, now))
         {
             completion.TrySetException(new InvalidOperationException("未确认深渊备战页面或结算进度。"));
             return;
@@ -143,12 +181,21 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
         }
         if (screen.Phase == AbyssPhase.Relay)
         {
-            if (inRound && screen.FreeRelay is { } relay && Tap(relay))
-                combat.ResetTimers();
+            if (inRound && screen.FreeRelay is { } relay && relayPress.MaySubmit(relay, now))
+            {
+                var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (Tap(relay, pressed: pressed))
+                    relayPress = new(relay, now, pressed.Task, relayPress.Delivered);
+            }
             return;
         }
         if (screen.Phase == AbyssPhase.Preparation && screen.Dungeon is { } dungeon)
         {
+            relayPress = default;
+            // The old preparation screen can persist after Start. Only retry the same
+            // challenge once, never reopen rewards while the game is switching scenes.
+            if (entry.HoldPreparation(now) || entry.Receipt is not null && dungeon != nextDungeon)
+                return;
             if (reviewAwaitingMenu)
             {
                 reviewAwaitingMenu = false;
@@ -174,11 +221,12 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
             }
             if (challenge == dungeon || review)
             {
-                if (Tap(screen.StartChallenge, 1200))
+                var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (Tap(screen.StartChallenge, 1200, pressed))
                 {
                     inRound = true;
                     resultRecorded = false;
-                    challenge = null;
+                    entry = new(now, pressed.Task, Retried: entry.Receipt is not null);
                     combat.ResetTimers();
                 }
                 return;
@@ -313,7 +361,9 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
 
         bool OpenSign(Rect source, ScreenPoint point)
         {
-            foreach (var hit in OcrLabels.Find(result!.Words, "备战副本", new(0, 0, source.Width * 3, source.Height * 3)))
+            // On Friday the same courtyard route is labelled 深渊挑战. Only the
+            // adventure page below can establish whether preparation is still open.
+            foreach (var hit in OcrLabels.Find(result!.Words, "备战副本|深[渊淵]挑战", new(0, 0, source.Width * 3, source.Height * 3)))
             {
                 Rect b = hit.Bounds;
                 Rect glyphs = new(source.X + b.X / 3, source.Y + b.Y / 3,
@@ -377,9 +427,9 @@ internal sealed class AbyssPreparation(string assets, OcrQueue ocr) : IAbyssPrep
             }
         }
 
-        bool Tap(ScreenPoint? control, int wait = 700)
+        bool Tap(ScreenPoint? control, int wait = 700, TaskCompletionSource<bool>? pressed = null)
         {
-            if (control is not { } point || !screen.Tap(point, touch))
+            if (control is not { } point || !screen.Tap(point, touch, pressed: pressed))
                 return false;
             nextTap = now + Qpc.Milliseconds(wait);
             progressAt = now;

@@ -11,6 +11,7 @@ internal sealed class MailboxRewards(string assets) : IActivityStatus
     private readonly Mat rgba = new();
     private readonly VerifiedPageWait<GameScene> pageWait = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private FrameStamp? previousInbox;
     private long started, nextTap, generation, bulkAt;
     private int bulkAttempts;
     private bool pending, bulkPending, bulkChecked, gotRewards, returning;
@@ -39,6 +40,9 @@ internal sealed class MailboxRewards(string assets) : IActivityStatus
         bool home = navigation.ReadLoginHome(rgba, allowDailyVariant: true);
         bool mailbox = Visible(rgba);
         bool inbox = mailbox && Match("title") is not null;
+        bool stableInbox = inbox && previousInbox is { } prior && prior.Generation == frame.Generation &&
+            frame.Sequence > prior.Sequence && frame.CapturedAt > prior.CapturedAt;
+        previousInbox = inbox ? frame : null;
         if (now < nextTap && !pageWait.Confirm(frame, inbox ? GameScene.Mailbox :
             home && !mailbox ? GameScene.Home : GameScene.Unknown)) return;
         pageWait.Reset();
@@ -58,6 +62,9 @@ internal sealed class MailboxRewards(string assets) : IActivityStatus
             }
             if (bulkPending && now - bulkAt <= Qpc.Milliseconds(2700)) return;
             if (pending && !bulkPending && Match("claimed") is not null) ConfirmPayout();
+            // The bulk button overlaps the treasure shortcut on the home screen.
+            // Do not claim on the first transient inbox frame after a slow open.
+            if (!stableInbox) return;
             if (!pending && Match("claim") is { } claim &&
                 WeekendVision.Share(rgba, new(claim.X - 56, claim.Y - 17, 112, 34), BattlePassPage.IsGold, step: 2) > .25 && Tap(claim))
             {
@@ -75,8 +82,10 @@ internal sealed class MailboxRewards(string assets) : IActivityStatus
 
         ScreenPoint? Match(string name) => navigation.Match("daily-cleanup/mail-" + name);
 
+        // A second press during opening can dismiss the inbox. VerifiedPageWait
+        // still advances immediately on two fresh destination frames.
         bool AtHome() => returning ? completion.TrySetResult() :
-            Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenMail), destination: GameScene.Mailbox);
+            Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenMail), wait: 3000, destination: GameScene.Mailbox);
 
         void ConfirmPayout()
         {
@@ -98,6 +107,7 @@ internal sealed class MailboxRewards(string assets) : IActivityStatus
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (target is not { } point ||
                 !new GameScreen(frame, GameScene.Unknown).TapAt(point, touch, holdMs: 65, pressed: receipt)) return false;
+            previousInbox = null;
             if (receipt is not null) pageWait.Begin(frame, destination, receipt.Task, 65);
             nextTap = now + Qpc.Milliseconds(wait);
             return true;

@@ -69,6 +69,21 @@ public sealed class FamilyAbyssNinjutsuTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("hayabusa")]
+    [InlineData("weili")]
+    [InlineData("pepper")]
+    [InlineData("blood")]
+    public async Task ARecognizedPrimaryCanStartWithNoTreasureGold(string name)
+    {
+        await touch.Initialized;
+        Cv2.Circle(frame, new Point(Ultimate.X, Ultimate.Y), 50, Scalar.All(255), 5);
+        Draw(name, Ultimate);
+        Assert.Equal(Ultimate, NinjutsuGauge.FindFull(frame));
+        await Until(() => device.DownCount == 1, Ultimate);
+        Assert.Equal(Ultimate, Assert.Single(device.Presses));
+    }
+
     [Fact]
     public async Task HayabusaCastsOnceEvenWhenItsReadyIconStaysOnScreen()
     {

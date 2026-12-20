@@ -11,9 +11,9 @@ internal static class BountyOwnedOrderPage
     private const string RankTitle = @"(?<![A-Z+])(?:SS\+?|S)(?:级)?(?:[召诏]令)?悬赏(?:令)?";
 
     // On the same parchment page, the public board has a yellow footer. The personal list has a blue one.
-    internal static bool IsList(Mat rgba)
+    internal static bool IsList(Mat rgba, bool bottomUp = false)
     {
-        using var button = new Mat(rgba, new Rect(1030, 642, 32, 10));
+        using var button = new Mat(rgba, new Rect(1030, bottomUp ? rgba.Rows - 652 : 642, 32, 10));
         var color = Cv2.Mean(button);
         return color.Val0 < 120 && color.Val1 > 125 && color.Val2 > 192 && color.Val2 - color.Val1 > 30;
     }

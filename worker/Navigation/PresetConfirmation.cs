@@ -42,6 +42,10 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private bool waitingForUpdate;
     private long nextMenuCheck;
     private long loginRetryAt;
+    private long networkRetryAt;
+    private long reconnectUntil;
+    private int networkRetryMs;
+    private bool channelLoginError;
 
     public Task<bool> Completion => completion.Task;
     public int CaptureRate => current == Modal.None ? downstream?.CaptureRate ?? FrameLoop.FullRate : FrameLoop.MenuRate;
@@ -59,11 +63,11 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 downloadButton = controls.ReadResourceUpdate(rgba);
             }
             current = downloadButton.HasValue ? Modal.ResourceDownload :
-                networkOnly ? (BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None) :
+                networkOnly ? (NetworkVisible(raw) ? Modal.Network : Modal.None) :
                 PresetSwitch.IsVisible(raw, rgba: true, bottomUp: true) ? Modal.Preset :
                 downstream is null ? Modal.None :
                 BannerVisible(raw, 259, 265, 452, 457) ? Modal.Update :
-                BannerVisible(raw, 241, 249, 467, 476) ? Modal.Network : Modal.None;
+                NetworkVisible(raw) ? Modal.Network : Modal.None;
             if (current is not (Modal.None or Modal.ResourceDownload))
             {
                 Cv2.Flip(raw, rgba, FlipMode.X);
@@ -120,9 +124,10 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             }
             if (relaunch is { IsCompleted: false })
                 current = Modal.LoginTransition;
-            if (current == Modal.None && pendingPress is { Dialog: Modal.ResourceDownload or Modal.Update })
+            if (current == Modal.None && pendingPress is { Dialog: Modal.ResourceDownload or Modal.Update or Modal.Network })
                 current = Modal.LoginTransition;
-            if (current == Modal.None && (waitingForGame || waitingForUpdate) && controls is not null)
+            if (current == Modal.None && controls is not null &&
+                (waitingForGame || waitingForUpdate || stamp.CapturedAt < reconnectUntil))
             {
                 if (stamp.CapturedAt >= nextMenuCheck)
                 {
@@ -133,12 +138,14 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                         waitingForGame = false;
                         waitingForUpdate = false;
                         loginRetryAt = 0;
+                        networkRetryAt = reconnectUntil = 0;
+                        networkRetryMs = 0;
                         restartTried = false;
                         if (home) status?.Invoke("已进入游戏主页。");
                     }
                     nextMenuCheck = stamp.CapturedAt + Qpc.Milliseconds(250);
                 }
-                if (waitingForUpdate || waitingForGame && downstream is DailySequence)
+                if (waitingForUpdate || (waitingForGame || stamp.CapturedAt < reconnectUntil) && downstream is DailySequence)
                     current = Modal.LoginTransition;
             }
         }
@@ -160,7 +167,10 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             if (sentAction.Pressed.IsCompletedSuccessfully && sentAction.Pressed.Result)
             {
                 if (sentAction.Dialog == Modal.Preset && sentAction.SwitchedPreset && !pressed) presetChanged?.Invoke();
-                pressed = true;
+                // A slow SDK receipt still counts for the action it belongs to,
+                // but must not mark a newly opened dialog as already pressed.
+                bool sameDialog = owned == sentAction.Dialog;
+                if (sameDialog || downstream is null) pressed = true;
                 if (sentAction.Dialog is Modal.ResourceDownload or Modal.Update)
                 {
                     waitingForUpdate = true;
@@ -177,6 +187,22 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                     // The SDK briefly returns to the enabled button between sign-in and the game loading screen.
                     loginRetryAt = now + Qpc.Milliseconds(12_000);
                     status?.Invoke("已点击登录，等待进入游戏。");
+                }
+                else if (sentAction.Dialog == Modal.Network && !networkOnly)
+                {
+                    // A failed connection briefly hides the prompt, which resets
+                    // nextAction. Back off across those transitions, not other UI.
+                    networkRetryMs = networkRetryAt == 0 || now - networkRetryAt > Qpc.Milliseconds(60_000)
+                        ? 6000 : Math.Min(networkRetryMs * 2, 60_000);
+                    networkRetryAt = now + Qpc.Milliseconds(networkRetryMs);
+                    // A reconnect may return directly to a battle unknown to the menu reader.
+                    // Suppress transient loading frames without waiting forever for a home screen.
+                    if (downstream is DailySequence)
+                    {
+                        reconnectUntil = now + Qpc.Milliseconds(6000);
+                        nextMenuCheck = 0;
+                    }
+                    status?.Invoke($"已点击网络提示，等待游戏恢复连接。若仍有异常，{networkRetryMs / 1000} 秒后重试。");
                 }
                 else if (sentAction.Dialog == Modal.FamilyBossInvite)
                 {
@@ -195,10 +221,13 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                     winterClaimUntil = now + Qpc.Milliseconds(15_000);
                 else if (sentAction.Dialog == Modal.ChannelPromotion)
                     status?.Invoke("已点击关闭 4399 渠道推广弹窗。");
-                nextAction = now + Qpc.Milliseconds(sentAction.Dialog switch
-                {
-                    Modal.ResourceDownload or Modal.WinterCalendar or Modal.WinterGift => 0, Modal.Update when restartButton is not null => 0, Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
-                });
+                if (sameDialog)
+                    nextAction = now + Qpc.Milliseconds(sentAction.Dialog switch
+                    {
+                        Modal.ResourceDownload or Modal.WinterCalendar or Modal.WinterGift => 0,
+                        Modal.Update when restartButton is not null => 0,
+                        Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
+                    });
             }
             pendingPress = null;
             acceptingFamilyBoss = false;
@@ -218,21 +247,34 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         }
 
         clearFrames = 0;
+        if (downstream is null && startedAt != 0 && (networkOnly || owned == current) &&
+            now - startedAt > Qpc.Milliseconds(8_000))
+            throw new InvalidOperationException(current switch
+            {
+                Modal.Preset => "无法确认默认方案弹窗已关闭。",
+                Modal.Update => "无法确认游戏客户端更新弹窗已关闭。",
+                _ => "游戏断线提示尚未关闭。"
+            });
         if (current is Modal.Login or Modal.LoginTransition or Modal.Network or Modal.Update or Modal.ResourceDownload or Modal.ChannelPromotion && downstream is DailySequence daily)
             daily.WaitForLogin();
         if (owned != current)
         {
             owned = current;
-            pressed = false;
+            // A one-shot network check owns one deadline, even if the prompt flickers.
+            if (!networkOnly || startedAt == 0)
+            {
+                pressed = false;
+                startedAt = now;
+            }
             request = null;
-            startedAt = now;
             nextAction = 0;
             if (current is Modal.Network or Modal.Update or Modal.ResourceDownload)
                 loginRetryAt = 0;
             touch.ChangeScene(stamp);
             return;
         }
-        if (current == Modal.LoginTransition || pendingPress is not null || now < nextAction ||
+        if (current == Modal.LoginTransition || pendingPress is not null || now < nextAction || networkOnly && pressed ||
+            current == Modal.Network && now < networkRetryAt ||
             current == Modal.Login && loginRetryAt != 0 &&
             (now < loginRetryAt || now - startedAt < Qpc.Milliseconds(1500)))
             return;
@@ -329,13 +371,6 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             return;
         }
         if (current == Modal.Update && pressed) return;
-        if (downstream is null && now - startedAt > Qpc.Milliseconds(8_000))
-            throw new InvalidOperationException(current switch
-            {
-                Modal.Preset => "无法确认默认方案弹窗已关闭。",
-                Modal.Update => "无法确认游戏客户端更新弹窗已关闭。",
-                _ => "游戏断线提示尚未关闭。"
-            });
         var result = ocr.TakeConfirmed(stamp, item => request == item.Frame &&
             (current != Modal.Preset || PresetSwitch.SameDialog(evidence, bgra, difference)));
         if (result is not null || request is { } sent &&
@@ -359,7 +394,17 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         if (request is null)
         {
             bgra.CopyTo(evidence);
-            ocr.Submit(stamp, current.ToString(), bgra);
+            if (current == Modal.Network)
+            {
+                // The channel login dialog includes a per-request identifier below the reason.
+                if (channelLoginError)
+                {
+                    Cv2.Rectangle(evidence, new Rect(265, 356, 750, 54), Scalar.White, -1);
+                    ocr.Submit(stamp, current.ToString(), evidence, new Rect(258, 208, 762, 304));
+                }
+                else ocr.Submit(stamp, current.ToString(), evidence, new Rect(340, 240, 600, 350));
+            }
+            else ocr.Submit(stamp, current.ToString(), bgra);
             request = stamp;
         }
     }
@@ -378,9 +423,38 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         OcrLabels.Hit? Read(string pattern, Rect area)
         {
             var hits = OcrLabels.Find(words, pattern, area);
+            // On white channel dialogs the bright mask compares mostly background.
             return hits.Length == 1 &&
-                (OcrLabels.SameGlyphs(evidence, bgra, hits[0].Bounds, 5) ||
+                ((current != Modal.Network || !channelLoginError) && OcrLabels.SameGlyphs(evidence, bgra, hits[0].Bounds, 5) ||
                  OcrLabels.SameGlyphs(evidence, bgra, hits[0].Bounds, 5, dark: true)) ? hits[0] : null;
+        }
+    }
+
+    private unsafe bool NetworkVisible(Mat raw)
+    {
+        channelLoginError = LoginPage.EmptyLoginResponseVisible(raw);
+        if (channelLoginError) return true;
+        if (!BannerVisible(raw, 241, 249, 467, 476) && !BannerVisible(raw, 249, 253, 464, 469))
+            return false;
+        // The same borders appear on squad and team dialogs. A four-character
+        // network title has white strokes on both sides of their shorter 提示.
+        return TitleInk(568) && TitleInk(675);
+
+        bool TitleInk(int left)
+        {
+            int ink = 0;
+            for (int y = 264; y < 303; y += 3)
+            {
+                Vec4b* row = (Vec4b*)raw.Ptr(FrameLoop.Height - 1 - y);
+                for (int x = left; x < left + 37; x += 3)
+                {
+                    var p = row[x];
+                    int low = Math.Min(p.Item0, Math.Min(p.Item1, p.Item2));
+                    int high = Math.Max(p.Item0, Math.Max(p.Item1, p.Item2));
+                    if (low > 130 && high - low < 30 && ++ink >= 8) return true;
+                }
+            }
+            return false;
         }
     }
 

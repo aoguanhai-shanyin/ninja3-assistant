@@ -25,14 +25,12 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
     private ScreenPoint? reverseEntry;
     private GameScene previous = GameScene.Unknown;
     private long lastAction;
-    private long lastRefresh;
+    private readonly TeamBoardJoin boardJoin = new(joinInterval);
     private long sceneSince;
     private long joinedAt;
     private long settlementAt;
     private int hallSwipes;
-    private ScreenPoint? joinPoint;
     private bool joined;
-    private bool attempted;
     private bool fought;
     private bool returning;
 
@@ -44,27 +42,42 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
     public void Resume()
     {
         returning = Parked = false;
+        boardJoin.Reset();
         lastAction = sceneSince = 0;
     }
 
     public CaptureContext CaptureMode => screen.Scene switch
     {
         GameScene.BountyBoard => CaptureContext.Responsive,
+        GameScene.TeamRoom or GameScene.Unknown when joined && !fought &&
+            Qpc.Now - joinedAt < Qpc.Milliseconds(8500) &&
+            (!screen.Is(GameScene.TeamRoom) || screen.Ready is not null) => CaptureContext.Responsive,
         GameScene.Battle => CaptureContext.Combat,
         _ => CaptureContext.Work
     };
 
     public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {
-        screen = reader.ReadMuMu(stamp, pixels, rgba);
+        if (screen.Is(GameScene.BountyBoard) && !returning &&
+            reader.ReadLiveBountyBoard(stamp, pixels, rank, reverse: true, boardJoin.CheckRefreshOnCard) is { } live)
+        {
+            screen = new(stamp, GameScene.BountyBoard);
+            board = live;
+            decline = reverseEntry = null;
+            return;
+        }
+        GameScreenReader.CopyUpright(pixels, rgba);
+        reader.PrepareUprightGray(rgba);
         decline = reader.DeclineTeamInvitation();
+        screen = (joined && !fought && decline is null ? reader.ReadVerifiedSRoom(stamp) : null)
+            ?? reader.ReadPreparedUpright(stamp, rgba);
         reverseEntry = decline is null && screen.Is(GameScene.Unknown) ? reader.OpenReverseBounty() : null;
         if (reverseEntry is not null)
             screen = screen with { Scene = GameScene.ReverseBountyMenu };
         else if (screen.Is(GameScene.Unknown) && reader.IsHall())
             screen = screen with { Scene = GameScene.Hall };
         board = decline is null && screen.Is(GameScene.BountyBoard)
-            ? reader.ReadBountyBoard(stamp, rgba, rank, reverse: true, rgba: true) : null;
+            ? reader.ReadPreparedBountyBoard(stamp, rgba, rank, reverse: true, rgba: true) : null;
         battle = decline is null && screen.Scene is GameScene.Unknown or GameScene.Battle
             ? battleReader.Read(stamp, rgba) : new(stamp, BountyTerrain.Unconfirmed, null);
         if (battle.Active)
@@ -88,6 +101,7 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
         if (screen.Scene != previous)
         {
             GameScene exited = previous;
+            if (exited == GameScene.BountyBoard && !boardJoin.JoinPressed) joined = false;
             previous = screen.Scene;
             rewardRequest = null;
             nextRewardRead = 0;
@@ -95,7 +109,8 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
                 sceneSince = now;
             if (screen.Is(GameScene.BountyBoard) && exited is GameScene.Settlement or GameScene.Battle or GameScene.TeamRoom)
             {
-                joined = fought = attempted = false;
+                boardJoin.Reset();
+                joined = fought = false;
             }
             if (screen.Scene is GameScene.BountyBoard or GameScene.ReverseBountyMenu)
             {
@@ -135,7 +150,12 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
                     skillHud: rgba);
             return;
         }
-        if (joined && screen.Is(GameScene.TeamRoom)) ReadRoomRewardLimit(stamp);
+        if (joined && screen.Is(GameScene.TeamRoom))
+        {
+            if (screen.Ready is not null && now >= lastAction && reader.BountyMatches("room-grade-S") &&
+                now - sceneSince < Qpc.Milliseconds(60_000) && Tap(screen.Ready, 800)) return;
+            ReadRoomRewardLimit(stamp);
+        }
         if (now < lastAction)
             return;
         if (board is { } teams)
@@ -148,32 +168,20 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
                     throw new InvalidOperationException("未确认逆袭悬赏等级筛选。");
                 return;
             }
-            bool sameTeam = joined && teams.JoinS == joinPoint && now - joinedAt < Qpc.Milliseconds(5000);
-            if ((!attempted || sameTeam) && teams.JoinSRoom(touch, reverse: true))
+            var action = boardJoin.Update(screen, touch, now, teams.JoinS, teams.Refresh, teams.Feedback);
+            if (action == BoardAction.Join)
             {
-                if (!joined)
-                {
-                    joinedAt = now;
-                }
-                attempted = joined = true;
-                joinPoint = teams.JoinS;
-                lastAction = now + Qpc.Milliseconds(joinInterval);
-                return;
+                if (!joined) joinedAt = now;
+                joined = true;
             }
-            if (joined && teams.Feedback != JoinFeedback.Unavailable && now - joinedAt < Qpc.Milliseconds(5000))
-                return;
-            if (now - lastRefresh >= Qpc.Milliseconds(1000) && teams.RefreshTeams(touch))
-            {
-                lastRefresh = now;
-                lastAction = now + Qpc.Milliseconds(180);
-                attempted = joined = false;
-            }
+            else if (!boardJoin.Joining) joined = false;
             return;
         }
         switch (screen.Scene)
         {
             case GameScene.Home:
-                joined = attempted = fought = false;
+                boardJoin.Reset();
+                joined = fought = false;
                 hallSwipes = 0;
                 Tap(screen.Find(GameControl.OpenGatheringHall), 3000);
                 break;

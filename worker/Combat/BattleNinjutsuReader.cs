@@ -58,7 +58,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
     }
 
     internal (ScreenPoint? Ready, ScreenPoint? FollowUp) ReadButtons(Mat rgba, bool onRope,
-        bool allowWhiteCharge = false, Mat? frameGray = null)
+        bool allowWhiteCharge = true, Mat? frameGray = null)
     {
         if (frameGray is null)
         {
@@ -72,7 +72,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
     }
 
     internal (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, Mat gray, bool onRope,
-        bool allowWhiteCharge = false) => Read(rgba, gray, onRope, allowWhiteCharge, needVisibility: true);
+        bool allowWhiteCharge = true) => Read(rgba, gray, onRope, allowWhiteCharge, needVisibility: true);
 
     private (bool Visible, ScreenPoint? Ready, ScreenPoint? FollowUp) Read(Mat rgba, Mat gray, bool onRope,
         bool allowWhiteCharge, bool needVisibility)
@@ -88,11 +88,8 @@ internal sealed class BattleNinjutsuReader : IDisposable
                     return (true, new(55, 60), null);
             }
         }
-        if (alternateNinjutsu is not null)
-        {
-            var point = alternateNinjutsu(rgba, gray);
-            return (point.HasValue, point, null);
-        }
+        // A scene-specific primary can be absent while the standard combo is visible.
+        if (alternateNinjutsu?.Invoke(rgba, gray) is { } alternate) return (true, alternate, null);
         if (ReadPurpleChain(rgba) is { } purple) return (true, null, purple);
         // The bounty scene reader also needs uncharged but visible icons. Button-only
         // callers can reject a HUD missing all three kinds of color evidence.
@@ -100,10 +97,10 @@ internal sealed class BattleNinjutsuReader : IDisposable
         var expanded = ReadExpandedButton(rgba);
         if (expanded.FollowUp.HasValue && expandedReadyHand is not null)
         {
-            // Both a gold arc and the instruction hand obscure white samples.
+            // The instruction hand can obscure charge samples on a full blue primary.
             // Confirm a full primary before interpreting the gaps as a running timer.
             var center = new ScreenPoint(82, 338);
-            if (AbyssVision.IsFullFamilyGauge(rgba, center.X, center.Y, 64) && AbyssVision.FamilyGaugeHasGold(rgba, center))
+            if (NinjutsuGauge.IsFull(rgba, center.X, center.Y, 64) && NinjutsuGauge.HasGold(rgba, center))
                 return (true, center, null);
             if (ReadExpandedReadyPrompt(rgba, gray) is { } ready) return (true, ready, null);
         }
@@ -186,8 +183,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
             for (int r = 59; r <= 67; r += 2)
             {
                 var pixel = rgba.At<Vec4b>(expected.Y + ray.Y * r / 100, expected.X + ray.X * r / 100);
-                int low = WeekendVision.Minimum(pixel);
-                if (low < 195 || WeekendVision.Maximum(pixel) - low > 50) continue;
+                if (!NinjutsuGauge.White(pixel) && !NinjutsuGauge.Gold(pixel)) continue;
                 lit++;
                 break;
             }
@@ -282,7 +278,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
         if (Fraction(rgba, new(point.X - 22, point.Y - 22, 44, 44), static p =>
             p.Item2 >= 175 && p.Item2 - p.Item0 >= 65 && p.Item1 - p.Item0 >= 35) < .42)
             return false;
-        int visible = 0, white = 0;
+        int visible = 0, lit = 0;
         foreach (Point ray in WalletArc)
         {
             if (point.Y <= 110 && point.X + ray.X / 2 >= 70 && point.Y + ray.Y / 2 <= 43) continue;
@@ -292,13 +288,12 @@ internal sealed class BattleNinjutsuReader : IDisposable
                 int x = point.X + (int)Math.Round(ray.X * radius / 100.0);
                 int y = point.Y + (int)Math.Round(ray.Y * radius / 100.0);
                 Vec4b pixel = rgba.At<Vec4b>(y, x);
-                int low = WeekendVision.Minimum(pixel);
-                if (low <= 195 || WeekendVision.Maximum(pixel) - low >= 50) continue;
-                white++;
+                if (!NinjutsuGauge.White(pixel) && !NinjutsuGauge.Gold(pixel)) continue;
+                lit++;
                 break;
             }
         }
-        return white >= visible - (point.Y <= 110 ? 3 : 7);
+        return lit >= visible - (point.Y <= 110 ? 3 : 7);
     }
 
     private static readonly Point[] WalletArc = Enumerable.Range(0, 48)
@@ -329,8 +324,7 @@ internal sealed class BattleNinjutsuReader : IDisposable
                     illuminated = true;
                     break;
                 }
-                int low = WeekendVision.Minimum(pixel);
-                illuminated |= low >= 195 && WeekendVision.Maximum(pixel) - low <= 50;
+                illuminated |= NinjutsuGauge.White(pixel);
             }
             if (illuminated) lit++;
             else if (++missing > Arc.Length - 28) break;

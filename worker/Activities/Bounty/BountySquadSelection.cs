@@ -26,6 +26,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
     private long started, nextAction, generation;
     private string? name;
     private Task<bool>? equipConfirmation;
+    private FrameStamp? equipPrompt;
     private int revealAttempts;
     private bool setupVisible;
     public bool Enabled => squad != 0;
@@ -51,6 +52,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         request = null;
         name = null;
         equipConfirmation = null;
+        equipPrompt = null;
         revealAttempts = 0;
     }
 
@@ -79,13 +81,22 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         long now = Qpc.Now;
         if (now - started > Qpc.Milliseconds(45_000))
             throw new InvalidOperationException($"未确认{activity}小队 {squad} 已启用（阶段 {stage}，小队页 {setupVisible}，方案列表 {ListVisible}）。");
-        if (now < nextAction) return true;
+        if (now < nextAction || equipConfirmation is { IsCompleted: false }) return true;
+        if (equipPrompt is { } prompt)
+        {
+            // A missed down can reuse the confirmed prompt once. Any pixel or
+            // scene change requires a fresh OCR result before tapping again.
+            equipPrompt = null;
+            if (stage == Stage.Equip && CanRepeatEquip(prompt, frame, equipConfirmation, evidence, current) && ConfirmEquip())
+                return true;
+        }
+        bool equipPressed = equipConfirmation is { IsCompletedSuccessfully: true, Result: true };
         if (stage == Stage.Return)
         {
             if (!screen.Is(fromHome ? GameScene.Home : GameScene.TeamRoom)) return true;
             remembered.Squad = squad;
             Active = false;
-            status?.Invoke(equipConfirmation is { IsCompletedSuccessfully: true, Result: true }
+            status?.Invoke(equipPressed
                 ? $"{activity}已切换至小队 {squad}（{name}）。" :
                 $"{activity}当前已是小队 {squad}（{name}），无需切换。");
             return true;
@@ -97,7 +108,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         }
         if (ListVisible)
         {
-            ChooseFromList();
+            if (!equipPressed) ChooseFromList();
             return true;
         }
         // The setup page can omit 默认模式选择. Once the fixed controls confirm the
@@ -123,6 +134,17 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
         }
         return true;
 
+        bool ConfirmEquip()
+        {
+            var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!Tap(new(810, 530), pressed)) return false;
+            remembered.Forget();
+            equipConfirmation = pressed.Task;
+            // Read the short result toast promptly. Only an undelivered tap may be retried.
+            nextAction = now + Qpc.Milliseconds(100);
+            return true;
+        }
+
         void Act(OcrQueue.Word[] words)
         {
             OcrLabels.Hit? Find(string pattern, Rect area)
@@ -143,16 +165,10 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
             if (stage == Stage.Equip && Find(EquipQuestionPattern, EquipQuestion) is { } question &&
                 Find("^取消$", EquipCancelLabel) is not null)
             {
+                if (equipPressed) return;
                 name = question.Text[3..^7];
-                if (Find("确定", new(700, 490, 230, 80)) is not null)
-                {
-                    var pressed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                    if (Tap(new(810, 530), pressed))
-                    {
-                        remembered.Forget();
-                        equipConfirmation = pressed.Task;
-                    }
-                }
+                if (Find("确定", new(700, 490, 230, 80)) is not null && ConfirmEquip())
+                    equipPrompt = frame;
                 return;
             }
             if (page)
@@ -163,6 +179,9 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
                     return;
                 }
                 Rect? selected = SelectedCard(current);
+                if (equipPressed && selected is not null && OcrLabels.FindStable(words, evidence, current,
+                    "方案保存失败[:：].{1,24}尚未装备武器", new(300, 222, 680, 76)) is { } failure)
+                    throw new InvalidOperationException($"{activity}小队 {squad} {failure.Text}，请先在游戏中补齐装备。");
                 if (selected is { } card)
                     name ??= Find(".+", new(card.X + 10, card.Y + 20, card.Width - 20, 50))?.Text;
                 if (Find("一键上阵", new(1025, 640, 230, 80)) is not null)
@@ -170,7 +189,7 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
                     bool showsUsing = selected is { } activeCard &&
                         Find("[使僅仅]用中", new(30, Math.Max(95, activeCard.Y - 25), 190, 32)) is not null;
                     // An equipped lower scheme can disappear when the left rail scrolls after a successful commit.
-                    bool equipped = equipConfirmation is { IsCompletedSuccessfully: true, Result: true } &&
+                    bool equipped = equipPressed &&
                         OcrLabels.FindStable(words, evidence, current, "方案装备成功", new(490, 225, 300, 70)) is not null;
                     if (showsUsing || equipped)
                     {
@@ -189,7 +208,8 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
                     }
                     return;
                 }
-                if (selected is not null && Label("启用方案", new(1025, 640, 230, 80), new(1135, 680))) stage = Stage.Equip;
+                if (!equipPressed && selected is not null && Label("启用方案", new(1025, 640, 230, 80), new(1135, 680)))
+                    stage = Stage.Equip;
                 return;
             }
             if (stage != Stage.Open || !screen.Is(GameScene.TeamRoom)) return;
@@ -230,6 +250,12 @@ internal sealed class BountySquadSelection(int squad, OcrQueue ocr, Action<strin
             return true;
         }
     }
+
+    internal static bool CanRepeatEquip(FrameStamp prompt, FrameStamp frame, Task<bool>? pressed, Mat evidence, Mat current) =>
+        pressed is { IsCompletedSuccessfully: true, Result: false } &&
+        frame.Generation == prompt.Generation && frame.Sequence > prompt.Sequence &&
+        frame.CapturedAt > prompt.CapturedAt && frame.CapturedAt - prompt.CapturedAt <= Qpc.Milliseconds(1500) &&
+        Cv2.Norm(evidence, current, NormTypes.INF) == 0;
 
     private static bool IsList(Mat image, bool rgba) =>
         Gold(image, 300, 118, rgba) && Gold(image, 1005, 118, rgba) &&

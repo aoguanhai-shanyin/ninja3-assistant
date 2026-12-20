@@ -16,11 +16,12 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
          ("oni", "讨伐鬼族", "讨[伐代]鬼族"), ("brawl", "忍界乱斗", "忍界[乱亂][斗鬥]")];
     private static readonly Rect Signs = new(0, 115, 1280, 137), IntroTitle = new(260, 119, 555, 188);
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true,
-        weekendOni: true, teamInviteButtons: true);
+        weekendOni: true, dailyBounty: true);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private DailySequence.Entry? activity;
     private Task<DailySequence.Entry>? starting;
+    private Task<bool>? settlementPress;
     private FrameStamp? request;
     private long generation, nextTap, deadline;
     private int swipes;
@@ -42,9 +43,18 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
     public void Resume() => Checkpoint?.Resume();
     public void Save() => activity?.Save();
 
-    public static bool IsOpen(DateTimeOffset time) =>
-        WeekendOni.IsOpen(time) || (time.ToOffset(TimeSpan.FromHours(8)).DayOfWeek is
-            DayOfWeek.Saturday or DayOfWeek.Sunday && WeekendRace.IsOpen(time));
+    public static bool IsOpen(DateTimeOffset time, bool includeOni = true) =>
+        includeOni && WeekendOni.IsOpen(time) || WeekendBrawl.IsOpen(time);
+
+    internal static DateTimeOffset NextCheck(DateTimeOffset now)
+    {
+        // On Sunday the Oni window can already be open while racing and brawl
+        // still show a countdown. Don't sleep past the next opening.
+        var retry = now.AddMinutes(10);
+        if (WeekendRace.IsOpen(now) || !WeekendRace.IsOpen(retry)) return retry;
+        var local = retry.ToOffset(TimeSpan.FromHours(8));
+        return local.AddTicks(-(local.Ticks % TimeSpan.TicksPerHour));
+    }
 
     internal static Dictionary<string, string> ParseOptions(string value)
     {
@@ -104,13 +114,32 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             if (roster.Close(touch)) nextTap = now + Qpc.Milliseconds(850);
             return;
         }
-        if (navigation.DeclineTeamInvitation(rgba) is { } decline)
+        navigation.PrepareUprightGray(rgba);
+        if (navigation.DeclineTeamInvitation() is { } decline)
         {
             request = null;
             Tap(decline);
             return;
         }
-        bool hall = navigation.ReadHall(rgba);
+        // A delayed bounty result can replace the hall during a swipe. Never act on
+        // the old card OCR or repeat a delivered press while the result fades.
+        if (navigation.ReadBountyVictory(frame, navigation.Match("result-confirm")) is { ConfirmResult: { } confirmResult })
+        {
+            request = null;
+            if (settlementPress is { } press && (!press.IsCompletedSuccessfully || press.Result) ||
+                navigation.AcceptTeamInvitation() is not null) return;
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (Tap(confirmResult, receipt)) settlementPress = receipt.Task;
+            return;
+        }
+        if (!leaving && options.ContainsKey("multiplayer") && WeekendRaceGuide.Read(rgba) is not null)
+        {
+            request = null;
+            StartActivity("multiplayer", "多人竞速");
+            return;
+        }
+        bool hall = navigation.IsHall();
+        if (hall) settlementPress = null;
         if ((WeekendVision.ReadRaceRecoveryExit(rgba) ?? navigation.ReadBrawlRecoveryExit(rgba)) is { } recovered)
         {
             request = null;
@@ -195,15 +224,16 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             request = frame;
         }
 
-        bool Tap(ScreenPoint? point)
+        bool Tap(ScreenPoint? point, TaskCompletionSource<bool>? pressed = null)
         {
-            if (point is not { } at || !new GameScreen(frame, GameScene.Unknown).TapAt(at, touch)) return false;
+            if (point is not { } at || !new GameScreen(frame, GameScene.Unknown).TapAt(at, touch, pressed: pressed)) return false;
             nextTap = now + Qpc.Milliseconds(850);
             return true;
         }
 
         void MoveFromHome()
         {
+            settlementPress = null;
             if (leaving) completion.TrySetResult();
             else Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenGatheringHall));
         }
@@ -211,7 +241,7 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
         void Defer(string message, bool retry)
         {
             status(message);
-            if (retry) RecheckAt = (clock?.Invoke() ?? DateTimeOffset.UtcNow).AddMinutes(10);
+            if (retry) RecheckAt = NextCheck(clock?.Invoke() ?? DateTimeOffset.UtcNow);
             leaving = true;
             Tap(new(77, 53));
         }

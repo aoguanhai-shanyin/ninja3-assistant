@@ -504,7 +504,7 @@ internal sealed class HayabusaTrialView : IDisposable
         // Both observed first casts start below the portrait. The small top gauge
         // can remain full after a delivered tap. A cast moves/enlarges the white follow-up ring.
         ScreenPoint upperGauge = new(74, 335), lowerGauge = new(74, 374);
-        if (BattleNinjutsuReader.HasBoundedCharge(rgba, upperGauge, 54, allowWhiteCharge: false)) return (upperGauge, null);
+        if (BattleNinjutsuReader.HasBoundedCharge(rgba, upperGauge, 54, allowWhiteCharge: true)) return (upperGauge, null);
         return (BattleNinjutsuReader.HasBoundedCharge(rgba, lowerGauge, 58, allowWhiteCharge: true) ? lowerGauge : null, null);
     }
 

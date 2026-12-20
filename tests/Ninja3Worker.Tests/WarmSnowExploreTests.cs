@@ -97,15 +97,9 @@ public sealed class WarmSnowExploreTests
     [Fact]
     public void ExploreSelectsComboOnlyOnTheUnchosenPerkPage()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName, "worker", "Ninja3Worker.csproj")))
-            root = root.Parent ?? throw new DirectoryNotFoundException();
-        var fixture = Path.Combine(root.FullName, "data/evidence/2026-12-10/season-update");
-        if (!File.Exists(Path.Combine(fixture, "third-school7.png"))) return;
-        using var reader = new GameScreenReader(Path.Combine(root.FullName, "assets"), warmSnow: true);
-        using var choices = OpenCvSharp.Cv2.ImRead(Path.Combine(fixture, "third-school7.png"));
-        using var frame = new OpenCvSharp.Mat();
-        OpenCvSharp.Cv2.CvtColor(choices, frame, OpenCvSharp.ColorConversionCodes.BGR2RGBA);
+        using var frame = WarmSnowFrames.Read("explore-school");
+        using var selected = WarmSnowFrames.Read("explore-selected");
+        using var reader = SchoolReader(selected);
         var daily = reader.ReadWarmSnowRun(frame, 0, 0, false);
         var explore = reader.ReadWarmSnowRun(frame, 0, 0, false, explore: true);
         Assert.Equal(WarmSnowRunStage.ChooseSchool, daily.Stage);
@@ -113,12 +107,22 @@ public sealed class WarmSnowExploreTests
         Assert.InRange(daily.Point!.Value.Y, 530, 580);
         Assert.InRange(explore.Point!.Value.Y, 342, 379);
 
-        using var selected = OpenCvSharp.Cv2.ImRead(Path.Combine(fixture, "third-schoolconfirm.png"));
-        OpenCvSharp.Cv2.CvtColor(selected, frame, OpenCvSharp.ColorConversionCodes.BGR2RGBA);
-        var existing = reader.ReadWarmSnowRun(frame, 0, 0, false, explore: true);
+        using var selectedReader = SchoolReader(frame);
+        var existing = selectedReader.ReadWarmSnowRun(selected, 0, 0, false, explore: true);
         Assert.Equal(WarmSnowRunStage.SchoolSelected, existing.Stage);
         Assert.InRange(existing.Point!.Value.X, 1100, 1175);
     }
+
+    private static GameScreenReader SchoolReader(OpenCvSharp.Mat reference) =>
+        WarmSnowFrames.CreateReader(directory =>
+        {
+            using var open = WarmSnowFrames.Read("school-open");
+            WarmSnowFrames.SaveTemplate(directory, "school-title", reference, new(48, 215, 48, 140));
+            WarmSnowFrames.SaveTemplate(directory, "school-shadow", reference, new(746, 431, 61, 83));
+            WarmSnowFrames.SaveTemplate(directory, "school-close", reference, new(1115, 126, 51, 51));
+            WarmSnowFrames.SaveTemplate(directory, "school-select", open, new(852, 540, 141, 33));
+        });
+
     [Fact]
     public void LitVesselRequiresGoldAndTealOnTheVerifiedTemplatePosition()
     {
@@ -137,15 +141,14 @@ public sealed class WarmSnowExploreTests
     [Fact]
     public void VivoLitVesselIsChestNotAStuckRoom()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName, "worker", "Ninja3Worker.csproj")))
-            root = root.Parent ?? throw new DirectoryNotFoundException();
-        var source = Path.Combine(root.FullName, "data/evidence/2026-12-13/daily-exploration/083020-snow185-0830-room.png");
-        if (!File.Exists(source)) return;
-        using var bgr = OpenCvSharp.Cv2.ImRead(source);
-        using var frame = new OpenCvSharp.Mat();
-        OpenCvSharp.Cv2.CvtColor(bgr, frame, OpenCvSharp.ColorConversionCodes.BGR2RGBA);
-        using var reader = new GameScreenReader(Path.Combine(root.FullName, "assets"), warmSnow: true);
+        using var frame = WarmSnowFrames.Read("explore-vessel");
+        using var reader = WarmSnowFrames.CreateReader(directory =>
+        {
+            using var reference = WarmSnowFrames.Read("explore-dark");
+            WarmSnowFrames.SaveTemplate(directory, "room-time", reference, new(119, 81, 143, 23));
+            WarmSnowFrames.SaveTemplate(directory, "room-menu", reference, new(1190, 24, 68, 56));
+            WarmSnowFrames.SaveTemplate(directory, "room-soul-vessel", reference, new(893, 411, 58, 85));
+        });
         var page = reader.ReadWarmSnowRun(frame, 3, 3, false, explore: true);
         Assert.Equal(WarmSnowRunStage.Chest, page.Stage);
         Assert.InRange(page.Point!.Value.X, 910, 933);

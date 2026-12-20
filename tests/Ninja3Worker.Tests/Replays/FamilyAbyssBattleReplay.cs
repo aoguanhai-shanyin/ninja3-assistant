@@ -51,7 +51,7 @@ internal static class FamilyAbyssBattleReplay
         bool CardTapped() => device.Presses.Any(p => Math.Abs(p.X - 522) < 4 && Math.Abs(p.Y - 568) < 4);
         Check(new[] { ground, rope, boss, spentCards }.All(FamilyAbyssBattle.IsAbyssHud) &&
               !new[] { room, paid, cardPage, bounty }.Any(FamilyAbyssBattle.IsAbyssHud), "深渊战斗 HUD 判定错误");
-        Check(new[] { middle, spentCards, nearlyCharged, nearRelay }.All(im => AbyssVision.FullFamilyGauge(im) is null),
+        Check(new[] { middle, spentCards, nearlyCharged, nearRelay }.All(im => NinjutsuGauge.FindFull(im) is null),
             "上位或中位忍术的光环仍有缺口");
         foreach (var (sourceFrame, center) in new[] {
             (fullThird, new ScreenPoint(82, 338)), (charged, new ScreenPoint(75, 374)) })
@@ -72,7 +72,7 @@ internal static class FamilyAbyssBattleReplay
         using (var target = new Mat(fullMiddle, new Rect(4, 160, 120, 120)))
         {
             Cv2.Resize(source, target, target.Size());
-            Check(AbyssVision.FullFamilyGauge(fullMiddle) == new ScreenPoint(64, 220), "中位忍术满环未识别");
+            Check(NinjutsuGauge.FindFull(fullMiddle) == new ScreenPoint(64, 220), "中位忍术满环未识别");
         }
 
         Check(combat.Update(Stamp(), ground, touch, false), "未识别地面");

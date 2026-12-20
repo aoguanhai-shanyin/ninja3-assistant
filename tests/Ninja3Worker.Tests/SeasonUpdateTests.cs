@@ -160,7 +160,7 @@ public sealed class SeasonUpdateTests
         {
             Assert.InRange(ready.X, 72, 94);
             Assert.InRange(ready.Y, 325, 351);
-            Assert.Equal(AbyssVision.FullFamilyGauge(rgba, includePortrait: false), buttons.Ready);
+            Assert.Equal(NinjutsuGauge.FindFull(rgba, includePortrait: false), buttons.Ready);
         }
     }
 
@@ -178,8 +178,7 @@ public sealed class SeasonUpdateTests
         var button = controls is { } active ? combat.Read(rgba, active).Ready : null;
         if (!ready) { Assert.Null(button); return; }
         Assert.NotNull(button);
-        Assert.InRange(button.Value.X, 72, 96);
-        Assert.InRange(button.Value.Y, 315, 348);
+        Assert.Equal(new ScreenPoint(85, 339), button.Value);
     }
 
     [LiveSeasonFrames]

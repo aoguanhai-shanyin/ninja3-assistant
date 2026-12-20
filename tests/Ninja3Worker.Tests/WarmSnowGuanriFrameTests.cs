@@ -1,16 +1,13 @@
-using OpenCvSharp;
+using static Ninja3Worker.WarmSnowFrames;
 using Xunit;
 
 namespace Ninja3Worker;
 
 public sealed class WarmSnowGuanriFrameTests
 {
-    private static string? Root()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "global.json"))) return dir.FullName;
-        return null;
-    }
+    private const string Book = "book-select";
+    private const string Choices = "school-choices";
+    private const string Selected = "school-confirmed";
 
     [Theory]
     [InlineData("preleft", true, false, true)]
@@ -19,12 +16,18 @@ public sealed class WarmSnowGuanriFrameTests
     [InlineData("burst-07", false, true, true)]
     public void ReadsRealChargeAndInfinityFrames(string name, bool right, bool infinity, bool left)
     {
-        if (Root() is not { } root) return;
-        string path = Path.Combine(root, "build/snow-dual-20261213/185-snow-v4-084402/guanri-probe", name + ".png");
-        if (!File.Exists(path)) return;
-        using var bgr = Cv2.ImRead(path);
-        using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
-        using var reader = new GameScreenReader(Path.Combine(root, "assets"), warmSnow: true);
+        using var rgba = Read(name);
+        using var reader = CreateReader(directory =>
+        {
+            // Never use the frame under test as its own button reference.
+            using var charged = Read(name == "preleft" ? "after-left" : "preleft");
+            using var burst = Read(name == "after-right" ? "burst-07" : "after-right");
+            SaveTemplate(directory, "motion-down", charged, new(155, 595, 67, 68));
+            SaveTemplate(directory, "motion-jump", charged, new(1057, 583, 73, 80));
+            SaveTemplate(directory, "guanri-flight", charged, new(286, 500, 46, 21));
+            SaveTemplate(directory, "wuxiang-ready", charged, new(941, 504, 57, 57));
+            SaveTemplate(directory, "guanri-infinity", burst, new(291, 524, 32, 24));
+        });
         var hud = reader.ReadWarmSnowBattle(rgba);
         Assert.NotNull(hud);
         Assert.True(hud.Value.Guanri);
@@ -34,21 +37,37 @@ public sealed class WarmSnowGuanriFrameTests
     }
 
     [Theory]
-    [InlineData("084957-0850-snow185-guanri-reapproach.png", (int)WarmSnowRunStage.StatueApproach)]
-    [InlineData("085043-0850-snow185-v5-exit.png", (int)WarmSnowRunStage.BookSelect)]
-    [InlineData("084318-0843-snow185-unlimited-near.png", (int)WarmSnowRunStage.Statue)]
-    [InlineData("084323-0843-snow185-unlimited-choices.png", (int)WarmSnowRunStage.ChooseSchool)]
-    [InlineData("084338-0843-snow185-guanri-confirm.png", (int)WarmSnowRunStage.SchoolSelected)]
+    [InlineData("temple-approach", (int)WarmSnowRunStage.StatueApproach)]
+    [InlineData(Book, (int)WarmSnowRunStage.BookSelect)]
+    [InlineData("temple-statue", (int)WarmSnowRunStage.Statue)]
+    [InlineData(Choices, (int)WarmSnowRunStage.ChooseSchool)]
+    [InlineData(Selected, (int)WarmSnowRunStage.SchoolSelected)]
     public void ReadsRealTempleNavigation(string name, int stage)
     {
-        if (Root() is not { } root) return;
-        string path = Path.Combine(root,"data/evidence/2026-12-13/daily-exploration",name);
-        if (!File.Exists(path)) return;
-        using var bgr = Cv2.ImRead(path);
-        using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
-        using var reader = new GameScreenReader(Path.Combine(root, "assets"), warmSnow: true);
-        var state = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore:true);
-        Assert.Equal(stage,(int)state.Stage);
+        using var rgba = Read(name);
+        using var reader = CreateReader(directory =>
+        {
+            using var far = Read("temple-align");
+            using var near = Read("temple-close");
+            using var school = Read("school-open");
+            using var panel = Read(name == Selected ? Choices : Selected);
+            using var enabled = Read("book-selected");
+            using var book = Read(Book);
+            SaveTemplate(directory, "temple", far, new(158, 77, 175, 30));
+            SaveTemplate(directory, "statue-unlimited-figure", far, new(213, 90, 117, 90));
+            SaveTemplate(directory, "statue-unlimited", near, new(315, 180, 157, 66));
+            SaveTemplate(directory, "school-unlimited-title", panel, new(56, 225, 31, 133));
+            SaveTemplate(directory, "school-close", panel, new(1115, 126, 51, 51));
+            SaveTemplate(directory, "school-guanri", school, new(742, 436, 72, 82));
+            SaveTemplate(directory, "school-select", school, new(852, 540, 141, 33));
+            SaveTemplate(directory, "book-title", enabled, new(576, 70, 133, 35));
+            SaveTemplate(directory, "book-confirm-enabled", enabled, new(691, 664, 162, 26));
+            // Only this offer contains the rage card. The page and button state
+            // above are independently matched before the card can be selected.
+            SaveTemplate(directory, "book-rage", book, new(274, 371, 77, 31));
+        });
+        var state = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
+        Assert.Equal(stage, (int)state.Stage);
         Assert.NotNull(state.Point);
     }
 }

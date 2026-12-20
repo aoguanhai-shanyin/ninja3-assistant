@@ -23,8 +23,9 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
     private GameScene previous;
     private FrameStamp? request;
     private long generation;
-    private long sceneSince;
+    private long sceneSince, lastDecisionAt;
     private long nextAction;
+    private Task<bool>? entrancePress, tournamentExit;
     private bool opening;
     private bool pending;
     private bool claimed;
@@ -32,8 +33,12 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
 
     public Task Completion => completion.Task;
     public int CaptureRate => FrameLoop.MenuRate;
-    public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels) =>
+    public void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
+    {
         screen = reader.ReadMuMu(stamp, pixels, rgba);
+        if (screen.Is(GameScene.Unknown) && TournamentBack(reader, rgba) is { } back)
+            screen = new(stamp, GameScene.DuelArena, Back: back);
+    }
 
     public void Decide(FrameStamp stamp, TouchLoop touch)
     {
@@ -42,10 +47,15 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
         long now = Qpc.Now;
         if (stamp.Generation != generation)
         {
+            // A parked activity can resume at home after another task ran.
+            // Keep receipts across ordinary loading frames and scene changes.
+            if (now - lastDecisionAt >= Qpc.Milliseconds(3000))
+                entrancePress = tournamentExit = null;
             generation = stamp.Generation;
             request = null;
             sceneSince = now;
         }
+        lastDecisionAt = now;
         if (screen.Scene != previous)
         {
             previous = screen.Scene;
@@ -64,8 +74,17 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
             completion.TrySetResult();
             return;
         }
-        if (screen.Find(GameControl.OpenDuelArena) is { } arenaEntrance && Tap(arenaEntrance))
+        if (screen.Find(GameControl.OpenDuelArena) is { } arenaEntrance)
+        {
+            // A delayed second home tap hits the tournament card on the next page.
+            PressOnce(arenaEntrance, ref entrancePress);
             return;
+        }
+        if (screen.Is(GameScene.DuelArena) && screen.Back is { } tournamentBack)
+        {
+            PressOnce(tournamentBack, ref tournamentExit);
+            return;
+        }
         if (reader.ArenaPreviousCoins() is { } coins && Tap(coins))
             return;
         if (screen.Is(GameScene.Reward) && screen.ConfirmResult is { } reward && Tap(reward))
@@ -164,13 +183,35 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
                     { Bounds.Width: > 0 } found ? found : null;
         }
 
-        bool Tap(ScreenPoint point)
+        void PressOnce(ScreenPoint point, ref Task<bool>? sent)
         {
-            if (!screen.TapAt(point, touch, holdMs: 70))
+            if (sent is { IsCompleted: false } or { IsCompletedSuccessfully: true, Result: true }) return;
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (Tap(point, receipt)) sent = receipt.Task;
+        }
+
+        bool Tap(ScreenPoint point, TaskCompletionSource<bool>? receipt = null)
+        {
+            if (!screen.TapAt(point, touch, holdMs: 70, pressed: receipt))
                 return false;
             nextAction = now + Qpc.Milliseconds(650);
             return true;
         }
+    }
+
+    internal static ScreenPoint? TournamentBack(GameScreenReader reader, Mat rgba)
+    {
+        // Custom tournaments share the large arrow with other lists. Require the
+        // two-character header, info badge, selected tab and event-ID search box.
+        static bool Ink(Vec4b p) => WeekendVision.Minimum(p) > 200;
+        static bool Red(Vec4b p) => p.Item0 > 145 && p.Item0 - p.Item1 > 50 && p.Item0 - p.Item2 > 75;
+        return WeekendVision.Share(rgba, new(260, 28, 40, 42), Ink, step: 2) is > .35 and < .55 &&
+            WeekendVision.Share(rgba, new(110, 15, 136, 68), Ink, step: 2) is > .20 and < .35 &&
+            WeekendVision.Share(rgba, new(650, 92, 260, 50), Red, step: 2) > .85 &&
+            WeekendVision.Share(rgba, new(1053, 172, 162, 38), static p => WeekendVision.Maximum(p) < 50, step: 2) > .7 &&
+            WeekendVision.Share(rgba, new(1218, 173, 51, 37), Red, step: 2) > .7 &&
+            WeekendVision.Share(rgba, new(1218, 173, 51, 37), Ink, step: 2) is > .07 and < .19
+                ? reader.MatchOptional("family-war/list-back") : null;
     }
 
     internal static unsafe ScreenPoint? RankEntry(Mat rgba)

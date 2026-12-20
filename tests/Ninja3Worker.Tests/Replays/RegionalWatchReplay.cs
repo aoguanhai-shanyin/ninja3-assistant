@@ -165,8 +165,10 @@ internal static class RegionalWatchReplay
             object followupTiming = await SingleFrame(Capture(followup), followupButton, 5, Capture(familyInvite));
             object disbanded = await RetryJoin("join-disbanded", 6);
             object started = await RetryJoin("bounty-daily/order-join-started", 7);
-            object admitted = await RetryJoin("bounty-daily/order-join-success", 8, admitted: true);
-            object noticeOnSwitch = await RetryJoin("join-disbanded", 9, noticeOnSwitch: true);
+            object admitted = await RetryJoin("bounty-daily/order-join-success", 8);
+            object quietSwitch = await RetryJoin(null, 11, switchCards: true);
+            object fullSwitch = await RetryJoin("warm-snow/multi-join-full", 12, switchCards: true);
+            object noticeOnSwitch = await RetryJoin("join-disbanded", 9, switchCards: true);
             object failedRoom = await RejectRoomFailure();
             var metrics = ProtocolJson.ToElement(ocr.Metrics());
             Check(metrics.GetProperty("recognition").GetProperty("count").GetInt64() == 0 &&
@@ -174,7 +176,8 @@ internal static class RegionalWatchReplay
                 "The regional watch submitted OCR work.");
             return new { verified = true, gameInput = "timestamped mock only", singleCardFrames = 1,
                 maximumFeedToDownMs = 200, transitionProof, originalTiming, shiftedTiming, sameMaskTiming, followupTiming,
-                retries = new { disbanded, started, admitted, noticeOnSwitch, failedRoom }, regionalFeedback, ocr = metrics,
+                retries = new { disbanded, started, admitted, quietSwitch, fullSwitch, noticeOnSwitch, failedRoom },
+                regionalFeedback, ocr = metrics,
                 recognition = new { positive = hit, shifted = shiftedHit, followup = followupHit, expiredRejected = true,
                     textOnlyRejected = true, familyVideoRejected = true, missingBossTitleRejected = true,
                     familyInviteInRegionRejected = true, missingButtonLabelRejected = true, bottomUpParity = true },
@@ -292,14 +295,18 @@ internal static class RegionalWatchReplay
             Check(Milliseconds(feed, down.At) <= 200 && Contains(expected, down.Point),
                 $"The first new card frame missed its 200ms join target: {Milliseconds(feed, down.At):F3}ms at {down.Point}.");
             await Task.Delay(1100);
-            Check(touch.Fault is null && device.Presses.Count == 1 && !policy.Completion.IsCompleted &&
+            Press[] taps = device.Presses.ToArray();
+            double lastMs = Milliseconds(cardFrame.CapturedAt, taps[^1].At);
+            Check(touch.Fault is null && taps.Length is >= 10 and <= 34 && lastMs is > 650 and <= 1000 &&
+                taps.All(press => Contains(expected, press.Point)) && !policy.Completion.IsCompleted &&
                 progress.ReadRegionalBossWins(DailyProgress.GameDay(DateTimeOffset.UtcNow)) == 0,
-                "The single new-card frame faulted, repeated input, completed or counted a success.");
+                $"A single card must schedule a bounded burst. Got {taps.Length} taps ending at {lastMs:F1} ms.");
             var after = ProtocolJson.ToElement(ocr.Metrics());
             Check(after.GetProperty("recognition").GetProperty("count").GetInt64() == 0 &&
                 after.GetProperty("wait").GetProperty("count").GetInt64() == 0,
                 "The first-card join relied on or submitted delayed OCR.");
             return new { expected, down = down.Point, cardFramesFed = 1,
+                burst = new { count = taps.Length, lastMs, meanIntervalMs = Milliseconds(down.At, taps[^1].At) / (taps.Length - 1) },
                 stampMs = Milliseconds(feed, recognize), recognizeMs = Milliseconds(recognize, recognized),
                 decideMs = Milliseconds(recognized, decided), decideStartToDownMs = Milliseconds(recognized, down.At),
                 postDecideWaitMs = Math.Max(0, Milliseconds(decided, down.At)),
@@ -354,74 +361,87 @@ internal static class RegionalWatchReplay
             }
         }
 
-        async Task<object> RetryJoin(string noticeAsset, int index, bool admitted = false, bool noticeOnSwitch = false)
+        byte[] WithNotice(Mat cards, string? asset)
         {
-            using var toast = Cv2.ImRead(Path.Combine(assets, noticeAsset + ".png"), ImreadModes.Color);
-            Check(!toast.Empty(), $"Missing join feedback fixture: {noticeAsset}.");
-            using var feedback = (noticeOnSwitch ? fullAboveNew : newer).Clone();
-            using (var target = new Mat(feedback, new Rect(admitted ? 573 : 460, 237, toast.Width, toast.Height)))
-                Cv2.CvtColor(toast, target, ColorConversionCodes.BGR2RGBA);
+            if (asset is null) return Capture(cards);
+            using var toast = Cv2.ImRead(Path.Combine(assets, asset + ".png"), ImreadModes.Color);
+            Check(!toast.Empty(), $"Missing join feedback fixture: {asset}.");
+            var (x, y) = asset switch
+            {
+                "warm-snow/multi-join-full" => (453, 244),
+                "bounty-daily/order-join-success" => (573, 237),
+                _ => (460, 237)
+            };
+            using var feedback = cards.Clone();
+            using var target = new Mat(feedback, new Rect(x, y, toast.Width, toast.Height));
+            Cv2.CvtColor(toast, target, ColorConversionCodes.BGR2RGBA);
+            return Capture(feedback);
+        }
+
+        async Task<object> RetryJoin(string? noticeAsset, int index, bool switchCards = false)
+        {
+            const string roomFull = "warm-snow/multi-join-full";
             byte[] fullPixels = Capture(full), bothPixels = Capture(fullAboveNew);
+            byte[] retryPixels = WithNotice(full, roomFull);
             var device = new TimedTouch();
             using var touch = new TouchLoop(device);
             long now = Qpc.Now, sequence = 0;
-            const int interval = 500;
-            long cadence = Qpc.Milliseconds(interval), oneMs = Qpc.Milliseconds(1);
+            const int interval = 30;
             List<string> status = [];
             var progress = new DailyProgress(directory.FullName, index, directory.FullName);
             using var policy = new RegionalBoss(assets, progress, status: status.Add, clock: () => now, joinInterval: interval);
             await touch.Initialized;
             Feed(emptyPixels);
-            await ExpectPress(fullPixels, 1, JoinButton);
-            now += cadence - oneMs;
-            await ExpectNoPress(fullPixels, 1, "The join retried before the configured interval.");
-            now += oneMs;
-            await ExpectPress(fullPixels, 2, JoinButton);
-            if (noticeOnSwitch)
+            await ExpectTaps(fullPixels, JoinButton);
+            await ExpectTaps(retryPixels, JoinButton);
+            now += Qpc.Milliseconds(6000);
+            await ExpectTaps(shiftedPixels, new Rect(JoinButton.X, JoinButton.Y - 100, JoinButton.Width, JoinButton.Height));
+            Check(Starts() == 1, "A moving card or a silent frame restarted the same recruitment.");
+            if (switchCards)
             {
-                now += cadence;
-                await ExpectPress(bothPixels, 3, new Rect(JoinButton.X,
-                    JoinButton.Y + upperCard.Y - liveCard.Y, JoinButton.Width, JoinButton.Height));
-                now += cadence;
-                await ExpectNoPress(Capture(feedback), 3, "Terminal feedback must apply to the outstanding request.");
-                CheckTerminalNotice();
-                await ExpectPress(bothPixels, 4, JoinButton);
-                now += cadence;
-                await ExpectNoPress(fullPixels, 4, "The failed old card was allowed to restart.");
-                return new { noticeAsset, interval, priorCardSuppressed = true, newestCardTapped = true };
+                byte[] onSwitch = WithNotice(fullAboveNew, noticeAsset);
+                if (noticeAsset == "join-disbanded")
+                {
+                    await ExpectStop(onSwitch, "The failed team was still being tapped.");
+                    CheckTerminalNotice();
+                }
+                else await ExpectTaps(onSwitch, JoinButton);
+                await ExpectTaps(bothPixels, JoinButton);
+                await ExpectTaps(WithNotice(fullAboveNew, roomFull), JoinButton);
+                await ExpectStop(fullPixels, "The prior card was allowed to restart.");
+                Check(Starts() == 2, "The new attempt was cancelled or the old one restarted.");
+                return new { noticeAsset, interval, priorCardSuppressed = true, newestCardTapped = true,
+                    firstEligibleFrame = true };
             }
 
-            now += cadence;
-            await ExpectPress(fullPixels, 3, JoinButton);
-            now += Qpc.Milliseconds(6000);
-            await ExpectPress(fullPixels, 4, JoinButton);
-            now += cadence;
-            if (admitted)
+            await ExpectTaps(retryPixels, JoinButton);
+            if (noticeAsset == "bounty-daily/order-join-success")
             {
-                // Keep the same card under the success notice; the room screen, not the notice, stops taps.
-                using (var originalCard = new Mat(full, liveCard))
-                using (var cardUnderNotice = new Mat(feedback, liveCard))
-                    originalCard.CopyTo(cardUnderNotice);
-                await ExpectPress(Capture(feedback), 5, JoinButton);
-                return new { noticeAsset, interval, successNoticeDidNotStopTaps = true };
+                // Success stops taps, but only room or battle evidence confirms admission.
+                await ExpectStop(WithNotice(fullAboveNew, noticeAsset), "A fresh card overrode success.");
+                await ExpectStop(bothPixels, "A new card was tapped while waiting for the room.");
+                await ExpectStop(retryPixels, "A stale full notice restarted taps after success.");
+                return new { noticeAsset, interval, successNoticeStoppedTaps = true };
             }
-            await ExpectNoPress(Capture(feedback), 4, "A join action was sent on the terminal feedback frame.");
+            await ExpectStop(WithNotice(full, noticeAsset), "The failed card was tapped again.");
             CheckTerminalNotice();
-            now += cadence;
-            await ExpectPress(Capture(movedNewer), 5,
+            await ExpectStop(fullPixels, "The rejected card restarted after its notice faded.");
+            await ExpectTaps(Capture(movedNewer),
                 new Rect(JoinButton.X, JoinButton.Y + 28, JoinButton.Width, JoinButton.Height));
             Check(progress.ReadRegionalBossWins(DailyProgress.GameDay(DateTimeOffset.UtcNow)) == 0,
                 "Recruitment retries recorded a win.");
-            return new { noticeAsset, interval, attemptsBeforeNotice = 4, otherCardTapped = true };
+            return new { noticeAsset, interval, otherCardTapped = true };
 
+            int Starts() => status.Count(message => message.StartsWith("正在抢地区首领队伍", StringComparison.Ordinal));
             void CheckTerminalNotice() => Check(status.Any(message =>
-                message.StartsWith("地区首领招募已解散或开战", StringComparison.Ordinal)),
+                message.StartsWith("地区首领出现非满员提示", StringComparison.Ordinal)),
                 $"Regional watch did not recognize terminal notice {noticeAsset}: {string.Join('|', status)}.");
 
-            async Task ExpectNoPress(byte[] pixels, int expected, string message)
+            async Task ExpectStop(byte[] pixels, string message)
             {
                 Feed(pixels);
-                await Task.Delay(30);
+                int expected = device.Presses.Count;
+                await Task.Delay(105);
                 Check(device.Presses.Count == expected, message);
             }
 
@@ -432,14 +452,17 @@ internal static class RegionalWatchReplay
                 if (touch.IsCurrent(frame)) policy.Decide(frame, touch);
                 Check(touch.Fault is null && !policy.Completion.IsCompleted, "Regional retry faulted or completed.");
             }
-            async Task ExpectPress(byte[] pixels, int expected, Rect target)
+            async Task ExpectTaps(byte[] pixels, Rect target)
             {
                 Feed(pixels);
+                long decided = Qpc.Now;
+                int before = device.Presses.Count;
                 var timeout = Stopwatch.StartNew();
-                while (device.Presses.Count < expected && timeout.ElapsedMilliseconds < 300)
+                while (device.Presses.Count < before + 2 && timeout.ElapsedMilliseconds < 300)
                     await Task.Delay(5);
-                Check(device.Presses.Count == expected && Contains(target, device.Presses.Last().Point),
-                    $"Expected {expected} regional join presses with the last in {target}, got " +
+                Check(device.Presses.Count >= before + 2 &&
+                    device.Presses.Where(press => press.At >= decided).All(press => Contains(target, press.Point)),
+                    $"Expected continuous regional join taps in {target}, got " +
                     $"{string.Join(',', device.Presses.Select(press => press.Point))}: {string.Join('|', status)}.");
             }
         }

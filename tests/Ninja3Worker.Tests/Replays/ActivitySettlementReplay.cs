@@ -80,7 +80,7 @@ internal static partial class ActivitySettlementReplay
     }
     public static async Task<object> Verify(string activity, string repository, string assets, string? plugin = null)
     {
-        if (plugin is not null && activity is not ("family-boss-roster" or "warm-snow-safe-room"))
+        if (plugin is not null && activity is not ("family-boss-roster" or "warm-snow-safe-room" or "bounty-quick-join"))
             throw new ArgumentException($"This replay does not load a strategy DLL: {activity}");
         const string runs = "tests/fixtures/runtime/intelligence-simulation/runs/";
         const string old = runs + "20261116-181439-683900/";
@@ -100,6 +100,8 @@ internal static partial class ActivitySettlementReplay
                 ? await WeekendActivityModels.Open(assets, "oni") : null;
         switch (activity)
         {
+            case "maintenance":
+                return await VerifyMaintenance(repository, assets, ocr);
             case "brawl-other-task-recovery":
             {
                 const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
@@ -1654,7 +1656,8 @@ internal static partial class ActivitySettlementReplay
                 {
                     var memory = new BountySquadMemory();
                     using var selection = new SquadReplayPolicy(10, assets, ocr, memory, fromHome: true);
-                    var replay = await Run(selection, selection.Completion, route, true);
+                    using var guard = new PresetConfirmation(ocr, selection, systemAssets: assets);
+                    var replay = await Run(guard, selection.Completion, route, true);
                     if (memory.Squad != 10) throw new InvalidOperationException("The hidden preview did not confirm squad 10.");
                     return replay;
                 }
@@ -2011,7 +2014,7 @@ internal static partial class ActivitySettlementReplay
                 const string pages = "tests/fixtures/evidence/2026-11-23/instance-login/monthly-frames/";
                 using var monthly = new MonthlySignIn(assets, ocr);
                 var path = await Run(monthly, monthly.Completion, [
-                    new(pages + "180151.png", 950, 625, SwipeEnd: new(950, 365)),
+                    new(pages + "180151.png", 862, 625, SwipeEnd: new(862, 365)),
                     new(pages + "180152.png")], true);
                 if (await monthly.Completion != new SignInDecision(SignInAction.Complete, 11))
                     throw new InvalidOperationException("Expected eleven confirmed sign-ins.");
@@ -2026,8 +2029,8 @@ internal static partial class ActivitySettlementReplay
                 foreach (ReplayStep[] route in new ReplayStep[][] {
                     [new(available, 560, 401), new(clipped)],
                     [new(clipped)], [new(scrolled)],
-                    [new(clipped, 950, 625, Compose: image => Cv2.Rectangle(image, new Rect(609, 404, 52, 52), Scalar.Black, -1),
-                        SwipeEnd: new(950, 365)), new(scrolled)]
+                    [new(clipped, 862, 625, Compose: image => Cv2.Rectangle(image, new Rect(609, 404, 52, 52), Scalar.Black, -1),
+                        SwipeEnd: new(862, 365)), new(scrolled)]
                 })
                 {
                     using var monthly = new MonthlySignIn(assets, ocr);
@@ -2281,6 +2284,43 @@ internal static partial class ActivitySettlementReplay
                 }
                 return new { verified = true, checks, protectedFrames = 3 };
             }
+            case "bounty-quick-join":
+            {
+                const string session = "tests/fixtures/experiments/2026-11-30/bounty-alt-final-pair/";
+                const string board = "tests/fixtures/experiments/2026-11-30/bounty-alt-live/185-08-06-51.png";
+                const string tasks = session + "185-08-18-02.png";
+                const string exhausted = "tests/fixtures/evidence/2026-12-01/bounty-invitation/board-before.png";
+                DailyBountyFactory factory = DailyBounty.Create;
+                using var file = LoadPlugin("bounty", ref factory);
+                ReplayStep[] checkQuota = [new(board, 330, 670), new(tasks, 1025, 155),
+                    new(board, 380, 172), new(session + "185-free-already.png", 810, 170)];
+                using var bounty = factory(assets, ocr, 'A', null, activeInvite: true, passiveInvite: true);
+                // Both cards have an available slot. Only the footer button may be pressed, once per attempt.
+                var replay = await Run(bounty, bounty.Completion, [.. checkQuota,
+                    new(board, 1120, 670, ExpireFirstPress: true, WaitSeconds: 5),
+                    new(session + "152-08-18-21.png", 1115, 660, 30),
+                    new(session + "185-08-19-33.png", 649, 677, 20),
+                    new(board, 330, 670), new(tasks, 1025, 155),
+                    new(board, 1120, 670), new(board)], false, () => bounty.CanYield, finalTimeoutSeconds: 8);
+                // No other work took the offered turn. Retry once, then fall back to hosting a room.
+                var retry = await Run(bounty, bounty.Completion, [
+                    new(board, 1120, 670), new(board, 875, 670, MinimumSeconds: 7),
+                    new(session + "185-08-18-10.png")], false);
+                // Keep the A cards visible while the selected grade is D. A mismatched room must be left.
+                using var lower = factory(assets, ocr, 'D', null, activeInvite: false, passiveInvite: false);
+                var differentGrade = await Run(lower, lower.Completion, [.. checkQuota,
+                    new(board, 1120, 670, Compose: image =>
+                    {
+                        using var grade = Cv2.ImRead(Path.Combine(assets, "bounty-daily/grade-D.png"));
+                        using var selection = new Mat(image, new Rect(706, 646, grade.Width, grade.Height));
+                        grade.CopyTo(selection);
+                    }),
+                    new(session + "152-08-18-21.png", 65, 50), new(board)], false);
+                using var social = factory(assets, ocr, 'A', null, activeInvite: true, passiveInvite: false);
+                var noQuota = await Run(social, social.Completion, [.. checkQuota,
+                    new(exhausted, 875, 670), new(session + "185-08-18-10.png")], false);
+                return new { verified = true, version = ActivityPlugins.VersionOf(factory), replay, retry, differentGrade, noQuota };
+            }
             case "bounty":
                 const string regular = "tests/fixtures/runtime/daily-cleanup/runs/20261119-134910-075600-bounty-A/";
                 const string previousGrade = "tests/fixtures/runtime/daily-cleanup/runs/20261116-135300-314700-bounty-D/";
@@ -2294,7 +2334,7 @@ internal static partial class ActivitySettlementReplay
                         new(previousGrade + "0011-bounty_daily-tap.png", 730, 670),
                         new(previousGrade + "0010-bounty_grade-tap.png", 640, 423),
                         new(regular + "0015-bounty_grade-tap.png", 640, 490),
-                        new(regular + "0016-bounty_daily-tap.png", 405, 306),
+                        new(regular + "0016-bounty_daily-tap.png", 1120, 670, 16),
                         new(regular + "0020-bounty_room-tap.png")], false);
             case "bounty-capped-room":
             case "bounty-recruit-room":

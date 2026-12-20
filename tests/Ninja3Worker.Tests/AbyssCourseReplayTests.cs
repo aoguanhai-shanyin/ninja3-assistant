@@ -36,26 +36,46 @@ public sealed class AbyssCourseReplayTests(ITestOutputHelper output)
     [Fact]
     public void PreparationRealCourseAvoidsTheWallBeforeImpact()
     {
-        string? frames = Environment.GetEnvironmentVariable("NINJA3_ABYSS_COURSE_FRAMES");
-        if (string.IsNullOrEmpty(frames)) return;
+        var terrain = Directory.GetFiles(TestFrames.Folder("AbyssCourse"), "*.png").Order().ToArray();
+        Replay(terrain, cropped: true);
+        if (Environment.GetEnvironmentVariable("NINJA3_ABYSS_COURSE_FRAMES") is { Length: > 0 } folder)
+            Replay(Directory.GetFiles(folder, "*.jpg").Order().Skip(138).Take(26).ToArray(), cropped: false);
+    }
+
+    private void Replay(string[] files, bool cropped)
+    {
+        Assert.Equal(26, files.Length);
         using var combat = new AbyssDungeonCombat();
-        using var rgba = new Mat();
         var dodges = new List<(int Index, string Kind)>();
         var costs = new List<double>();
-        var files = Directory.GetFiles(frames, "*.jpg").Order().Skip(138).Take(26);
-        foreach (string path in files)
+        int previous = 0;
+        for (int i = 0; i < files.Length; i++)
         {
-            string[] stamp = Path.GetFileNameWithoutExtension(path).Split('-');
-            using var bgr = Cv2.ImRead(path);
-            Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
-            int at = (int)(1000 * double.Parse(stamp[1], CultureInfo.InvariantCulture));
+            string stem = Path.GetFileNameWithoutExtension(files[i]);
+            string[] stamp = stem.Split('-');
+            int index = int.Parse(stamp[0], CultureInfo.InvariantCulture);
+            int at = (int)(1000 * decimal.Parse(stamp[1], CultureInfo.InvariantCulture));
+            Assert.Equal(138 + i, index);
+            Assert.True(at > previous);
+            previous = at;
+            // The fixed camera reads only grayscale terrain, including the bottom of drops.
+            using var rgba = cropped
+                ? TestFrames.Read("AbyssCourse", stem, new Rect(144, 280, 672, 440))
+                : ReadOriginal(files[i]);
             long start = Stopwatch.GetTimestamp();
             var dodge = combat.ObserveCourse(rgba, Qpc.Milliseconds(at));
             costs.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
-            if (dodge is not null) dodges.Add((int.Parse(stamp[0], CultureInfo.InvariantCulture), dodge));
+            if (dodge is not null) dodges.Add((index, dodge));
         }
         output.WriteLine($"Dodge: {string.Join(", ", dodges)}; median/p95 = {costs.Order().ElementAt(costs.Count / 2):F2}/{costs.Order().ElementAt((int)(costs.Count * .95)):F2} ms");
         Assert.DoesNotContain(dodges, d => d.Index <= 153);
         Assert.Contains(dodges, d => d.Index is >= 154 and <= 159);
+    }
+
+    private static Mat ReadOriginal(string path)
+    {
+        using var bgr = Cv2.ImRead(path);
+        Assert.False(bgr.Empty());
+        return bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
     }
 }

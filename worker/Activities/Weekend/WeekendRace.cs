@@ -5,8 +5,9 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel model, string activity, string mode,
-    WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false)
-    : IActivity, IActivityCheckpoint
+    WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false,
+    Func<DateTimeOffset>? clock = null, Action<string>? report = null)
+    : IActivity, IDeferredActivityHandoff
 {
     public static IActivity Create(string assets, OcrQueue ocr, WeekendModel model, string activity, string mode,
         WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false) =>
@@ -15,13 +16,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private readonly WeekendVision vision = new(assets, model);
     private readonly GameScreenReader reader = new(assets, navigation: true, freeAttempts: true, reverseBounty: true);
     private readonly BattleNinjutsuReader skillReader = new(assets);
-    private readonly BattleKernel combat = new(assets, NinjutsuMode.Race, requireBossBar: false);
+    private readonly BattleKernel combat = new(assets, NinjutsuMode.Race, requireBossBar: false)
+        { Weapons = { MultiplayerRace = activity == "multiplayer" } };
     private BattleNinjutsu Ninjutsu => combat.Ninjutsu;
     private readonly RaceAvoidance avoidance = new(cameraTerrain:
         IsScoredSkate(activity, mode, Environment.GetCommandLineArgs()) ||
         activity == "samescreen" && (mode == "review" || mode == "unlimited" &&
         Environment.GetCommandLineArgs().Contains("--weekend-wall-review")) &&
-        Environment.GetCommandLineArgs().Contains("--weekend-wall-terrain"));
+        Environment.GetCommandLineArgs().Contains("--weekend-wall-terrain"), multiplayer: activity == "multiplayer");
     private readonly WeekendMatchProgress matches = progress ?? new();
     private readonly RaceTripleSkate triple = new();
     private readonly bool trialTripleSkate = activity == "samescreen" && mode == "unlimited" &&
@@ -60,6 +62,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             argument is "--weekend-review" or "--weekend-sprint-test"));
     private readonly string openingAssets = ResolveOpeningAssets(assets, activity, mode, Environment.GetCommandLineArgs());
     private readonly string label = activity == "samescreen" ? "同屏竞速" : "多人竞速";
+    private readonly Action<string> status = report ?? (message => ProtocolOutput.Publish("status", message));
     private WeekendScreen screen;
     private WeekendPhase previous;
     private GameScreen common;
@@ -75,14 +78,24 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private int reviewSettlements;
     private long lastKnown;
     private long rankingSince;
+    private long spectateRetryAt;
+    private int spectateRetries;
+    private bool standingsSeen;
+    private long returnedToLobbyAt;
     private long airUntil;
+    private bool ducking;
+    private readonly RaceSpringApproach approach = new();
+    private readonly RaceBoard board = new();
+    private SpringSection spring;
+    private long springSeenAt, jumpOnlyUntil;
+    private readonly RaceBladeApproach blades = new();
     private long nextPitReportAt;
     private long nextWallReportAt;
     private long duplicateSince;
     private bool duplicateRaceFrame;
     private long lastSkills;
     private int hallSwipes;
-    private bool checkedTasks;
+    private bool checkedTasks, taskListSeen;
     private bool armed;
     private bool observedRace;
     private bool liveControlsSeen;
@@ -104,8 +117,18 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         : screen.Phase is WeekendPhase.Ready or WeekendPhase.Race or WeekendPhase.Relay or WeekendPhase.Respawn
             ? CaptureContext.Combat : CaptureContext.Work;
     public static bool IsOpen(DateTimeOffset utc) => utc.UtcDateTime.AddHours(8).Hour is >= 9 and < 23;
-    public bool IsExtra => mode != "daily" && dailyClaimed == DailyProgress.GameDay(DateTimeOffset.UtcNow);
-    public bool CanYield => !leaving && !armed && checkedTasks && screen.Phase == WeekendPhase.Lobby;
+    private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
+    public bool IsExtra => mode != "daily" && dailyClaimed == DailyProgress.GameDay(Now);
+    // The scheduler asks before Decide. A multiplayer lobby can start another
+    // match on this same frame, even when there is no daily button to open.
+    private bool MultiplayerLobby => activity == "multiplayer" && screen.CurrentLayout && screen.HasMatchButton;
+    public bool CanYield => !leaving && !armed && screen.Phase == WeekendPhase.Lobby &&
+        (checkedTasks || MultiplayerLobby);
+    public bool AcceptsHandoffRequest => CanYield;
+    public void RequestHandoff(bool requested)
+    {
+        if (requested && CanYield) ReturnToHome();
+    }
     public bool Parked { get; private set; }
 
     public void ReturnToHome() => yielding = leaving = true;
@@ -132,18 +155,24 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         }
         duplicateSince = 0;
         GameScreenReader.CopyUpright(pixels, rgba);
-        screen = vision.Read(frame, rgba);
+        screen = vision.Read(frame, rgba, checkLanding: blades.Active || trialTripleSkate ||
+            activity == "samescreen" && crossingUntil != 0);
         openingLabel = false;
-        admissionVisible = activity == "samescreen" && armed && !observedRace &&
+        // The ready button is actionable even though the admission banner is already up.
+        admissionVisible = armed && !observedRace && screen.Phase != WeekendPhase.Ready &&
             WeekendVision.HasRaceAdmission(rgba);
         if (admissionVisible) admissionSeenAt = frame.CapturedAt;
-        if (activity == "samescreen" && screen.Phase == WeekendPhase.Unknown && !observedRace &&
+        if ((activity == "samescreen" || armed) && screen.Phase == WeekendPhase.Unknown && !observedRace &&
             loadSeenAt == 0 && WeekendVision.IsRaceLoadingGrid(rgba))
         {
             loadSeenAt = frame.CapturedAt;
             armed = true;
-            ProtocolOutput.Publish("status", "同屏竞速：已识别选手加载页，等待开赛。");
+            status($"{label}：已识别选手加载页，等待开赛。");
         }
+        if (activity == "multiplayer" && armed && !observedRace && !admissionVisible &&
+            screen.Phase == WeekendPhase.Unknown && CanRetryQueue(queueRequestedAt, frame.CapturedAt, admissionSeenAt, loadSeenAt) &&
+            vision.HasPressedStart(rgba))
+            screen = screen with { Phase = WeekendPhase.Lobby, CurrentLayout = true, PressedStartVisible = true };
         if (trialOpening && armed && (queueRequestedAt > 0 || loadSeenAt > 0) &&
             !openingBurst.Started && RaceOpeningBurst.Allows(screen.Phase, liveControlsSeen))
         {
@@ -163,7 +192,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (Completion.IsCompleted || duplicateRaceFrame)
             return;
         long now = Qpc.Now;
-        DateTimeOffset wall = DateTimeOffset.UtcNow;
+        DateTimeOffset wall = Now;
         DateOnly today = DailyProgress.GameDay(wall);
         if (day != today)
         {
@@ -171,11 +200,15 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             if (reviewOne && lastKnown == 0)
                 ProtocolOutput.Publish("status", "同屏竞速：仅一局，结算返回大厅即停。");
             matches.ResetForDay(today);
-            checkedTasks = false;
+            checkedTasks = taskListSeen = false;
         }
         if (generation != frame.Generation)
         {
             generation = frame.Generation;
+            board.Reset();
+            spring = SpringSection.None;
+            crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
+            blades.Reset();
             Ninjutsu.Reset();
             combat.ResetWeapons(frame, touch);
             request = null;
@@ -186,6 +219,30 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         {
             lastKnown = now;
             return;
+        }
+        // Results sometimes last just one frame. Record the screen before changing
+        // touch generations, but never count an in-progress spectator board.
+        if (armed && observedRace && ConfirmedSettlement(now))
+        {
+            matches.Record();
+            reviewSettlements++;
+            queueRequestedAt = 0;
+            loadSeenAt = admissionSeenAt = returnedToLobbyAt = 0;
+            queueRetries = 0;
+            openingBurst.Reset();
+            approach.Reset();
+            board.Reset();
+            matchFinished?.Invoke();
+            checkedTasks = armed = observedRace = liveControlsSeen = recovering = false;
+            avoidance.Reset();
+            lastKnown = now;
+        }
+        if (activity == "multiplayer" && screen.Phase == WeekendPhase.Result && !standingsSeen)
+        {
+            // After elimination the lobby can keep "进入观战" even after the scores
+            // arrive. Reopen the stale board once, without rearming on its duplicate result.
+            standingsSeen = true;
+            spectateRetryAt = now;
         }
         if (openingLabel && armed && openingBurst.Start(frame.CapturedAt))
             ProtocolOutput.Publish("status", "同屏竞速：识别到超级加速，开始连续点击约 5 秒。");
@@ -214,7 +271,10 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             // A generation change cancels queued touch plans; clear their local deadlines too.
             combat.Movement.Stop(frame, touch);
             if (trialTripleSkate) triple.Reset(frame, touch);
-            crossingStarted = crossingUntil = airUntil = 0;
+            crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
+            blades.Reset();
+            board.Reset();
+            spring = SpringSection.None;
             touch.ChangeScene(frame);
             return;
         }
@@ -224,9 +284,15 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (openingBurst.Active(now) && !liveControlsSeen &&
             screen.Phase is WeekendPhase.Unknown or WeekendPhase.Ready or WeekendPhase.Respawn)
             return;
-        if (screen.Phase == WeekendPhase.Race && (armed || screen.ControlsVisible))
+        // A worker may attach mid-race. Once it has seen a finish, the
+        // last race's HUD can flash again before the scores. Only a new queue
+        // or ready confirmation may arm the next multiplayer match.
+        bool mayAttach = activity != "multiplayer" || reviewSettlements == 0;
+        if (screen.Phase == WeekendPhase.Race && (armed || mayAttach && screen.ControlsVisible))
         {
             armed = true;
+            if (!liveControlsSeen && screen.ControlsVisible)
+                status($"{label}：比赛进行中。");
             liveControlsSeen |= screen.ControlsVisible;
             observedRace |= liveControlsSeen;
             lastKnown = now;
@@ -234,6 +300,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 return;
             if (trialCameraTerrain && recovering && !CanResumeAfterRespawn(screen))
                 return;
+            // Let auto-run enter the ground launcher and finish its upward arc.
+            // A queued skating jump or the second half of a pit jump can skip it.
+            if (activity == "multiplayer" && AdvanceCourse()) return;
             if (trialTripleSkate)
             {
                 if (recovering) recovering = false;
@@ -265,18 +334,25 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 bool tallRoof = !respawnJump && avoidance.LastDodge == "roof";
                 bool wallHazard = !respawnJump && avoidance.LastDodge is "wall" or "roof";
                 bool twoStage = pit || tallRoof || wallHazard && trialWallTwoTap;
-                bool submitted = twoStage
-                    ? touch.Submit(roofGap ? CreateCrossingJump(frame, point, Qpc.Now, 220) :
-                        CreatePitJump(frame, point, Qpc.Now))
-                    : screen.Tap(point, touch, finger: 3, holdMs: 100);
+                TouchPlan? jump = !twoStage ? null : roofGap
+                    ? CreateCrossingJump(frame, point, Qpc.Now, 220)
+                    : CreatePitJump(frame, point, Qpc.Now);
+                bool submitted = jump is null
+                    ? screen.Tap(point, touch, finger: 3, holdMs: 100)
+                    : touch.Submit(jump);
                 if (submitted)
                 {
                     recovering = false;
+                    ducking = point.X == 190;
                     airUntil = now + Qpc.Milliseconds(420);
-                    if (activity == "samescreen" && twoStage)
+                    if (jump is not null)
                     {
-                        crossingStarted = now;
-                        crossingUntil = now + Qpc.Milliseconds(700);
+                        crossingStarted = jump.SubmittedAt;
+                        // Reserve finger 5 through the second tap. Same-screen
+                        // racing also waits for evidence of landing.
+                        crossingUntil = activity == "samescreen"
+                            ? crossingStarted + Qpc.Milliseconds(700)
+                            : jump.ExpiresAt;
                     }
                     if (trialCameraTerrain && respawnJump)
                         ProtocolOutput.Publish("status", "同屏竞速：跳键重新出现，已提交恢复跳跃。");
@@ -290,9 +366,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     }
                     if (pit && now >= nextPitReportAt)
                     {
-                        ProtocolOutput.Publish("status", roofGap
-                            ? "同屏竞速：识别到屋檐间断口，延后第二跳。"
-                            : "同屏竞速：识别到断面，已提交两段跳。");
+                        status(roofGap
+                            ? $"{label}：识别到屋檐间断口，延后第二跳。"
+                            : $"{label}：识别到断面，已提交两段跳。");
                         nextPitReportAt = now + Qpc.Milliseconds(4000);
                     }
                 }
@@ -318,21 +394,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 recovering = activity == "samescreen" && observedRace;
             return;
         }
-        if (armed && observedRace && screen.Phase is WeekendPhase.Finish or WeekendPhase.Result or
-            WeekendPhase.Summary or WeekendPhase.Ranking or WeekendPhase.Lobby)
-        {
-            matches.Record();
-            reviewSettlements++;
-            queueRequestedAt = 0;
-            loadSeenAt = admissionSeenAt = 0;
-            queueRetries = 0;
-            openingBurst.Reset();
-            matchFinished?.Invoke();
-            checkedTasks = armed = observedRace = liveControlsSeen = recovering = false;
-            avoidance.Reset();
-        }
         if (now < nextTap)
             return;
+        if (!armed && activity == "multiplayer" && screen.Phase is WeekendPhase.Unknown or WeekendPhase.Introduction &&
+            WeekendRaceGuide.Read(rgba) is { } reply)
+        {
+            Tap(reply, 1400);
+            return;
+        }
         if (EntryWaitExpired(lastKnown, loadSeenAt, now, armed))
         {
             completion.TrySetException(new InvalidOperationException($"未确认{label}页面或比赛结算。"));
@@ -365,7 +434,26 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         }
         if (screen.ContinueAfterRace is { } proceed)
         {
-            if (screen.Phase == WeekendPhase.Ranking && now - rankingSince >= Qpc.Milliseconds(60_000))
+            if (activity == "multiplayer" && screen.Phase == WeekendPhase.Ranking)
+            {
+                // The other players may still be running. Keep this deadline across
+                // summary/loading frames so leaving the board cannot start a tap loop.
+                if (spectateRetryAt == 0)
+                {
+                    status($"{label}：等待其他选手结束和最终排名。");
+                    spectateRetryAt = now + Qpc.Milliseconds(90_000);
+                }
+                if (now < spectateRetryAt)
+                    lastKnown = now;
+                else if (spectateRetries < (standingsSeen ? 3 : 2) && Tap(proceed, 1800))
+                {
+                    if (standingsSeen)
+                        status($"{label}：已确认名次，刷新仍显示观战的大厅。");
+                    spectateRetries++;
+                    spectateRetryAt = now + Qpc.Milliseconds(90_000);
+                }
+            }
+            else if (screen.Phase == WeekendPhase.Ranking && now - rankingSince >= Qpc.Milliseconds(60_000))
                 Tap(new(45, 45), 1800);
             else
                 Tap(proceed, screen.Phase == WeekendPhase.Ranking ? 1800 : 750);
@@ -381,6 +469,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 Tap(new(640, 644));
                 return;
             case WeekendPhase.Tasks:
+                taskListSeen = true;
                 if (screen.DailyClaimed)
                     dailyClaimed = day;
                 if (screen.CanClaim)
@@ -409,13 +498,19 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                         completion.TrySetException(new InvalidOperationException("已验证仍在竞速大厅，两次补发匹配未获游戏确认。"));
                         return;
                     }
-                    queueRetries++;
-                    armed = false;
                 }
                 if (!reviewOne && !wallReview && !scoredSkate && !checkedTasks)
                 {
-                    Tap(screen.OpenDailyTasks);
-                    return;
+                    // Check once on entry, then follow the reward dot between unlimited
+                    // races. Only the stamps on the task page can credit completion.
+                    bool skipTasks = MultiplayerLobby && (WeekendVision.HasEmptyTaskSlot(rgba) ||
+                        mode == "unlimited" && taskListSeen && (IsExtra || !WeekendVision.HasDailyRewardNotice(rgba)));
+                    if (!skipTasks)
+                    {
+                        Tap(screen.OpenDailyTasks);
+                        return;
+                    }
+                    checkedTasks = true;
                 }
                 if (IsExtra && matches.Completed >= target)
                 {
@@ -540,10 +635,22 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         {
             if (!Tap(screen.CurrentLayout ? new(990, 675) : new(1140, 677), 1400))
                 return;
+            // An expired recognition frame must not consume a retry or disarm
+            // the pending queue. Only a newly submitted tap counts.
+            if (armed) queueRetries++;
+            if (activity == "multiplayer")
+                vision.RememberStartButton(screen);
             armed = true;
             queueRequestedAt = now;
+            spectateRetryAt = returnedToLobbyAt = 0;
+            spectateRetries = 0;
+            standingsSeen = false;
             loadSeenAt = admissionSeenAt = 0;
             openingBurst.Reset();
+            approach.Reset();
+            status(screen.PressedStartVisible
+                ? $"{label}：开始按钮仍处于按下状态，已补发匹配。"
+                : $"{label}：已提交开始比赛，等待匹配。");
         }
 
         bool Tap(ScreenPoint point, int wait = 750)
@@ -555,25 +662,129 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             return true;
         }
 
+        bool AdvanceCourse()
+        {
+            // Match touch admission. A late observation cannot start or end
+            // a launcher, a ride or a jump-only section.
+            if (now - frame.CapturedAt > Qpc.Milliseconds(200)) return true;
+            var section = screen.ControlsVisible
+                ? approach.Read(rgba, spring, screen.Obscured, frame.CapturedAt) : SpringSection.None;
+            int x = approach.Progress;
+            bool visible = screen.ControlsVisible && !screen.Obscured;
+            bool wasAtBlades = blades.Active;
+            if (blades.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
+            {
+                if (!wasAtBlades)
+                {
+                    spring = SpringSection.None;
+                    jumpOnlyUntil = 0;
+                    if (!blades.WantsJump || now < crossingUntil)
+                        combat.Movement.Stop(frame, touch);
+                    if (ducking && now < airUntil) touch.Revoke(frame, 3);
+                    status($"{label}：洞窟刀刺，按每排位置起跳，暂缓下滑。");
+                }
+                // Use the movement finger so skills stay independent. Retry a
+                // rejected jump only after a fresh observation of the blades.
+                if (blades.WantsJump && now >= crossingUntil && combat.Movement.RaceJumpPair(frame, touch))
+                    blades.Submitted(x, frame.CapturedAt);
+                UseSkills();
+                return true;
+            }
+            string? reason = null;
+            if (visible)
+            {
+                if (board.Active(rgba, x, frame.CapturedAt))
+                    reason = "骑乘滑板";
+                else if (RaceAvoidance.HasMountainNeedles(rgba, x))
+                    reason = "山道连续尖刺";
+            }
+            if (reason is null && FollowSprings(section)) return true;
+            if (reason is not null)
+            {
+                if (jumpOnlyUntil == 0)
+                {
+                    // A bomb dodge uses finger 3, independently of the skating pair.
+                    if (ducking && now < airUntil)
+                    {
+                        touch.Revoke(frame, 3);
+                        airUntil = 0;
+                    }
+                    status($"{label}：{reason}，保留跳跃，暂缓下滑。");
+                }
+                jumpOnlyUntil = frame.CapturedAt + Qpc.Milliseconds(350);
+            }
+            if (jumpOnlyUntil == 0) return false;
+            if (now >= jumpOnlyUntil)
+            {
+                // The next pair replaces the jump-only plan on this frame.
+                // Revoking both first would consume this frame's sequence.
+                jumpOnlyUntil = 0;
+                return false;
+            }
+            if (now >= airUntil)
+                combat.Movement.RaceJumps(frame, touch);
+            UseSkills();
+            return true;
+        }
+
+        bool FollowSprings(SpringSection section)
+        {
+            if (section == SpringSection.None)
+            {
+                // A brief flash or the wall itself can cover the background mid-launch.
+                if (spring == SpringSection.None) return false;
+                if (frame.CapturedAt - springSeenAt <= Qpc.Milliseconds(350)) return true;
+                spring = SpringSection.None;
+                status($"{label}：离开弹簧段，恢复滑步。");
+                return false;
+            }
+            springSeenAt = frame.CapturedAt;
+            if (spring == section) return true;
+
+            // Leave all movement to the launcher. An already queued dash, skill or
+            // pit jump can carry the runner over the pad even after skating stops.
+            combat.Movement.Stop(frame, touch);
+            touch.Revoke(frame, 3);
+            touch.Revoke(frame, 4);
+            touch.Revoke(frame, 5);
+            combat.ResetWeaponState();
+            Ninjutsu.Reset();
+            avoidance.Reset();
+            crossingStarted = crossingUntil = jumpOnlyUntil = airUntil = lastSkills = 0;
+            blades.Reset();
+            spring = section;
+            var location = section == SpringSection.Cave ? "洞窟连跳" :
+                section == SpringSection.BambooFirst ? "竹林前墙" : "竹林后墙";
+            status($"{label}：{location}，停止操作，走入弹簧。");
+            return true;
+        }
+
+        void ReportWeapon(string message) => status($"{label}：{message}");
+
         void UseSkills()
         {
             // Outer buttons are weapons. Keep the three middle utility slots on
             // the existing cadence without replacing a submitted weapon touch.
             bool castWeapon = combat.TryWeapon(new(frame, GameScene.Battle), touch, rgba, innerY: null,
-                hold: 25, suppressed: lastSkills != 0 && now - lastSkills < Qpc.Milliseconds(105));
-            if (!castWeapon && frame.CapturedAt - combat.LastWeapon >= Qpc.Milliseconds(75) &&
+                hold: combat.Weapons.MultiplayerRace ? 55 : 25,
+                suppressed: lastSkills != 0 && now - lastSkills < Qpc.Milliseconds(105),
+                confirmCooldown: combat.Weapons.MultiplayerRace,
+                report: combat.Weapons.MultiplayerRace ? ReportWeapon : null);
+            if (!castWeapon && !combat.WeaponPressPending &&
+                frame.CapturedAt - combat.LastWeapon >= Qpc.Milliseconds(combat.Weapons.MultiplayerRace ? 105 : 75) &&
                 now - lastSkills >= Qpc.Milliseconds(600) &&
                 Schedule([new(520, 630), new(635, 630), new(740, 630)], 4, 30))
                 lastSkills = now;
             // Ninjutsu and two-stage obstacle jumps share touch finger 5. An update
             // on the next frame otherwise replaces the pending second jump.
-            if (crossingUntil != 0)
+            if (now < crossingUntil)
                 return;
             Ninjutsu.ObserveCharacter(rgba, frame.CapturedAt);
-            var (ready, followUp) = skillReader.ReadButtons(rgba, onRope: false);
+            var (ready, followUp) = skillReader.ReadButtons(rgba, onRope: false, allowWhiteCharge: true,
+                frameGray: vision.UprightGray);
+            if (!Ninjutsu.UsesHudFollowUp) followUp = null;
             if (followUp is null)
-                ready ??= AbyssVision.FullFamilyGauge(rgba, Ninjutsu.LowerPrimary, includePortrait: false) ??
-                    Ninjutsu.ReadLowerPepper(rgba) ?? (SpellReady(rgba) ? new(55, 60) : null);
+                ready = Ninjutsu.ReadPrimary(rgba, ready, includePortrait: false) ?? ReadCornerSpell(rgba);
             combat.UpdateNinjutsu(new(frame, GameScene.Battle), touch, ready, followUp, rgba);
         }
 
@@ -683,29 +894,60 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             ? args[option + 1] : installedAssets;
     }
 
+    private bool ConfirmedSettlement(long now)
+    {
+        if (activity != "multiplayer")
+            return previous == screen.Phase && screen.Phase is WeekendPhase.Finish or WeekendPhase.Result or
+                WeekendPhase.Summary or WeekendPhase.Ranking or WeekendPhase.Lobby;
+        if (screen.Phase is WeekendPhase.Finish or WeekendPhase.Result)
+            return true;
+        // A one-frame lobby also precedes the results. Some matches skip them,
+        // so accept a sustained return to the selectable lobby after live play.
+        if (screen.Phase != WeekendPhase.Lobby || !screen.HasMatchButton)
+        {
+            returnedToLobbyAt = 0;
+            return false;
+        }
+        if (returnedToLobbyAt == 0)
+            returnedToLobbyAt = now;
+        return now - returnedToLobbyAt >= Qpc.Milliseconds(3000);
+    }
+
     internal static bool CanRetryQueue(long requestedAt, long now, long admissionAt = 0, long loadingAt = 0) =>
         requestedAt > 0 && now - requestedAt >= Qpc.Milliseconds(6000) &&
         (admissionAt == 0 || now - admissionAt >= Qpc.Milliseconds(45_000)) &&
         (loadingAt == 0 || now - loadingAt >= Qpc.Milliseconds(90_000));
 
-    private static unsafe bool SpellReady(Mat rgba)
+    // Keep duplicate positions at rounded angles. Each one contributes to
+    // the original 108-of-432 white sample threshold for its ring.
+    private static readonly Point[][] SpellRings = new[] { 40, 42, 46 }.Select(radius =>
+        Enumerable.Range(0, 48).SelectMany(i =>
+        {
+            double angle = i * Math.Tau / 48;
+            return Enumerable.Range(-4, 9).Select(offset => new Point(
+                55 + (int)Math.Round((radius + offset) * Math.Cos(angle)),
+                62 + (int)Math.Round((radius + offset) * Math.Sin(angle))));
+        }).ToArray()).ToArray();
+
+    internal static ScreenPoint? ReadCornerSpell(Mat rgba)
     {
-        foreach (int radius in new[] { 40, 42, 46 })
+        // A half-filled arc can exceed the compact icon's white-pixel threshold.
+        // Both layouts need a complete, outlined ring. Gold needs no white pixels.
+        var center = new ScreenPoint(55, 62);
+        return BattleNinjutsuReader.HasBoundedCharge(rgba, center, 48, allowWhiteCharge: true) ||
+            BattleNinjutsuReader.HasBoundedCharge(rgba, center, 42, allowWhiteCharge: SpellReady(rgba))
+            ? new(55, 60) : null;
+    }
+
+    private static bool SpellReady(Mat rgba)
+    {
+        var rows = rgba.AsRows<Vec4b>();
+        foreach (var ring in SpellRings)
         {
             int white = 0;
-            for (int i = 0; i < 48; i++)
-            {
-                double angle = i * Math.Tau / 48;
-                for (int offset = -4; offset <= 4; offset++)
-                {
-                    int x = 55 + (int)Math.Round((radius + offset) * Math.Cos(angle));
-                    int y = 62 + (int)Math.Round((radius + offset) * Math.Sin(angle));
-                    if (WeekendVision.Minimum(((Vec4b*)rgba.Ptr(y))[x]) > 170)
-                        white++;
-                }
-            }
-            if (white >= 108)
-                return true;
+            foreach (var p in ring)
+                if (WeekendVision.Minimum(rows[p.Y][p.X]) > 170 && ++white >= 108)
+                    return true;
         }
         return false;
     }

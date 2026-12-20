@@ -26,6 +26,7 @@ FAMILY_ABYSS_SOURCES = (
     "Combat/BattleCardBelt.cs",
 )
 FAMILY_COURTYARD_SOURCE = "Activities/Family/FamilyCourtyardNavigation.cs"
+DAILY_BOUNTY_SOURCES = ("Activities/Bounty/DailyBounty.cs", "Activities/Bounty/BountyTeamRoomPage.cs")
 ABYSS_DUNGEON_SOURCES = (
     "Activities/Abyss/AbyssScreen.cs", "Activities/Abyss/AbyssDungeonCombat.cs",
     "Activities/Weekend/RaceAvoidance.cs", "Combat/BattleCardBelt.cs",
@@ -37,10 +38,10 @@ WARM_SNOW_COMBAT_SOURCES = (
 SOURCES = {
     "family-boss": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE, "Activities/Bounty/BountyRecruitment.cs"),
     "family-boss-invite": ("Activities/Family/FamilyBoss.cs", FAMILY_COURTYARD_SOURCE),
-    "bounty": ("Activities/Bounty/DailyBounty.cs",),
-    "bounty_s": ("Activities/Bounty/DailyBounty.cs",),
-    "bounty_order": ("Activities/Bounty/DailyBounty.cs",),
-    "bounty-invite": ("Activities/Bounty/DailyBounty.cs",),
+    "bounty": DAILY_BOUNTY_SOURCES,
+    "bounty_s": DAILY_BOUNTY_SOURCES,
+    "bounty_order": DAILY_BOUNTY_SOURCES,
+    "bounty-invite": DAILY_BOUNTY_SOURCES,
     "family-abyss": FAMILY_ABYSS_SOURCES,
     "family-abyss-rewards": FAMILY_ABYSS_SOURCES,
     "family-war": (
@@ -67,7 +68,7 @@ SOURCES = {
         "Activities/Xumi/XumiTrials.cs", "Activities/Xumi/XumiScreen.cs", "Activities/Xumi/XumiCombat.cs",
         "Combat/RopeBossAvoidance.cs", "Activities/Xumi/XumiCrow.cs", "Activities/Xumi/XumiGhost.cs",
     ),
-    "weekend-rotation": ("Activities/Weekend/WeekendRotation.cs",),
+    "weekend-rotation": ("Activities/Weekend/WeekendRotation.cs", "Activities/Weekend/WeekendRaceGuide.cs"),
     "brawl": (
         "Activities/Weekend/WeekendBrawl.cs", "Activities/Weekend/RaceAvoidance.cs",
         "Activities/Weekend/WeekendRopeTraversal.cs", "Combat/BattleCardBelt.cs",
@@ -77,9 +78,13 @@ SOURCES = {
         "Activities/Weekend/WeekendOniBattle.cs", "Activities/Weekend/WeekendOniLobby.cs",
     ),
     "multiplayer": (
+        "Activities/Weekend/WeekendRaceGuide.cs", "Activities/Weekend/RaceSprings.cs",
+        "Activities/Weekend/RaceBlades.cs", "Activities/Weekend/RaceBoard.cs",
         "Activities/Weekend/WeekendRace.cs", "Activities/Weekend/WeekendScreen.cs", "Activities/Weekend/RaceAvoidance.cs",
     ),
     "samescreen": (
+        "Activities/Weekend/WeekendRaceGuide.cs", "Activities/Weekend/RaceSprings.cs",
+        "Activities/Weekend/RaceBlades.cs", "Activities/Weekend/RaceBoard.cs",
         "Activities/Weekend/WeekendRace.cs", "Activities/Weekend/WeekendScreen.cs", "Activities/Weekend/RaceAvoidance.cs",
     ),
     "intelligence": ("Activities/Intelligence/IntelligenceActivity.cs", "Activities/Intelligence/IntelligenceStrategy.cs"),

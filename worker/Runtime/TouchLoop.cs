@@ -27,6 +27,8 @@ internal sealed class TouchLoop : IDisposable
         public long Revision;
         public TouchPlan? Pending;
         public TouchPlan? Active;
+        public TouchPlan? Repeating;
+        public readonly TouchDownTiming LastTap = new();
         public int Next;
         public bool Held;
         public long ReleaseAt;
@@ -96,6 +98,53 @@ internal sealed class TouchLoop : IDisposable
             Queue(plan);
             changed.Set();
             return true;
+        }
+    }
+
+    // Only this fixed-point builder can queue a second of discrete taps. Ordinary taps
+    // keep their 200 ms horizon. A fresh observation renews the plan without restarting it.
+    public bool RepeatTap(FrameStamp frame, int id, ScreenPoint point, int intervalMs)
+    {
+        if (id is < 0 or >= 6 || intervalMs is < 20 or > 1000) return false;
+        lock (gate)
+        {
+            Finger finger = fingers[id];
+            long now = Qpc.Now;
+            if (!running || frame.Generation != generation || frame.Sequence <= finger.Revision ||
+                now < frame.CapturedAt || now - frame.CapturedAt > Qpc.Milliseconds(200)) return false;
+            if (finger.Repeating is { } current && current.ExpiresAt - now > Qpc.Milliseconds(500) &&
+                current.Steps[0].X == point.X && current.Steps[0].Y == point.Y)
+            {
+                finger.Revision = frame.Sequence;
+                return true;
+            }
+
+            long interval = Qpc.Milliseconds(intervalMs);
+            long hold = Qpc.Milliseconds(15);
+            long slack = Math.Min(interval - hold, Qpc.Milliseconds(15));
+            long expires = frame.CapturedAt + Qpc.Milliseconds(1000);
+            long first = Math.Max(now, Volatile.Read(ref finger.LastTap.Started) + interval);
+            long latest = expires - hold - slack;
+            if (first > latest) return false;
+            var steps = ImmutableArray.CreateBuilder<TouchStep>((int)((latest - first) / interval) + 1);
+            for (long due = first; due <= latest; due += interval)
+                steps.Add(new(point.X, point.Y, due, due + slack, due + slack + hold, due == now, 15));
+            var plan = new TouchPlan(frame, now, expires, id, false, steps.MoveToImmutable(), Timing: finger.LastTap);
+            if (!IsValid(plan, repeatedTap: true)) return false;
+            Interlocked.Add(ref offered, plan.Steps.Length);
+            Queue(plan);
+            finger.Repeating = plan;
+            changed.Set();
+            return true;
+        }
+    }
+
+    public void StopRepeatedTaps(FrameStamp frame)
+    {
+        lock (gate)
+        {
+            for (int id = 0; id < fingers.Length; id++)
+                if (fingers[id].Repeating is not null) Revoke(frame, id);
         }
     }
 
@@ -187,6 +236,7 @@ internal sealed class TouchLoop : IDisposable
 
     private void ReplacePending(Finger finger, TouchPlan plan)
     {
+        finger.Repeating = null;
         if (finger.Pending is { } previous)
         {
             Interlocked.Add(ref superseded, previous.Steps.Length);
@@ -195,12 +245,12 @@ internal sealed class TouchLoop : IDisposable
         finger.Pending = plan;
     }
 
-    private static bool IsValid(TouchPlan plan)
+    private static bool IsValid(TouchPlan plan, bool repeatedTap = false)
     {
         if (plan.Finger is < 0 or >= 6 || (plan.Continuous && plan.Finger is not (1 or 2)) ||
-            plan.Steps.Length == 0 || plan.Steps.Length > (plan.Continuous ? 192 : 16))
+            plan.Steps.Length == 0 || plan.Steps.Length > (plan.Continuous ? 192 : repeatedTap ? 50 : 16))
             return false;
-        int horizon = plan.Continuous ? 3000 : plan.Finger == 5 ? 1000 : 200;
+        int horizon = plan.Continuous ? 3000 : repeatedTap || plan.Finger == 5 ? 1000 : 200;
         if (plan.ExpiresAt > plan.Frame.CapturedAt + Qpc.Milliseconds(horizon))
             return false;
         long next = plan.Frame.CapturedAt;
@@ -456,6 +506,7 @@ internal sealed class TouchLoop : IDisposable
                 pending.Pressed?.TrySetResult(false);
             }
             finger.Pending = null;
+            finger.Repeating = null;
             finger.Revision = 0;
         }
     }

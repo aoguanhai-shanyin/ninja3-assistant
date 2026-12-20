@@ -3,13 +3,17 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 // Shared actions for the dungeon HUD. Joining, settlement and relay are owned by each activity.
-internal sealed class AbyssDungeonCombat(string? assets = null) : IDisposable
+internal sealed class AbyssDungeonCombat(string? assets = null, bool familyWarTeam = false, bool preparation = false) : IDisposable
 {
     private readonly AbyssCoinRoute coinRoute = new();
     private AbyssCoinObstacle priorCoinObstacle;
     private RaceAvoidance? course;
     private long courseAt, nextDodgeReport;
-    private readonly BattleKernel kernel = new(assets, NinjutsuMode.Abyss);
+    private readonly bool teamDungeon = familyWarTeam;
+    private readonly bool preparationDungeon = preparation;
+    // Preparation tracks and team dungeons have targets without a boss bar. The
+    // family-war field still waits for the bar before spending either weapon.
+    private readonly BattleKernel kernel = new(assets, NinjutsuMode.Abyss, requireBossBar: !familyWarTeam && !preparation);
     private readonly DungeonChargeCards cards = new();
     private long jumpAt;
     internal static readonly ScreenPoint JumpButton = new(1085, 625);
@@ -31,14 +35,22 @@ internal sealed class AbyssDungeonCombat(string? assets = null) : IDisposable
 
     public void Update(AbyssScreen screen, Mat rgba, TouchLoop touch, long now, bool coinDungeon, bool useCourseAvoidance = true)
     {
+        if (screen.Phase != AbyssPhase.Battle) return;
         var game = new GameScreen(screen.Frame, GameScene.Battle);
         kernel.Ninjutsu.ObserveCharacter(rgba, now);
         var ready = kernel.Ninjutsu.ReadPrimary(rgba, screen.Ninjutsu, knownLower: screen.Ninjutsu is { Y: > 350 },
-            includePortrait: false, requireGold: true);
+            includePortrait: false);
         kernel.UpdateNinjutsu(game, touch, ready, screen.FollowUpNinjutsu, rgba);
         bool expandedCards = BattleCardBelt.AbyssExpanded(rgba);
         bool castCard = expandedCards && cards.TryCast(game, rgba, touch);
-        kernel.TryWeapon(game, touch, rgba, innerY: expandedCards ? null : 618, hold: 20, suppressed: castCard);
+        // Team dungeons have no boss bar. Picking up an item shifts the action row
+        // down without showing the arrows of the separate six-card belt.
+        int? innerY = expandedCards ? null : 618;
+        if (teamDungeon && !expandedCards && (HayabusaWeapons.HasReadySmallSlot(rgba, new(522, 668)) ||
+            HayabusaWeapons.HasReadySmallSlot(rgba, new(634, 668))))
+            innerY = 668;
+        kernel.TryWeapon(game, touch, rgba, innerY, hold: 20, suppressed: castCard,
+            confirmCooldown: teamDungeon || preparationDungeon);
         if (useCourseAvoidance && screen.Ground)
         {
             if (now - jumpAt >= Qpc.Milliseconds(370) &&

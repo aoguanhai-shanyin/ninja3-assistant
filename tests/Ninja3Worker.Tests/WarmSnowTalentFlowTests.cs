@@ -1,25 +1,15 @@
-using OpenCvSharp;
 using Xunit;
 
 namespace Ninja3Worker;
 
 public sealed class WarmSnowTalentFlowTests
 {
-    private static string Root()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(dir.FullName, "worker", "Ninja3Worker.csproj")))
-            dir = dir.Parent ?? throw new DirectoryNotFoundException();
-        return dir.FullName;
-    }
-
     [Theory]
-    [InlineData("1112-talent-bottom", false)]
-    [InlineData("1113-talent-scroll-top", true)]
-    public void CapturedTalentTreeHasEveryNodeInItsVisibleRows(string suffix, bool top)
+    [InlineData("talent-bottom", false)]
+    [InlineData("talent-top", true)]
+    public void CapturedTalentTreeHasEveryNodeInItsVisibleRows(string name, bool top)
     {
-        using var img = Frame(suffix);
-        if (img is null) return;
+        using var img = WarmSnowFrames.Read(name);
         var actual = WarmSnowTalentRanks.Read(img);
         for (int column = 0; column < 3; column++)
             Assert.Equal(WarmSnowTalentFlow.ExpectedCount(column, top),
@@ -29,20 +19,19 @@ public sealed class WarmSnowTalentFlowTests
     [Fact]
     public void UpgradeNeedsLeftNodeAndVerifiedRedSoulPopupAndNeverRepeatsUnconfirmed()
     {
-        using var grid = Frame("1112-talent-bottom");
-        using var popup = Frame("1112-left-first-tooltip");
-        using var zero = Frame("1052-cooldown-rank2");
-        if (grid is null || popup is null || zero is null) return;
-        using var reader = new GameScreenReader(Path.Combine(Root(), "assets"), warmSnow: true);
+        using var grid = WarmSnowFrames.Read("talent-bottom");
+        using var popup = WarmSnowFrames.Read("talent-popup");
+        using var zero = WarmSnowFrames.Read("talent-empty-wallet");
+        using var reader = WarmSnowFrames.CreateReader(Calibrate);
         var flow = new WarmSnowTalentFlow();
 
-        reader.ReadWarmSnowDaily(grid);
+        Assert.Equal(WarmSnowPanel.Talents, reader.ReadWarmSnowDaily(grid).Panel);
         var select = flow.Next(reader, grid, _ => {});
         Assert.Equal(WarmSnowTalentFlow.ActionKind.Tap, select.Kind);
         Assert.Equal(199, select.Point!.Value.X);
         Assert.InRange(select.Point.Value.Y, 185, 196);
 
-        reader.ReadWarmSnowDaily(popup);
+        Assert.Equal(WarmSnowTalentFlow.DismissPoint, reader.ReadWarmSnowDaily(popup).Close);
         var buy = flow.Next(reader, popup, _ => {});
         Assert.Equal(WarmSnowTalentFlow.ActionKind.Tap, buy.Kind);
         Assert.InRange(buy.Point!.Value.X, 500, 525);
@@ -53,18 +42,22 @@ public sealed class WarmSnowTalentFlowTests
         Assert.Equal(883, dismiss.Point!.Value.X);
         Assert.Equal(WarmSnowTalentFlow.ActionKind.Return, flow.Next(reader, grid, _ => {}).Kind);
 
-        reader.ReadWarmSnowDaily(zero);
+        Assert.Equal(WarmSnowPanel.Talents, reader.ReadWarmSnowDaily(zero).Panel);
         Assert.Equal(WarmSnowTalentFlow.ActionKind.Return, new WarmSnowTalentFlow().Next(reader, zero, _ => {}).Kind);
     }
 
-    private static Mat? Frame(string suffix)
+    private static void Calibrate(string directory)
     {
-        var folder = Path.Combine(Root(), "data/evidence/2026-12-13/daily-exploration");
-        var file = Directory.Exists(folder) ? Directory.GetFiles(folder, $"*-{suffix}.png").FirstOrDefault() : null;
-        if (file is null) return null;
-        using var bgr = Cv2.ImRead(file);
-        var rgba = new Mat();
-        Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
-        return rgba;
+        // The bottom view, target popup and post-purchase wallet each have
+        // independent references. The earlier popup even opens on another node.
+        using var top = WarmSnowFrames.Read("talent-top");
+        using var preview = WarmSnowFrames.Read("talent-prior-preview");
+        using var check = WarmSnowFrames.Read("talent-later-check");
+        WarmSnowFrames.SaveTemplate(directory, "talent-life", top, new(130, 513, 142, 101));
+        WarmSnowFrames.SaveTemplate(directory, "talent-wallet", top, new(1060, 17, 51, 48));
+        WarmSnowFrames.SaveTemplate(directory, "talent-return", top, new(693, 652, 188, 34));
+        WarmSnowFrames.SaveTemplate(directory, "talent-upgrade", preview, new(389, 591, 85, 31));
+        WarmSnowFrames.SaveTemplate(directory, "talent-cost-soul", preview, new(401, 540, 29, 32));
+        WarmSnowFrames.SaveTemplate(directory, "talent-zero", check, new(1151, 32, 23, 24));
     }
 }
