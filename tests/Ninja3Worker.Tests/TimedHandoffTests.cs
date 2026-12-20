@@ -279,7 +279,7 @@ public sealed class TimedHandoffTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task FirstConfirmedHouseTimerCanAdvanceOnlyAPendingRiceCheck(bool waitingForRice)
+    public async Task FirstHouseTimerMustNotInterruptAnotherCountdown(bool waitingForRice)
     {
         var events = new List<string>();
         using var daily = new DailySequence(_ => { }, clock: () => Start);
@@ -294,17 +294,13 @@ public sealed class TimedHandoffTests
         daily.Add("小屋修炼", () =>
         {
             var done = new LongActivity([]);
-            return new(done, done, Task.CompletedTask, () =>
-            {
-                events.Add("house");
-                daily.RecheckSooner("忍村试炼", Start);
-            }, () => Start.AddHours(23));
+            return new(done, done, Task.CompletedTask, () => events.Add("house"), () => Start.AddHours(23));
         }, periodic: true);
         var race = new LongActivity(events);
         daily.AddLongRunning("周末竞速", () => new(race, race, race.Completion, () => { }));
         await RunUntilRaceStarts(daily, race);
-        Assert.Equal(waitingForRice ? 2 : 1, visits);
-        Assert.Equal(waitingForRice ? ["village", "house", "village"] : new[] { "village", "house" }, events);
+        Assert.Equal(1, visits);
+        Assert.Equal(["village", "house"], events);
     }
 
     private static async Task RunUntilRaceStarts(DailySequence daily, LongActivity race)

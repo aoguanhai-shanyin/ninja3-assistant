@@ -14,10 +14,10 @@ internal static class RaceSeaLane
         // still needs all the visual evidence, never just a blue background.
         bool school = progress is >= 0 and <= 320 or >= 556 and <= 578 or >= 692 and <= 728;
         bool pier = progress is 0 or >= 620 and <= 682;
-        return school && OpenSurf(rgba) || pier && UnderSpikes(rgba);
+        return school && OpenSurf(rgba, progress) || pier && UnderSpikes(rgba);
     }
 
-    private static bool OpenSurf(Mat rgba)
+    private static bool OpenSurf(Mat rgba, int progress)
     {
         var rows = rgba.AsRows<Vec4b>();
         int water = 0;
@@ -50,7 +50,7 @@ internal static class RaceSeaLane
         }
         if (right - left < 126) return false;
 
-        // Water behind a real gap has no wake from the runner.
+        // The runner's wake confirms the low route at all three schools.
         int foam = 0;
         for (int y = 420; y <= 564; y += 6)
         for (int x = 240; x <= 444; x += 6)
@@ -58,6 +58,23 @@ internal static class RaceSeaLane
             var p = rows[y][x];
             if (p.Item0 >= 110 && p.Item1 >= 194 && p.Item2 >= 210 && p.Item2 >= p.Item0 + 10 &&
                 ++foam >= 14) return true;
+        }
+
+        // A camera drop can hide the wake behind the buttons at the opening.
+        // Require a long, thin white crest bounded by water between the slide
+        // and weapon buttons. Never infer a route from open blue sea alone.
+        if (progress > 320) return false;
+        for (int y = 600; y <= 702; y += 6)
+        {
+            int run = 0;
+            for (int x = 246; x <= 330; x += 6)
+            {
+                var p = rows[y][x];
+                bool crest = p.Item0 >= 148 && p.Item1 >= 210 && p.Item2 >= 210 &&
+                    Water(rows[y - 12][x]) && Water(rows[y + 12][x]);
+                run = crest ? run + 1 : 0;
+                if (run >= 12) return true;
+            }
         }
         return false;
 

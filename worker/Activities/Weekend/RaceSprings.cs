@@ -16,7 +16,7 @@ internal static class RaceSprings
         var rows = rgba.AsRows<Vec4b>();
         var bar = rows[39];
         int run = 0;
-        for (int x = 350; x < 756; x++)
+        for (int x = 238; x < 756; x++)
         {
             if (Blue(bar[x]))
             {

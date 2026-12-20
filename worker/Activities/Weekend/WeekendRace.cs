@@ -463,7 +463,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     if (standingsSeen)
                         status($"{label}：已确认名次，刷新仍显示观战的大厅。");
                     spectateRetries++;
-                    spectateRetryAt = now + Qpc.Milliseconds(90_000);
+                    // Before scores arrive a player can still be running. Afterwards the
+                    // lobby may swallow the first refresh while the podium fades out.
+                    spectateRetryAt = now + Qpc.Milliseconds(standingsSeen ? 5_000 : 90_000);
                 }
             }
             else if (screen.Phase == WeekendPhase.Ranking && now - rankingSince >= Qpc.Milliseconds(60_000))
@@ -686,8 +688,11 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             bool visible = screen.ControlsVisible && !screen.Obscured;
             // Ground hazards and a safe lower route are mutually exclusive.
             // A stale view must never extend a slide across a missing deck.
-            bool bamboo = visible && section == SpringSection.None && RaceBambooLane.HasLowerLane(rgba, x);
-            if (bamboo || visible && section == SpringSection.None && RaceSeaLane.HasLowerLane(rgba, x))
+            string? lowRoute = !visible || section != SpringSection.None ? null :
+                RaceBambooLane.HasLowerLane(rgba, x) ? "竹林双层绳" :
+                RaceMountainRope.HasLowerLane(rgba, x) ? "山道长绳" :
+                RaceSeaLane.HasLowerLane(rgba, x) ? "海面下道" : null;
+            if (lowRoute is not null)
             {
                 if (!lowerLane)
                 {
@@ -696,7 +701,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
                     avoidance.ForgetTerrainContinuity();
                     lowerLane = true;
-                    status($"{label}：{(bamboo ? "竹林双层绳" : "海面下道")}，贴地滑行避开上方障碍。");
+                    status($"{label}：{lowRoute}，贴地滑行避开上方障碍。");
                 }
                 combat.Movement.GroundSkate(frame, touch, stayLow: true);
                 UseSkills();
@@ -727,10 +732,15 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 return true;
             }
             string? reason = null;
+            bool volley = visible && RaceSeaVolley.HasVolley(rgba, x);
             if (visible)
             {
-                if (board.Active(rgba, x, frame.CapturedAt))
+                if (volley)
+                    reason = "海面横箭准星";
+                else if (board.Active(rgba, x, frame.CapturedAt))
                     reason = "骑乘滑板";
+                else if (RaceBambooDeck.HasUpperDeck(rgba, x))
+                    reason = "竹林上层木台";
                 else if (RaceAvoidance.HasMountainNeedles(rgba, x))
                     reason = "山道连续尖刺";
             }
@@ -747,7 +757,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     }
                     status($"{label}：{reason}，保留跳跃，暂缓下滑。");
                 }
-                jumpOnlyUntil = frame.CapturedAt + Qpc.Milliseconds(350);
+                // Arrows arrive after the sights fade. Do not plunge through the row.
+                jumpOnlyUntil = frame.CapturedAt + Qpc.Milliseconds(volley ? 800 : 350);
             }
             if (jumpOnlyUntil == 0) return false;
             if (now >= jumpOnlyUntil)

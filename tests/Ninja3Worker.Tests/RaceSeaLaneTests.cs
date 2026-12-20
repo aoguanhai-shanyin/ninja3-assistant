@@ -23,6 +23,43 @@ public sealed class RaceSeaLaneTests
     }
 
     [Theory]
+    [InlineData("first", 292)]
+    [InlineData("drop", 299)]
+    [InlineData("rising", 301)]
+    [InlineData("high", 302)]
+    [InlineData("fall", 304)]
+    public void OpeningCrestIdentifiesTheLowRouteWithWakeOutOfView(string name, int pointer)
+    {
+        using var frame = Read($"crest-{name}", includeCrest: true);
+        Assert.True(RaceSeaLane.HasLowerLane(frame, 0));
+        Assert.True(RaceSeaLane.HasLowerLane(frame, pointer));
+        Assert.False(RaceSeaLane.HasLowerLane(frame, 565));
+        Assert.False(RaceSeaLane.HasLowerLane(frame, 709));
+
+        Cv2.Rectangle(frame, new Rect(246, 588, 90, 132), new Scalar(10, 174, 217, 255), -1);
+        Assert.False(RaceSeaLane.HasLowerLane(frame, 0));
+    }
+
+    [Theory]
+    [InlineData("sand", 286)]
+    [InlineData("edge", 680)]
+    [InlineData("gap", 681)]
+    public void ShortOrMissingFoamAtPlatformsDoesNotCancelJumps(string name, int pointer)
+    {
+        using var frame = Read($"crest-{name}", includeCrest: true);
+        Assert.False(RaceSeaLane.HasLowerLane(frame, 0));
+        Assert.False(RaceSeaLane.HasLowerLane(frame, pointer));
+    }
+
+    [Fact]
+    public void AWhiteEffectMustHaveClearWaterAboveAndBelow()
+    {
+        using var frame = Read("crest-first", includeCrest: true);
+        Cv2.Rectangle(frame, new Rect(246, 588, 90, 132), Scalar.All(255), -1);
+        Assert.False(RaceSeaLane.HasLowerLane(frame, 0));
+    }
+
+    [Theory]
     [InlineData("descending", 305)]
     [InlineData("spikes", 0)]
     [InlineData("edge", 676)]
@@ -44,7 +81,7 @@ public sealed class RaceSeaLaneTests
     }
 
     [Fact]
-    public void TheUpperSchoolCannotOverrideALowFishOrMissingWake()
+    public void TheUpperSchoolCannotOverrideALowFishOrMissingSurfaceEvidence()
     {
         using var frame = Read("surf");
         Assert.True(RaceSeaLane.HasLowerLane(frame, 0));
@@ -57,6 +94,7 @@ public sealed class RaceSeaLaneTests
 
         using var noWake = Read("surf");
         Cv2.Rectangle(noWake, new Rect(240, 420, 210, 150), new Scalar(10, 174, 217, 255), -1);
+        Cv2.Rectangle(noWake, new Rect(246, 588, 90, 132), new Scalar(10, 174, 217, 255), -1);
         Assert.False(RaceSeaLane.HasLowerLane(noWake, 0));
     }
 
@@ -75,11 +113,12 @@ public sealed class RaceSeaLaneTests
 
     // Lossless six-pixel grid from the water, obstacles and planks only.
     // Restore sampled pixels at their original positions without interpolation.
-    private static Mat Read(string name)
+    private static Mat Read(string name, bool includeCrest = false)
     {
-        var frame = TestFrames.Read("RaceTerrain", $"sea-{name}", new Rect(0, 0, 144, 80));
+        int height = includeCrest ? 98 : 80;
+        var frame = TestFrames.Read("RaceTerrain", $"sea-{name}", new Rect(0, 0, 144, height));
         var rows = frame.AsRows<Vec4b>();
-        for (int y = 0; y < 80; y++)
+        for (int y = 0; y < height; y++)
         for (int x = 0; x < 144; x++)
             rows[132 + 6 * y][240 + 6 * x] = rows[y][x];
         return frame;

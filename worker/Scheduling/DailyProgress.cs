@@ -5,11 +5,13 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Ninja3Worker;
 
+internal enum PeriodicCheck { Patrol, Village }
+
 internal sealed class DailyProgress
 {
     public const int RegionalBossDailyLimit = 10;
     internal sealed record Progress(int Version, DateOnly Day, int MonthlySignIns);
-    internal sealed record HouseProgress(int Version, DateTimeOffset Finishes);
+    internal sealed record DeadlineProgress(int Version, DateTimeOffset Finishes);
     internal sealed record RiceProgress(int Version, DateOnly Day, int SentUpperBound);
     internal sealed record PetProgress(int Version, DateOnly Day, int MaterialsUsed);
     internal sealed record RegionalBossProgress(int Version, DateOnly Day, string[] SettlementIds);
@@ -90,13 +92,34 @@ internal sealed class DailyProgress
         return updated.Completed;
     }
 
-    public DateTimeOffset? ReadHouseDeadline(DateTimeOffset now)
+    public DateTimeOffset? ReadHouseDeadline(DateTimeOffset now) =>
+        ReadDeadline("house.json", now.AddDays(7));
+
+    private static string DeadlineFile(PeriodicCheck check) => check switch
+    {
+        PeriodicCheck.Patrol => "patrol.json",
+        PeriodicCheck.Village => "village.json",
+        _ => throw new ArgumentOutOfRangeException(nameof(check))
+    };
+
+    public DateTimeOffset? ReadRecheck(PeriodicCheck check, DateTimeOffset now) =>
+        ReadDeadline(DeadlineFile(check), now.AddDays(1));
+
+    public void ConfirmRecheck(PeriodicCheck check, DateOnly day, DateTimeOffset? recheckAt)
+    {
+        // A successful check without a countdown is exhausted until the next game day.
+        // Store the original day's reset even if the save crosses 05:00.
+        var due = recheckAt ?? new DateTimeOffset(day.AddDays(1).ToDateTime(new TimeOnly(5, 0)), TimeSpan.FromHours(8));
+        WriteDeadline(DeadlineFile(check), due);
+    }
+
+    private DateTimeOffset? ReadDeadline(string suffix, DateTimeOffset latest)
     {
         try
         {
-            string file = Path.ChangeExtension(path, "house.json");
-            HouseProgress? stored = JsonSerializer.Deserialize(File.ReadAllText(file), WorkerDataJson.Default.HouseProgress);
-            return stored is { Version: 1 } && stored.Finishes > DateTimeOffset.UnixEpoch && stored.Finishes <= now.AddDays(7)
+            string file = Path.ChangeExtension(path, suffix);
+            DeadlineProgress? stored = JsonSerializer.Deserialize(File.ReadAllText(file), WorkerDataJson.Default.DeadlineProgress);
+            return stored is { Version: 1 } && stored.Finishes > DateTimeOffset.UnixEpoch && stored.Finishes <= latest
                 ? stored.Finishes : null;
         }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException)
@@ -129,7 +152,10 @@ internal sealed class DailyProgress
     public void ConfirmRankRewards(DateOnly day) => Confirm(Path.ChangeExtension(path, "rank.json"), day, 1);
 
     public void ConfirmHouseDeadline(DateTimeOffset finishes) =>
-        Write(Path.ChangeExtension(path, "house.json"), new HouseProgress(1, finishes), WorkerDataJson.Default.HouseProgress);
+        WriteDeadline("house.json", finishes);
+
+    private void WriteDeadline(string suffix, DateTimeOffset finishes) =>
+        Write(Path.ChangeExtension(path, suffix), new DeadlineProgress(1, finishes), WorkerDataJson.Default.DeadlineProgress);
 
     public int ReadPetMaterialsUsed(DateOnly day)
     {

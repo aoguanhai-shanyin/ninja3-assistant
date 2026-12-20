@@ -788,7 +788,6 @@ internal static class Program
                     "每日商店忍币商品已检查。"));
             });
         }
-        const string villageLabel = "忍村试炼";
         if (tasks.Contains("house", StringComparer.Ordinal))
         {
             if (storedDeadline is { } cached)
@@ -801,9 +800,7 @@ internal static class Program
                 {
                     var finishes = house.Completion.Result;
                     progress.ConfirmHouseDeadline(finishes);
-                    // The first confirmed timer can free rice held back while the house was unreadable.
-                    if (Interlocked.Exchange(ref houseDeadlineTicks, finishes.UtcTicks) == 0)
-                        daily.RecheckSooner(villageLabel, DateTimeOffset.UtcNow);
+                    Interlocked.Exchange(ref houseDeadlineTicks, finishes.UtcTicks);
                     Emit("status", $"小屋修炼预计于 {finishes.ToLocalTime():g} 结束。");
                 }, RecheckAt: () => house.Completion.Result);
             }, recheckAt: storedDeadline, periodic: true);
@@ -844,12 +841,12 @@ internal static class Program
         }
         if (tasks.Contains("village", StringComparer.Ordinal))
         {
-            daily.AddLongRunning(villageLabel, () =>
+            daily.AddPeriodic(progress, PeriodicCheck.Village, () =>
             {
                 var village = Activities.VillageSweep.Factory(assets, ocr, HouseDeadline);
                 return new(village, village, village.Completion, () => Emit("status", village.CompletionStatus),
                     RecheckAt: () => village.RecheckAt);
-            }, periodic: true);
+            });
         }
         if (tasks.Contains("rank", StringComparer.Ordinal))
         {
@@ -868,7 +865,7 @@ internal static class Program
         }
         if (tasks.Contains("pet_feed", StringComparer.Ordinal))
         {
-            daily.Add("通灵兽巡逻", () =>
+            daily.AddPeriodic(progress, PeriodicCheck.Patrol, () =>
             {
                 DateOnly day = Today();
                 int used = progress.ReadPetMaterialsUsed(day);
@@ -879,7 +876,7 @@ internal static class Program
                         progress.ConfirmPetMaterialsUsed(day, used + pet.UsedMaterials);
                     Emit("status", pet.CompletionStatus);
                 }, RecheckAt: () => pet.RecheckAt);
-            }, periodic: true);
+            });
         }
         if (tasks.Contains("arena_reward", StringComparer.Ordinal))
         {

@@ -19,7 +19,8 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
     private static readonly Rect StartButton = new(995, 610, 255, 80);
     private static readonly Rect RewardPreview = new(239, 595, 108, 109);
     private static readonly Rect FoodStock = new(1214, 25, 39, 32);
-    private const string Countdown = @"(?:(?<h>[0-9]{1,2})小时(?:(?<m>[0-9]{1,2})分钟?)?|" +
+    // The home timer omits zero minutes, e.g. 01小时40秒 at 01:00:40.
+    private const string Countdown = @"(?:(?<h>[0-9]{1,2})小时(?:(?<m>[0-9]{1,2})分钟?|(?<s>[0-9]{1,2})秒)?|" +
         @"(?<m>[0-9]{1,2})分钟?(?:(?<s>[0-9]{1,2})秒)?|(?<s>[0-9]{1,2})秒|" +
         @"(?<h>[0-9]{1,2}):(?<m>[0-9]{2}):(?<s>[0-9]{2}))";
     private const string FullCountdown = "^" + Countdown + "$";

@@ -62,6 +62,8 @@ public sealed class WeekendMultiplayerLobbyTests
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         long seq = 0;
+        var refresh = new ScreenPoint(860, 668);
+        var refreshWindows = new List<(long Start, long End)>();
         await Feed("race-lobby-plain.png");
         Assert.Equal(new ScreenPoint(990, 675), Assert.Single(device.Presses));
         await Task.Delay(1450);
@@ -92,9 +94,21 @@ public sealed class WeekendMultiplayerLobbyTests
         Assert.False(race.Completion.IsCompleted);
         await Task.Delay(850);
         await Feed("race-spectate-after-score.png", repeats: 4);
+        Assert.Single(device.Presses, p => p == refresh);
+        var first = Assert.Single(refreshWindows);
         await Feed("race-score-after-wait.png", repeats: 1);
         await Feed("race-spectate-after-score.png", repeats: 3);
-        Assert.Single(device.Presses, p => p == new ScreenPoint(860, 668));
+        // CPU inference can itself span five seconds on a busy machine. Verify
+        // elapsed time between the two decisions instead of assuming a frame rate.
+        if (refreshWindows.Count == 1)
+        {
+            long left = first.End + Qpc.Milliseconds(5050) - Qpc.Now;
+            if (left > 0) await Task.Delay(TimeSpan.FromSeconds((double)left / System.Diagnostics.Stopwatch.Frequency));
+            await Feed("race-spectate-after-score.png", repeats: 3);
+        }
+        Assert.Equal(2, refreshWindows.Count);
+        Assert.True(refreshWindows[1].End - first.Start >= Qpc.Milliseconds(5000));
+        Assert.Equal(2, device.Presses.Count(p => p == refresh));
         Assert.Equal(1, settlements);
         Assert.Equal(1, progress.Completed);
 
@@ -107,8 +121,15 @@ public sealed class WeekendMultiplayerLobbyTests
             {
                 Assert.True(touch.TryStamp(++seq, out var stamp));
                 race.Recognize(stamp, pixels);
+                long start = Qpc.Now;
                 race.Decide(stamp, touch);
+                long end = Qpc.Now;
                 await Task.Delay(90);
+                if (device.Presses.Count(p => p == refresh) > refreshWindows.Count)
+                {
+                    refreshWindows.Add((start, end));
+                    break;
+                }
                 if (name is "race-lobby-plain.png" or "race-ready.png" && device.Presses.Count > before)
                     break;
             }

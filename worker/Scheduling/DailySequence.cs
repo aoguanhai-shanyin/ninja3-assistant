@@ -173,13 +173,28 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver, periodic);
     }
 
-    // Called from another task's Save while the scheduler is waiting for Finish.
-    // Exhausted tasks have no pending deadline and must stay complete until game-day reset.
-    internal void RecheckSooner(string label, DateTimeOffset when)
+    internal void AddPeriodic(DailyProgress progress, PeriodicCheck check, Func<Entry> start)
     {
-        foreach (var item in entries)
-            if (item.Periodic && item.Label == label && item.Done && item.RecheckAt > when)
-                item.RecheckAt = when;
+        string label = check == PeriodicCheck.Village ? "忍村试炼" : "通灵兽巡逻";
+        DateTimeOffset Now() => clock?.Invoke() ?? DateTimeOffset.UtcNow;
+        var due = progress.ReadRecheck(check, Now());
+        if (due > Now())
+            status($"{label}已记录下次检查时间 {due.Value.ToLocalTime():MM-dd HH:mm:ss}。");
+        Add(label, () =>
+        {
+            var started = DailyProgress.GameDay(Now());
+            var entry = check == PeriodicCheck.Village ? ValidateLongActivity(start()) : start();
+            // Finish calls this on the background thread only after the task and its save both succeed.
+            return entry with
+            {
+                RecheckAt = () =>
+                {
+                    var next = entry.RecheckAt?.Invoke();
+                    progress.ConfirmRecheck(check, started, next);
+                    return next;
+                }
+            };
+        }, recheckAt: due, periodic: true);
     }
 
     internal static Entry ValidateLongActivity(Entry entry)

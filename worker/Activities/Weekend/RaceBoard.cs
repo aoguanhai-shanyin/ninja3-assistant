@@ -23,7 +23,10 @@ internal sealed class RaceBoard
 
     internal static bool IsRiding(Mat rgba, int progress)
     {
-        if (progress is < 565 or > 621 || !IsFrame(rgba)) return false;
+        // The two raised platforms at the start of the mountain course also
+        // carry boards. A pickup, a loose deck or a missing marker is not a ride.
+        bool opening = progress is >= 282 and <= 324;
+        if ((!opening && progress is < 565 or > 621) || !IsFrame(rgba)) return false;
 
         var rows = rgba.AsRows<Vec4b>();
         for (int y = 124; y < 644; y += 4)
@@ -42,7 +45,7 @@ internal sealed class RaceBoard
                 if (gold == 0 || x < 820 && x - last <= 48) continue;
                 int center = (first + last) / 2;
                 if (gold >= 20 && last - first is >= 88 and <= 230 && center is >= 355 and <= 695 &&
-                    HasBlackEnds(rows, first, last, y) && HasRider(rows, center, y) &&
+                    HasBlackEnds(rows, first, last, y) && HasRider(rows, center, y, opening ? 3 : 4) &&
                     !HasArrow(rows, center, y) && !HasReleaseRing(rows, center, y))
                     return OnMountain(rgba);
                 gold = 0;
@@ -118,13 +121,14 @@ internal sealed class RaceBoard
 
     // A loose board can pass above the runner or just across the runner's feet.
     // Require both light and shaded parts of a figure above the middle of the deck.
-    private static bool HasRider(MatRowAccessor<Vec4b> rows, int x, int y)
+    // At the start the rider can be seen edge-on or only partly below the HUD.
+    private static bool HasRider(MatRowAccessor<Vec4b> rows, int x, int y, int step)
     {
         int shaded = 0, light = 0;
-        for (int line = Math.Max(0, y - 212); line < y - 40; line += 4)
+        for (int line = Math.Max(0, y - 212); line < y - 40; line += step)
         {
             var row = rows[line];
-            for (int col = x - 48; col <= x + 48; col += 4)
+            for (int col = x - 48; col <= x + 48; col += step)
             {
                 var p = row[col];
                 if (p.Item0 is < 83 or > 223 || p.Item2 < 45 ||
