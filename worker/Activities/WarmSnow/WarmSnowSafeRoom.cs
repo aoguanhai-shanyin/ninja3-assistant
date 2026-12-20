@@ -7,10 +7,14 @@ internal sealed class WarmSnowSafeRoom
     private enum Recovery { None, Rechecking, Resuming, Confirmed }
     private Recovery recovery;
 
-    internal bool TryRecheck(WarmSnowRunPage room, long stalled)
+    internal bool TryRecheck(WarmSnowRunPage room, long stalled, Mat? dailyRoom = null)
     {
         if (recovery != Recovery.None || room.Stage is not (WarmSnowRunStage.SafeRoom or WarmSnowRunStage.RestStatueApproach) || room.Exit is null ||
             stalled < Qpc.Milliseconds(12_000)) return false;
+        // Daily mode needs an open unlabelled portal in this verified room.
+        // An ordinary empty room or a fading door cannot trigger a temporary exit.
+        if (dailyRoom is not null && (room.Stage != WarmSnowRunStage.SafeRoom ||
+            WarmSnowUnlabelledPortal.Read(dailyRoom) is null)) return false;
         recovery = Recovery.Rechecking;
         return true;
     }

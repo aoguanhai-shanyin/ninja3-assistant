@@ -20,8 +20,9 @@ public sealed class WarmSnowSafeRoomTests
         var device = new MockTouch { ExpireOnce = expireFirst ? [portal] : null };
         using var touch = new TouchLoop(device);
         await touch.Initialized;
-        int sequence = 0, second = 1;
+        int sequence = 0, second = 14;
         Tick(daily, touch, "081011-841", ++sequence, 0);
+        Tick(daily, touch, "081011-841", ++sequence, 13); // Still waiting for the first daily read.
         Assert.Equal(0, Offered());
         Assert.Empty(device.Presses);
         await Press("080853-571", 1, new(1191, 108));
@@ -213,6 +214,33 @@ public sealed class WarmSnowSafeRoomTests
             var room = reader.ReadWarmSnowFrame(rgba, 0, 0, false, preferCombat: false, explore: true).Run;
             return WarmSnowSafeRoom.Resolve(reader, rgba, room, explore: true);
         }
+    }
+
+    [Fact]
+    public void DailyRecheckNeedsAnOpenDoorAndDoesNotLoopBeforeOrAfterTheTaskPanel()
+    {
+        using var frame = TestFrames.Read("WarmSnow", "daily-edge-door", new Rect(1096, 276, 184, 288));
+        using var fade = WarmSnowFrames.Read("relic-portal-fade");
+        var recovery = new WarmSnowSafeRoom();
+        var room = new WarmSnowRunPage(WarmSnowRunStage.SafeRoom, Exit: new(1224, 52));
+        long delay = Qpc.Milliseconds(12_000);
+        Assert.Equal(new ScreenPoint(1240, 420), WarmSnowUnlabelledPortal.Read(frame));
+        Assert.False(recovery.TryRecheck(room, delay - 1, frame));
+        Assert.False(recovery.TryRecheck(room with { Exit = null }, delay, frame));
+        Assert.False(recovery.TryRecheck(room with { Stage = WarmSnowRunStage.RestStatueApproach }, delay, frame));
+        Assert.False(recovery.TryRecheck(room, delay, fade));
+        Assert.True(recovery.TryRecheck(room, delay, frame));
+        Assert.False(recovery.TryRecheck(room, delay * 2, frame));
+        Assert.False(recovery.ConfirmProgress(new(WarmSnowPanel.RunExitMenu), default, false));
+        Assert.False(recovery.ConfirmProgress(new(WarmSnowPanel.Landing), default, false));
+        Assert.False(recovery.TryRecheck(room, delay * 3, frame));
+        Assert.False(recovery.ConfirmProgress(new(WarmSnowPanel.DailyTasks, Relics: 3, Monsters: 2,
+            RelicsClaimed: true), default, false));
+        Assert.False(recovery.ConfirmProgress(default, room, false));
+        Assert.False(recovery.TryRecheck(room, delay * 4, frame));
+        var door = new WarmSnowRunPage(WarmSnowRunStage.Portal, new(1240, 420), room.Exit, Unlabelled: true);
+        Assert.True(recovery.ConfirmProgress(default, door, false));
+        Assert.False(recovery.ConfirmProgress(default, door, false));
     }
 
     [Fact]

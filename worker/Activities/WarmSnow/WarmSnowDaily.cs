@@ -364,10 +364,11 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             Tap(run.Point, run.Stage == WarmSnowRunStage.ClearConfirm ? 2800 : 1400);
             return;
         }
-        // Only a verified room menu may start the one save-and-resume attempt.
-        // Reuse the normal temporary exit, daily readback and solo entry path.
-        if (exploreAfterDaily && !readTasks && !leaving && !handoff.Requested && !handoff.Returning &&
-            deferred is null && !checkReachedSafeRoom && safeRoom.TryRecheck(run, now - lastTransition))
+        // A relic can become claimable before our estimated progress reaches three.
+        // Recheck the daily rows once, without authorizing an unclaimed run to use the door.
+        if (!readTasks && !leaving && !handoff.Requested && !handoff.Returning && deferred is null &&
+            !checkReachedSafeRoom && (exploreAfterDaily || !relicTaskClaimed && blankPortalTries < 2) &&
+            safeRoom.TryRecheck(run, now - lastTransition, exploreAfterDaily ? null : rgba))
         {
             checkReachedSafeRoom = true;
             status("自动恢复 · 雪落忍界 · 安全房未确认下一步，暂时离开复查日常后尝试继续本局。");

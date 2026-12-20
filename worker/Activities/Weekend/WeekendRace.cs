@@ -26,6 +26,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         Environment.GetCommandLineArgs().Contains("--weekend-wall-terrain"), multiplayer: activity == "multiplayer");
     private readonly WeekendMatchProgress matches = progress ?? new();
     private readonly RaceTripleSkate triple = new();
+    private bool lowerLane;
     private readonly bool trialTripleSkate = activity == "samescreen" && mode == "unlimited" &&
         Environment.GetCommandLineArgs().Contains("--weekend-wall-review") &&
         Environment.GetCommandLineArgs().Contains("--weekend-triple-skate");
@@ -156,7 +157,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         duplicateSince = 0;
         GameScreenReader.CopyUpright(pixels, rgba);
         screen = vision.Read(frame, rgba, checkLanding: blades.Active || trialTripleSkate ||
-            activity == "samescreen" && crossingUntil != 0);
+            activity == "samescreen" && crossingUntil != 0 ||
+            activity == "multiplayer" && avoidance.CrossingSameGap);
         openingLabel = false;
         // The ready button is actionable even though the admission banner is already up.
         admissionVisible = armed && !observedRace && screen.Phase != WeekendPhase.Ready &&
@@ -208,6 +210,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             board.Reset();
             spring = SpringSection.None;
             crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
+            lowerLane = false;
             blades.Reset();
             Ninjutsu.Reset();
             combat.ResetWeapons(frame, touch);
@@ -272,6 +275,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             combat.Movement.Stop(frame, touch);
             if (trialTripleSkate) triple.Reset(frame, touch);
             crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
+            lowerLane = false;
             blades.Reset();
             board.Reset();
             spring = SpringSection.None;
@@ -297,7 +301,11 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             observedRace |= liveControlsSeen;
             lastKnown = now;
             if (!screen.ControlsVisible && !screen.Obscured)
+            {
+                if (lowerLane) combat.Movement.Stop(frame, touch);
+                lowerLane = false;
                 return;
+            }
             if (trialCameraTerrain && recovering && !CanResumeAfterRespawn(screen))
                 return;
             // Let auto-run enter the ground launcher and finish its upward arc.
@@ -343,6 +351,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 if (submitted)
                 {
                     recovering = false;
+                    if (pit) avoidance.PitSubmitted();
                     ducking = point.X == 190;
                     airUntil = now + Qpc.Milliseconds(420);
                     if (jump is not null)
@@ -377,7 +386,11 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             {
                 // A terrain hint alone must not revoke the jump/slide cycle.
                 // Only an actual dodge plan takes over above.
-                combat.Movement.RaceSkate(frame, touch);
+                if (activity == "multiplayer" && avoidance.CrossingSameGap && avoidance.RaceGapAhead &&
+                    (screen.Obscured || !screen.GroundSlideVisible && !avoidance.HasSkateLanding(vision.UprightGray)))
+                    combat.Movement.RaceJumps(frame, touch);
+                else
+                    combat.Movement.RaceSkate(frame, touch);
                 // Compare the same jump cadence without the timed slide contact. In the air this
                 // control changes to a down arrow, so the same contact can cut a gap jump short.
                 // Leave the independent jump finger and explicit hazard actions untouched.
@@ -671,6 +684,29 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 ? approach.Read(rgba, spring, screen.Obscured, frame.CapturedAt) : SpringSection.None;
             int x = approach.Progress;
             bool visible = screen.ControlsVisible && !screen.Obscured;
+            // Ground hazards and a safe lower route are mutually exclusive.
+            // A stale view must never extend a slide across a missing deck.
+            bool bamboo = visible && section == SpringSection.None && RaceBambooLane.HasLowerLane(rgba, x);
+            if (bamboo || visible && section == SpringSection.None && RaceSeaLane.HasLowerLane(rgba, x))
+            {
+                if (!lowerLane)
+                {
+                    if (crossingUntil != 0) touch.Revoke(frame, 5);
+                    if (airUntil != 0) touch.Revoke(frame, 3);
+                    crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
+                    avoidance.ForgetTerrainContinuity();
+                    lowerLane = true;
+                    status($"{label}：{(bamboo ? "竹林双层绳" : "海面下道")}，贴地滑行避开上方障碍。");
+                }
+                combat.Movement.GroundSkate(frame, touch, stayLow: true);
+                UseSkills();
+                return true;
+            }
+            if (lowerLane)
+            {
+                lowerLane = false;
+                combat.Movement.Stop(frame, touch);
+            }
             bool wasAtBlades = blades.Active;
             if (blades.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
             {

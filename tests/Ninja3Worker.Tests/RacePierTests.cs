@@ -31,6 +31,29 @@ public sealed class RacePierTests
     }
 
     [Fact]
+    public void OneContinuousBreakCannotKeepCancellingTheSkatingPlan()
+    {
+        using var deck = Pier();
+        using var gap = deck.Clone();
+        Cv2.Rectangle(gap, new Rect(700, 350, 120, 230), Water, -1);
+        using var race = new RaceAvoidance(multiplayer: true);
+        long t = Qpc.Now;
+        ScreenPoint? Read(Mat mat, int ms) => race.Dodge(mat, [], t + Qpc.Milliseconds(ms));
+        Assert.Null(Read(gap, 0));
+        Assert.Equal(new ScreenPoint(1090, 630), Read(gap, 100));
+        race.PitSubmitted();
+        for (int ms = 400; ms <= 2400; ms += 100)
+        {
+            Assert.Null(Read(ms == 900 ? deck : gap, ms));
+            if (ms != 900) Assert.True(race.RaceGapAhead);
+        }
+        Assert.Null(Read(deck, 2500));
+        Assert.Null(Read(deck, 2600));
+        Assert.Null(Read(gap, 2700));
+        Assert.Equal(new ScreenPoint(1090, 630), Read(gap, 2800));
+    }
+
+    [Fact]
     public void AVisibleBombOnThePierStillNeedsADuck()
     {
         using var pier = Pier();

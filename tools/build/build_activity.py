@@ -80,11 +80,13 @@ SOURCES = {
     "multiplayer": (
         "Activities/Weekend/WeekendRaceGuide.cs", "Activities/Weekend/RaceSprings.cs",
         "Activities/Weekend/RaceBlades.cs", "Activities/Weekend/RaceBoard.cs",
+        "Activities/Weekend/RaceSeaLane.cs", "Activities/Weekend/RaceBambooLane.cs",
         "Activities/Weekend/WeekendRace.cs", "Activities/Weekend/WeekendScreen.cs", "Activities/Weekend/RaceAvoidance.cs",
     ),
     "samescreen": (
         "Activities/Weekend/WeekendRaceGuide.cs", "Activities/Weekend/RaceSprings.cs",
         "Activities/Weekend/RaceBlades.cs", "Activities/Weekend/RaceBoard.cs",
+        "Activities/Weekend/RaceSeaLane.cs", "Activities/Weekend/RaceBambooLane.cs",
         "Activities/Weekend/WeekendRace.cs", "Activities/Weekend/WeekendScreen.cs", "Activities/Weekend/RaceAvoidance.cs",
     ),
     "intelligence": ("Activities/Intelligence/IntelligenceActivity.cs", "Activities/Intelligence/IntelligenceStrategy.cs"),

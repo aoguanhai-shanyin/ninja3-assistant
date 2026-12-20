@@ -1,0 +1,100 @@
+using OpenCvSharp;
+
+namespace Ninja3Worker;
+
+internal static class RaceBambooLane
+{
+    internal static bool HasLowerLane(Mat rgba, int progress)
+    {
+        // The same rope later carries spikes on its own surface. Never infer
+        // this earlier fork from the rope alone or a missing distance pointer.
+        if (progress is < 416 or > 438 || rgba.Width != FrameLoop.Width ||
+            rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4 ||
+            RaceSprings.BambooShare(rgba) < .60) return false;
+
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 352; y <= 688; y += 4)
+        {
+            if (!ContinuousRope(rows, y)) continue;
+            // The pickups running along the rope arrive before the spiked
+            // upper platform. Either side of the rope can carry the next row.
+            if (PickupPair(rows[y - 40]) || y + 44 < rgba.Height && PickupPair(rows[y + 44]) ||
+                UpperSpikes(rows, y)) return true;
+        }
+        return false;
+    }
+
+    private static bool ContinuousRope(MatRowAccessor<Vec4b> rows, int y)
+    {
+        var line = rows[y];
+        var above = rows[y - 20];
+        var below = rows[y + 20];
+        int dark = 0, gap = 0, thick = 0;
+        for (int x = 304; x <= 1088; x += 8)
+        {
+            if (WeekendVision.Maximum(line[x]) <= 32)
+            {
+                gap = 0;
+                dark++;
+            }
+            else if (++gap >= 5) return false;
+            if ((WeekendVision.Maximum(above[x]) <= 32 || WeekendVision.Maximum(below[x]) <= 32) &&
+                ++thick > 28) return false;
+        }
+        return dark >= 84;
+    }
+
+    private static bool PickupPair(ReadOnlySpan<Vec4b> row)
+    {
+        int width = 0, last = 0;
+        for (int x = 260; x <= 1164; x += 2)
+        {
+            var p = row[x];
+            if (x < 1164 && p.Item0 >= 205 && p.Item1 is >= 108 and <= 232 &&
+                p.Item0 - p.Item2 >= 108 && p.Item1 - p.Item2 >= 50)
+            {
+                width++;
+                continue;
+            }
+            if (width is >= 5 and <= 17)
+            {
+                int center = x - width - 1;
+                if (center >= 470 && center - last is >= 146 and <= 199) return true;
+                last = center;
+            }
+            width = 0;
+        }
+        return false;
+    }
+
+    private static bool UpperSpikes(MatRowAccessor<Vec4b> rows, int y)
+    {
+        // Spikes rooted directly in the rope do not reach this band.
+        // A tall trunk continues through the space below the upper deck.
+        var foot = rows[y - 176];
+        var gap = rows[y - 117];
+        int width = 0, last = 0;
+        for (int x = 272; x <= 1064; x++)
+        {
+            int dark = 0;
+            if (x < 1064 && WeekendVision.Maximum(foot[x]) <= 32 && WeekendVision.Maximum(gap[x]) > 32)
+            {
+                for (int line = y - 281; line < y - 169; line += 10)
+                    if (WeekendVision.Maximum(rows[line][x]) <= 32) dark++;
+            }
+            if (dark >= 9)
+            {
+                width++;
+                continue;
+            }
+            if (width is >= 3 and <= 17)
+            {
+                int center = x - (width + 2) / 2;
+                if (center >= 470 && center - last is >= 146 and <= 199) return true;
+                last = center;
+            }
+            width = 0;
+        }
+        return false;
+    }
+}

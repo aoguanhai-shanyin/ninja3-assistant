@@ -103,6 +103,31 @@ public sealed class RaceMovementTests
         Assert.Contains(device.Presses, p => p.Finger == 1 && p.At >= flat.CapturedAt);
     }
 
+    [Fact]
+    public async Task LowerLaneReplacesQueuedJumpsAndAnOpenDeckRestoresThem()
+    {
+        var device = new Probe();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized.WaitAsync(TimeSpan.FromSeconds(3));
+        var movement = new BattleMovement();
+        Assert.True(touch.TryStamp(1, out var first));
+        Assert.True(movement.RaceSkate(first, touch));
+        await device.JumpedAfter(first.CapturedAt);
+
+        Assert.True(touch.TryStamp(2, out var lower));
+        Assert.True(movement.GroundSkate(lower, touch, stayLow: true));
+        await Task.Delay(365);
+        Assert.Contains(device.Presses, p => p.At >= lower.CapturedAt && p.Finger == 1);
+        Assert.DoesNotContain(device.Presses, p => p.At >= lower.CapturedAt && p.Finger == 2);
+
+        Assert.True(touch.TryStamp(3, out var exit));
+        movement.Stop(exit, touch);
+        Assert.True(touch.TryStamp(4, out var clear));
+        Assert.True(movement.RaceSkate(clear, touch));
+        await device.JumpedAfter(clear.CapturedAt);
+        Assert.Equal(0, Count(touch, "rejected"));
+    }
+
     private static long Count(TouchLoop touch, string name) =>
         ProtocolJson.ToElement(touch.Metrics()).GetProperty(name).GetInt64();
 

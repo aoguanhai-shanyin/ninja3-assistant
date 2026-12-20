@@ -36,6 +36,14 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
     private (string Kind, int Distance, long Time)? previous;
     private (int Distance, long Time)? priorPit;
     private double speed;
+    private int crossingLead, gapLead, clearFrames;
+    internal bool CrossingSameGap => crossingLead != 0;
+
+    // Update the latch only after the touch loop has accepted a real crossing.
+    internal void PitSubmitted()
+    {
+        if (multiplayer && LastDodge == "pit") crossingLead = gapLead;
+    }
     private bool brawlHazardObserved;
     private long brawlHazardUntil;
     public string? LastDodge { get; private set; }
@@ -56,6 +64,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         bool brawlHazard = false;
         bool deepReef = false, fastApproach = false;
         int? pitDistance = null;
+        gapLead = 0;
         if (uprightGray is null) Cv2.CvtColor(frame, ownedGray, ColorConversionCodes.RGBA2GRAY);
         Mat gray = uprightGray ?? ownedGray;
         if (cameraRunner is { } runner) (playerX, playerY) = (runner.X, runner.Y);
@@ -124,7 +133,11 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
                 {
                     brawlHazard = useApproach;
                     if (useApproach) pitDistance = x - 30 - playerX;
-                    else if (!multiplayer || !ContinuousPier(frame, playerX)) hazard = "pit";
+                    else if (!multiplayer || !ContinuousPier(frame, playerX))
+                    {
+                        hazard = "pit";
+                        gapLead = x - 30 - playerX;
+                    }
                     break;
                 }
             }
@@ -206,8 +219,25 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         RaceGapAhead = roofGap || hazard == "pit" || dropFace || pitDistance is <= 220;
         if (tallRoof) hazard = "roof";
         else if (roofGap) hazard = "roof-gap";
+        // A weak edge under the same rope can persist for seconds. Replacing
+        // the skating plan every 320 ms starves the slide and the skill finger.
+        // Rearm on stable clear ground or a separate, farther leading edge.
+        if (multiplayer && crossingLead != 0)
+        {
+            if (hazard != "pit")
+            {
+                if (++clearFrames >= 2) crossingLead = 0;
+            }
+            else
+            {
+                clearFrames = 0;
+                if (gapLead >= crossingLead + 120) crossingLead = 0;
+                else crossingLead = Math.Min(crossingLead, gapLead);
+            }
+        }
         bool repeated = hazard == prior;
         prior = hazard;
+        if (hazard == "pit" && CrossingSameGap) return null;
         bool doubleJump = hazard is "pit" or "roof" or "roof-gap" || brawl && hazard == "spike";
         if ((!repeated && !tallRoof && !roofGap && !(fastApproach && hazard == "pit")) || hazard is null ||
             at - lastJump < Qpc.Milliseconds(doubleJump ? 320 : 550))
@@ -923,6 +953,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         prior = null;
         previous = null;
         priorPit = null;
+        crossingLead = gapLead = clearFrames = 0;
         speed = 0;
         LastDodge = null;
     }
