@@ -73,60 +73,50 @@ public sealed class ActivityNinjutsuHudTests : IDisposable
         Assert.Null(WeekendRace.ReadCornerSpell(rgba));
     }
 
-    [LocalRaceFrames]
-    [InlineData("blade-185-early.png")]
-    public void RealRaceHalfFilledBlueIconWaits(string frame)
+    private static Mat RaceGauge(string name) =>
+        TestFrames.Read("RaceGauge", name, new Rect(0, 246, 208, 244), new Rect(0, 0, 148, 136));
+
+    private IEnumerable<string> RaceAssets()
     {
-        using var bgr = Cv2.ImRead(Path.Combine(Root!, Frames, "race-152", frame));
-        Assert.False(bgr.Empty());
-        Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
-        using var skill = new BattleNinjutsu(NinjutsuMode.Race, Path.Combine(Root!, "assets"));
-        using var reader = new BattleNinjutsuReader(Path.Combine(Root!, "assets"));
-        var buttons = reader.ReadButtons(rgba, onRope: false, allowWhiteCharge: true);
-        Assert.Null(buttons.FollowUp);
-        Assert.Null(skill.ReadPrimary(rgba, buttons.Ready, includePortrait: false));
-        Assert.Null(WeekendRace.ReadCornerSpell(rgba));
+        // Always exercise the gauge without any matching character icons.
+        yield return assets.FullName;
+        string installed = Path.Combine(TestFrames.Root, "assets");
+        if (File.Exists(Path.Combine(installed, "ninjutsu-icon.png"))) yield return installed;
     }
 
-    [LocalRaceFrames]
-    [InlineData("race-152", "174512-272")]
-    [InlineData("race-152", "174537-799")]
-    [InlineData("race-152", "174603-308")]
-    [InlineData("race-152", "180500-865")]
-    [InlineData("weekend-185", "181118-998")]
-    [InlineData("weekend-185", "181144-379")]
-    [InlineData("weekend-185", "183117-326")]
-    [InlineData("weekend-185", "183142-709")]
-    [InlineData("weekend-185", "183143-369")]
-    public void RealRaceLowerGaugeDoesNotRequireABlueTemplateOrAGoldArc(string folder, string frame)
+    [Fact]
+    public void RealRaceHalfFilledBlueIconWaits()
     {
-        using var bgr = Cv2.ImRead(Path.Combine(Root!, Frames, folder, $"spell-{frame}.png"));
-        Assert.False(bgr.Empty());
-        Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
-        using var skill = new BattleNinjutsu(NinjutsuMode.Race, Path.Combine(Root!, "assets"));
-        skill.ObserveCharacter(rgba, Qpc.Now);
-        Assert.Equal(new ScreenPoint(75, 374), skill.ReadPrimary(rgba, includePortrait: false));
-    }
-
-    private const string Frames = "tests/fixtures/evidence/2026-12-19";
-
-    private static string? Root
-    {
-        get
+        using var frame = RaceGauge("corner-partial");
+        foreach (string path in RaceAssets())
         {
-            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-                if (File.Exists(Path.Combine(dir.FullName, "Ninja3Assistant.slnx"))) return dir.FullName;
-            return null;
+            using var skill = new BattleNinjutsu(NinjutsuMode.Race, path);
+            using var reader = new BattleNinjutsuReader(path);
+            var buttons = reader.ReadButtons(frame, onRope: false, allowWhiteCharge: true);
+            Assert.Null(buttons.FollowUp);
+            Assert.Null(skill.ReadPrimary(frame, buttons.Ready, includePortrait: false));
         }
+        Assert.Null(WeekendRace.ReadCornerSpell(frame));
     }
 
-    private sealed class LocalRaceFramesAttribute : TheoryAttribute
+    [Theory]
+    [InlineData("lower-174512-272")]
+    [InlineData("lower-174537-799")]
+    [InlineData("lower-174603-308")]
+    [InlineData("lower-180500-865")]
+    [InlineData("lower-181118-998")]
+    [InlineData("lower-181144-379")]
+    [InlineData("lower-183117-326")]
+    [InlineData("lower-183142-709")]
+    [InlineData("lower-183143-369")]
+    public void RealRaceLowerGaugeDoesNotRequireABlueTemplateOrAGoldArc(string name)
     {
-        public LocalRaceFramesAttribute()
+        using var frame = RaceGauge(name);
+        foreach (string path in RaceAssets())
         {
-            if (Root is not { } root || !File.Exists(Path.Combine(root, Frames, "race-152", "spell-174512-272.png")) ||
-                !File.Exists(Path.Combine(root, Frames, "weekend-185", "spell-181118-998.png")))
-                Skip = "需要 152 和 185 竞速左下忍术的本地实拍。";
+            using var skill = new BattleNinjutsu(NinjutsuMode.Race, path);
+            skill.ObserveCharacter(frame, Qpc.Now);
+            Assert.Equal(new ScreenPoint(75, 374), skill.ReadPrimary(frame, includePortrait: false));
         }
     }
 

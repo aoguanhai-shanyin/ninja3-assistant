@@ -34,22 +34,22 @@ public sealed class WeekendTimedHandoffTests
         Assert.False(WeekendVision.HasCurrentRaceStart(marker, rgba));
     }
 
-    [LocalReplay(Live + "start-loading.png", Live + "start-empty.png", Live + "start-ready.png",
-        Live + "start-queued.png", Shots + "lobby-glint.png", Shots + "lobby-tasks.png", Notice, Quiet, Standings)]
+    [Fact]
     public void StartMarkerNeedsTheVisibleButtonEvenDuringTheLobbyAnimation()
     {
         // Force the same false marker observed on the GPU, including in CPU-only replay.
         WeekendScores marker = new(new HashSet<string> { "start-current" }, []);
-        foreach (string file in new[] { Live + "start-loading.png", Live + "start-empty.png", Live + "start-queued.png", Standings })
-            Assert.False(Visible(file, marker), file);
-        foreach (string file in new[] { Live + "start-ready.png", Lobby, Shots + "lobby-glint.png", Shots + "lobby-tasks.png", Notice, Quiet })
-            Assert.True(Visible(file, marker), file);
-        Assert.False(Visible(Lobby, new(new HashSet<string>(), [])));
+        foreach (string name in new[] { "start-loading", "start-empty", "start-queued", "race-score-after-wait" })
+            Assert.False(Visible(name, marker), name);
+        foreach (string name in new[] { "start-ready", "race-lobby-plain", "race-lobby-glint", "race-lobby-tasks",
+            "lobby-notice", "lobby-no-notice" })
+            Assert.True(Visible(name, marker), name);
+        Assert.False(Visible("race-lobby-plain", new(new HashSet<string>(), [])));
 
-        static bool Visible(string file, WeekendScores scores)
+        static bool Visible(string name, WeekendScores scores)
         {
-            using var shot = Cv2.ImRead(Path.Combine(Root!, file));
-            using var rgba = shot.CvtColor(ColorConversionCodes.BGR2RGBA);
+            // Retain the full color sample and both dark borders at their original coordinates.
+            using var rgba = TestFrames.Read("WeekendStart", name, new Rect(875, 638, 225, 72));
             return WeekendVision.HasCurrentRaceStart(scores, rgba);
         }
     }

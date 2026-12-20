@@ -17,7 +17,7 @@ public sealed class FamilyWarTests
         Assert.False(FamilyWarActivity.PhaseTimedOut(At(85_000), At(1000), At(185_000), 0, false));
     }
 
-    [FamilyWarLoadingReplay]
+    [Fact]
     public void OnlyTheRealShurikenLoaderExtendsTeamAdmission()
     {
         foreach (string name in new[] { "200044", "200110" }) Assert.True(Recognize(name), name);
@@ -27,9 +27,9 @@ public sealed class FamilyWarTests
 
         static bool Recognize(string name)
         {
-            using var bgr = Cv2.ImRead(Path.Combine(LoadingEvidence()!, name + ".jpg"), ImreadModes.Color);
-            using var rgba = new Mat();
-            Cv2.CvtColor(bgr, rgba, ColorConversionCodes.BGR2RGBA);
+            // Preserve only the original samples of the dark plate, shuriken and caption (steps 15, 2, 2).
+            using var rgba = TestFrames.Read("FamilyWarLoading", name, new Rect(50, 65, 1030, 510),
+                new Rect(1137, 582, 99, 83), new Rect(1128, 674, 109, 34));
             return FamilyWarScreen.IsTeamLoadingScreen(rgba);
         }
     }
@@ -586,21 +586,6 @@ public sealed class FamilyWarTests
         for (DirectoryInfo? root = new(AppContext.BaseDirectory); root is not null; root = root.Parent)
             if (File.Exists(Path.Combine(root.FullName, "worker/Ninja3Worker.csproj"))) return root.FullName;
         return null;
-    }
-
-    private static string? LoadingEvidence()
-    {
-        if (Repository() is not { } root) return null;
-        string path = Path.Combine(root, "tests", "fixtures", "evidence", "2026-12-13", "family-war-152-loading");
-        return Directory.Exists(path) ? path : null;
-    }
-
-    private sealed class FamilyWarLoadingReplayAttribute : FactAttribute
-    {
-        public FamilyWarLoadingReplayAttribute()
-        {
-            if (LoadingEvidence() is null) Skip = "缺少本地家族战载入实拍帧。";
-        }
     }
 
     [Theory]

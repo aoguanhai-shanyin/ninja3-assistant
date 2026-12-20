@@ -16,7 +16,21 @@ internal static class TestFrames
 
     public static string Folder(string group) => Path.Combine(Root, "tests", "Ninja3Worker.Tests", "Fixtures", group);
 
-    // Inputs with multiple regions store their strips side by side, at the original scale.
+    // Progress rows 39 and 51, 12 px map and wall grids, and the 4 px crest grid.
+    public static Mat ReadSpring(string name) =>
+        Read("RaceTerrain", $"spring-{name}", new Rect(132, 39, 1032, 439));
+
+    // Both weapon rims (radius 56), the second-stage timer 82 px above the
+    // centre and the charge badge must be read from the same capture.
+    public static Mat ReadWeapons(string group, string name, bool includeBossBar = false)
+    {
+        Rect left = new(324, 546, 113, 139), right = new(844, 546, 113, 139);
+        return includeBossBar
+            ? Read(group, name, left, right, new Rect(450, 62, 376, 24))
+            : Read(group, name, left, right);
+    }
+
+    // Store regions side by side at their original scale, padding shorter ones below.
     public static Mat Read(string group, string name, params Rect[] regions)
     {
         string path = Path.Combine(Folder(group), name + ".png");
@@ -24,7 +38,7 @@ internal static class TestFrames
         using var input = Cv2.ImRead(path);
         Assert.False(input.Empty(), $"Cannot decode fixture {group}/{name}.png");
         Assert.Equal(regions.Sum(area => area.Width), input.Width);
-        Assert.Equal(regions[0].Height, input.Height);
+        Assert.Equal(regions.Max(area => area.Height), input.Height);
         var frame = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(0, 0, 0, 255));
         int offset = 0;
         foreach (Rect area in regions)

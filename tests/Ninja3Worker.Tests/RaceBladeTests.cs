@@ -120,34 +120,18 @@ public sealed class RaceBladeTests
         ("45-third", 454, true), ("46-entry", 444, true)
     ];
 
-    [LocalReplay]
+    [Fact]
     public void LandingAndAllThreeRowsAreDistinctFromSpringsSpentBladesAndRewards()
     {
         foreach (var (name, progress, ahead) in Frames)
         {
-            using var image = Cv2.ImRead(PathTo(name));
-            using var rgba = image.CvtColor(ColorConversionCodes.BGR2RGBA);
+            // Keep every progress, blade and jump-control scanline, including
+            // the two rows 16 px above and below each potential edge.
+            using var rgba = TestFrames.Read("RaceTerrain", $"blade-{name}", new Rect(350, 39, 930, 674));
             Assert.Equal(progress, RaceSprings.ProgressX(rgba));
             Assert.True(ahead == RaceBlades.IsCaveRow(rgba, progress), $"blade-{name} at x{progress}");
             if (!ahead)
                 Assert.False(RaceBlades.IsCaveRow(rgba, 450), $"blade-{name} with an in-range pointer");
-        }
-    }
-
-    private static string PathTo(string name)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, "tests/fixtures/evidence/2026-12-19/race-152", $"blade-{name}.png");
-        return "";
-    }
-
-    private sealed class LocalReplayAttribute : FactAttribute
-    {
-        public LocalReplayAttribute()
-        {
-            if (Frames.Any(frame => !File.Exists(PathTo(frame.Name))))
-                Skip = "需要 152 和 185 多人竞速洞窟刀刺实拍。";
         }
     }
 }

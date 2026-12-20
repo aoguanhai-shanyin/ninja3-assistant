@@ -159,47 +159,32 @@ public sealed class WeekendPlayerRegionTests
 
     private static readonly (string Name, ScreenPoint? Bar)[] Captures =
     [
-        ("race-152/bar-145716-553", new ScreenPoint(348, 339)),
-        ("race-152/bar-145817-594", new ScreenPoint(329, 135)),
-        ("race-152/bar-145819-021", new ScreenPoint(365, 190)),
-        ("race-152/bar-145642-116", null), // Lit window
-        ("weekend-185/bar-143716-712", new ScreenPoint(694, 295)),
-        ("weekend-185/bar-143748-248", new ScreenPoint(396, 229)),
-        ("weekend-185/bar-145109-214", new ScreenPoint(694, 246)),
-        ("weekend-185/bar-144710-875", new ScreenPoint(845, 325)),
-        ("weekend-185/bar-143945-733", null), // Placement text
-        ("weekend-185/bar-144810-577", null), // Projectile
-        ("weekend-185/bar-144710-522", null), // Glare obscures the outline
+        ("bar-145716-553", new ScreenPoint(348, 339)),
+        ("bar-145817-594", new ScreenPoint(329, 135)),
+        ("bar-145819-021", new ScreenPoint(365, 190)),
+        ("bar-145642-116", null), // Lit window
+        ("bar-143716-712", new ScreenPoint(694, 295)),
+        ("bar-143748-248", new ScreenPoint(396, 229)),
+        ("bar-145109-214", new ScreenPoint(694, 246)),
+        ("bar-144710-875", new ScreenPoint(845, 325)),
+        ("bar-143945-733", null), // Placement text
+        ("bar-144810-577", null), // Projectile
+        ("bar-144710-522", null), // Glare obscures the outline
     ];
 
-    [RaceBars]
+    [Fact]
     public void RecordedRaceBarsSurviveHitEffectsAndNearbyPlayers()
     {
         using var tracker = new RaceAvoidance(multiplayer: true);
         foreach (var (name, expected) in Captures)
         {
-            using var bgr = Cv2.ImRead(CapturePath(name));
-            using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+            // Keep the grid from (220,112) at steps of 8 px across and 3 px down,
+            // seed columns (±6 px), left probes and every 58×13 candidate strip.
+            // Everything else is black, including the rest of the race scene.
+            using var rgba = TestFrames.Read("RaceBars", name, new Rect(163, 106, 746, 490));
             var found = RaceAvoidance.FindRaceHealthBar(rgba);
             Assert.True(expected == found, $"{name} expected {expected}, got {found}");
             if (expected is { } bar) Assert.Equal(bar, tracker.ReadPlayer(rgba));
-        }
-    }
-
-    private static string CapturePath(string name)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, "tests/fixtures/evidence/2026-12-19", name + ".png");
-        return "";
-    }
-
-    private sealed class RaceBarsAttribute : FactAttribute
-    {
-        public RaceBarsAttribute()
-        {
-            if (Captures.Any(c => !File.Exists(CapturePath(c.Name))))
-                Skip = "需要 152 和 185 多人竞速血条实拍。";
         }
     }
 }

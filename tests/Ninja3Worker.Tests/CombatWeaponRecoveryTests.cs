@@ -167,13 +167,11 @@ public sealed class CombatWeaponRecoveryTests
         Cv2.Rectangle(frame, new Rect(406, 652, 5, 16), Scalar.White, -1);
     }
 
-    [PreparationFrames]
+    [Fact]
     public void BothPreparationWeaponsGetTheirTurnBeforeEitherCanRetry()
     {
-        using var a = Cv2.ImRead(PathTo("084511-152"));
-        using var b = Cv2.ImRead(PathTo("084533-367"));
-        using var first = a.CvtColor(ColorConversionCodes.BGR2RGBA);
-        using var later = b.CvtColor(ColorConversionCodes.BGR2RGBA);
+        using var first = TestFrames.ReadWeapons("AbyssWeapons", "ready", includeBossBar: true);
+        using var later = TestFrames.ReadWeapons("AbyssWeapons", "after-gap", includeBossBar: true);
         Assert.False(TeamBattleHud.HasBossBar(first));
         using var kernel = new BattleKernel(null, NinjutsuMode.Abyss, requireBossBar: false);
         var weapons = kernel.Weapons;
@@ -189,22 +187,5 @@ public sealed class CombatWeaponRecoveryTests
         Assert.Null(At(later, 22215));
         Assert.Equal(Left, At(later, 22315));
         Assert.Equal(Left, weapons.RetryOffer);
-    }
-
-    private static string PathTo(string name)
-    {
-        for (DirectoryInfo? dir = new(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, "tests/fixtures/evidence/2026-12-20/abyss-185", name + ".png");
-        return "";
-    }
-
-    private sealed class PreparationFramesAttribute : FactAttribute
-    {
-        public PreparationFramesAttribute()
-        {
-            if (!File.Exists(PathTo("084511-152")) || !File.Exists(PathTo("084533-367")))
-                Skip = "需要 185 的两帧家族备战武器实拍。";
-        }
     }
 }

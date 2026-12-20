@@ -5,7 +5,7 @@ namespace Ninja3Worker;
 
 public sealed class RaceSpringApproachTests
 {
-    [LocalFrames(185, "150653-985", "150654-162", "150654-751", "150654-935")]
+    [Fact]
     public void LightningHidesTheCaveButDoesNotMoveTheCrestEarlier()
     {
         using var first = Load(185, "150653-985");
@@ -27,7 +27,7 @@ public sealed class RaceSpringApproachTests
         Assert.Equal(SpringSection.None, Read(crest, 8178));
     }
 
-    [LocalFrames(152, "150817-633", "150819-291", "150819-532", "150820-967", "150824-681")]
+    [Fact]
     public void NinjutsuHidesTheBambooButOnlyTheLiveBackWallMarkerCanStartTheWalk()
     {
         using var top = Load(152, "150817-633");
@@ -52,7 +52,7 @@ public sealed class RaceSpringApproachTests
         Assert.Equal(SpringSection.None, Read(wall, 7100, obscured: true));
     }
 
-    [LocalFrames(185, "150653-985", "150654-162", "150654-935")]
+    [Fact]
     public void AnIsolatedFlashOrWidelySpacedMapSamplesCannotStartTheWalk()
     {
         using var first = Load(185, "150653-985");
@@ -64,7 +64,7 @@ public sealed class RaceSpringApproachTests
             Assert.Equal(SpringSection.None, approach.Read(image, SpringSection.None, false, start + Qpc.Milliseconds(ms)));
     }
 
-    [LocalFrames(152, "174807-061", "174807-351", "174809-724", "174810-629", "174810-939", "174811-874", "174813-374")]
+    [Fact]
     public void EarlyCaveWalkStartsBeforeTheHorizontalLauncherAndLastsPastTheSlopedPad()
     {
         using var before = Load(152, "174807-061");
@@ -89,9 +89,7 @@ public sealed class RaceSpringApproachTests
         Assert.Equal(SpringSection.None, approach.Read(inside, SpringSection.None, false));
     }
 
-    [LocalFrames(152, "170111-295", "170113-115", "170114-656", "170115-705", "170116-219",
-        "151458-742", "151459-678", "151500-149", "151501-087", "154205-129", "154206-478",
-        "175926-304", "175929-538")]
+    [Fact]
     public void EarlyCaveVariantsExitOnClearGroundAndNeverStopTheSeaOrMountainCourse()
     {
         foreach (var name in new[] { "170111-295", "170113-115", "170114-656", "170115-705",
@@ -125,7 +123,7 @@ public sealed class RaceSpringApproachTests
         Assert.Equal(SpringSection.Cave, RaceSprings.Section(sample, 397, SpringSection.Cave));
     }
 
-    [LocalFrames(152, "182746-083", "182746-382", "182747-245", "182748-927")]
+    [Fact]
     public void StopBeforeAWeaponDashCanCarryTheRunnerOverTheFirstBambooLauncher()
     {
         using var approach = Load(152, "182746-083");
@@ -140,7 +138,7 @@ public sealed class RaceSpringApproachTests
         Assert.Equal(SpringSection.BambooFirst, RaceSprings.Read(pad));
     }
 
-    [LocalFrames(152, "183645-602", "183646-073", "183646-535", "183646-775", "150811-433")]
+    [Fact]
     public void BambooApproachCoversTheFirstActionableFrameAfterAutomaticFlight()
     {
         using var before = Load(152, "183645-602");
@@ -162,26 +160,6 @@ public sealed class RaceSpringApproachTests
         Assert.Equal(SpringSection.BambooFirst, RaceSprings.Read(attack));
     }
 
-    private static string PathTo(int instance, string stamp)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, $"tests/fixtures/evidence/2026-12-19/weekend-{instance}", stamp + ".png");
-        return "";
-    }
-
-    private static Mat Load(int instance, string stamp)
-    {
-        using var image = Cv2.ImRead(PathTo(instance, stamp));
-        return image.CvtColor(ColorConversionCodes.BGR2RGBA);
-    }
-
-    private sealed class LocalFramesAttribute : FactAttribute
-    {
-        public LocalFramesAttribute(int instance, params string[] stamps)
-        {
-            if (stamps.Any(stamp => !File.Exists(PathTo(instance, stamp))))
-                Skip = $"需要 {instance} 多人竞速弹簧前后的实拍。";
-        }
-    }
+    private static Mat Load(int instance, string stamp) =>
+        TestFrames.ReadSpring($"{instance}-{stamp}");
 }

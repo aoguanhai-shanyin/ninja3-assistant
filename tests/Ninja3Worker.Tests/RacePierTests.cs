@@ -51,7 +51,7 @@ public sealed class RacePierTests
         return image;
     }
 
-    [LocalReplay]
+    [Fact]
     public void PalmAndControlShadowsDoNotTurnPlanksIntoGaps()
     {
         using var race = new RaceAvoidance(multiplayer: true);
@@ -64,7 +64,7 @@ public sealed class RacePierTests
         }
     }
 
-    [LocalReplay]
+    [Fact]
     public void ActualGapsBetweenIslandsStillRequestAJump()
     {
         using var race = new RaceAvoidance(multiplayer: true);
@@ -77,27 +77,8 @@ public sealed class RacePierTests
         }
     }
 
-    private static Mat Read(string name)
-    {
-        using var image = Cv2.ImRead(PathTo(name));
-        return image.CvtColor(ColorConversionCodes.BGR2RGBA);
-    }
-
-    private static string PathTo(string name)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, "tests/fixtures/evidence/2026-12-19/race-152", $"pier-{name}.png");
-        return "";
-    }
-
-    private sealed class LocalReplayAttribute : FactAttribute
-    {
-        public LocalReplayAttribute()
-        {
-            string[] names = ["175449-376", "175517-224", "175517-491", "173219-799", "154209-728"];
-            if (names.Any(name => !File.Exists(PathTo(name))))
-                Skip = "需要 152 海边栈桥和悬空断面实拍。";
-        }
-    }
+    // Preserve the continuous player search, floor contrast, pier and wall
+    // regions so a missing plank is measured from the same pixels as a shadow.
+    private static Mat Read(string name) =>
+        TestFrames.Read("RaceTerrain", $"pier-{name}", new Rect(152, 106, 824, 534));
 }

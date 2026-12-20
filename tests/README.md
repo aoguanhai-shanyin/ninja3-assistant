@@ -12,6 +12,30 @@ build/worker-tests/Ninja3Worker.Tests.exe --mode verify-family-abyss-schedule
 
 最后一条命令只检查家族深渊调度，无需游戏截图。测试程序的 `--help` 列出全部回放模式。指定正式或候选 Worker 做回放时，使用 `python -m tools.testing.worker_replay --worker <Worker.exe> --mode <回放模式>`。整包构建会把对应的测试程序保存到 `build/ninja3-net11/replay/<Worker SHA-256>/`。工具优先查找该目录，其次使用 `build/worker-tests/Ninja3Worker.Tests.exe`，也接受 `--runner <路径>`，并校验两边 `Ninja3Worker.dll` 的 SHA-256。各活动的模式、素材和参数见[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)。
 
+## 竞速与战斗按钮回归
+
+以下样本随 Git 检出。在 1280×720 画面中按原坐标取样，不缩放或重新压缩颜色。[TestFrames](Ninja3Worker.Tests/TestFrames.cs) 将并排存放的区域还原到各自位置。多块区域高度不同时，从顶部对齐，底部补黑。缺少文件、PNG 解码失败或尺寸不符都会使测试失败。
+
+| 固定输入 | 检查内容 |
+| --- | --- |
+| [竞速武器](Ninja3Worker.Tests/Fixtures/WeekendWeapons/)和[备战武器](Ninja3Worker.Tests/Fixtures/AbyssWeapons/) | 左右两槽的亮边、二段计时条、角标和切换后的重试。备战样本还保留首领血条的完整判定区域。 |
+| [竞速忍术](Ninja3Worker.Tests/Fixtures/RaceGauge/) | 上方半环和下方满环。始终用合成图标核对充能，在本机有正式图标时再用同一组画面复查。 |
+| [竞速起点](Ninja3Worker.Tests/Fixtures/WeekendStart/)和[家族战加载](Ninja3Worker.Tests/Fixtures/FamilyWarLoading/) | 开始按钮、匹配等待、加载动画和识别负例。 |
+| [地形](Ninja3Worker.Tests/Fixtures/RaceTerrain/)和[玩家血条](Ninja3Worker.Tests/Fixtures/RaceBars/) | 保留弹簧、刀刺、栈桥、滑板和血条识别的采样点及邻域。改变扫描范围或步长时，需从实拍原件重新取样，以免把未采集区域的黑色当成游戏画面。 |
+
+在仅包含 Git 文件的检出目录可运行以下用例。需要 OCR、模型或完整组队过程的用例仍使用本机资源。
+
+```powershell
+$filter = @(
+    'ActivityNinjutsuHudTests', 'CombatWeaponRecoveryTests', 'WeekendWeaponTests',
+    'StartMarkerNeedsTheVisibleButton', 'OnlyTheRealShurikenLoaderExtendsTeamAdmission',
+    'RaceBladeTests', 'RaceBoardTests', 'RacePierTests', 'RaceSpringApproachTests',
+    'WeekendPlayerRegionTests', 'OnlyTheMarkedSectionsOnTheirOwnMapsUseTheSprings',
+    'BambooWalkContinuesWhileTheWallStillBlocksTheSpring'
+) | ForEach-Object { "FullyQualifiedName~$_" }
+dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release --filter ($filter -join '|')
+```
+
 ## 雪落战斗与探索回归
 
 [雪落测试输入](Ninja3Worker.Tests/Fixtures/WarmSnow/)随代码检出。保留判定所需的区域，[WarmSnowFrames](Ninja3Worker.Tests/WarmSnowFrames.cs) 会把战斗按钮还原到原坐标。测试从固定画面建立临时识别参照。输入缺失、无法解码或尺寸不符时会报错。
@@ -37,7 +61,9 @@ dotnet test tests/Ninja3Worker.Tests/Ninja3Worker.Tests.csproj -c Release --filt
 
 [首关地形](Ninja3Worker.Tests/Fixtures/AbyssCourse/)保留第 138 至 163 帧的灰度区域和原始时间戳。测试先检查连续性和尺寸，再要求第 154 至 159 帧之间发生跳跃，且不能提前触发。设置 `NINJA3_ABYSS_COURSE_FRAMES` 后会额外回放对应的完整原图。目录选择见[活动调试索引](../docs/ACTIVITY_DEBUGGING.md)。
 
-[卡栏区域](Ninja3Worker.Tests/Fixtures/AbyssCards/)用于检查展开状态、剩余次数和重复点击。带接力及价格校验的完整战斗还依赖本地证据及正式包资源。在已备好这些素材的项目根目录，用下面的命令运行完整战斗回归。
+[卡栏和接力区域](Ninja3Worker.Tests/Fixtures/AbyssCards/)用于检查展开状态、剩余次数、价格和重复点击。`BattleCardBeltTests` 使用实拍的接力标题、价格和次数，配合合成卡牌与操作按钮，验证价格不明或未经授权时不购买，确认接力回到战斗后只释放一次保命卡。所有输入都发给模拟设备。
+
+设置 `NINJA3_REPO` 后，同一用例还会从指定仓库加载三张实拍原图及正式包资源。此时缺少私有素材会报错。在已备好这些素材的项目根目录，用下面的命令运行完整战斗回归。
 
 ```powershell
 $env:NINJA3_REPO = (Get-Location).Path

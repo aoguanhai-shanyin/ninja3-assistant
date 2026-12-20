@@ -119,7 +119,7 @@ public sealed class RaceBoardTests
     ];
     private static readonly string[] Crest = ["154327-183", "154327-448"];
 
-    [LocalReplay]
+    [Fact]
     public void MountainRacesSeparateRidesAndFlipsFromPickupsAndReleases()
     {
         foreach (string stamp in Mounted) Check(stamp, true);
@@ -128,8 +128,9 @@ public sealed class RaceBoardTests
 
         static void Check(string stamp, bool expected)
         {
-            using var bgr = Cv2.ImRead(Shot(stamp));
-            using var rgba = bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
+            // The deck and both tips use a continuous crop. Preserve the full
+            // outer grids for the rider, wheel, release ring, sky and progress.
+            using var rgba = TestFrames.Read("RaceTerrain", $"board-{stamp}", new Rect(84, 0, 1008, 662));
             int progress = RaceSprings.ProgressX(rgba);
             Assert.InRange(progress, 565, 621);
             Assert.True(RaceBoard.IsRiding(rgba, progress) == expected, $"board-{stamp} x{progress} expected riding={expected}");
@@ -141,23 +142,6 @@ public sealed class RaceBoardTests
             }
             else
                 Assert.False(RaceBoard.IsAirborne(rgba, 612), $"board-{stamp} has no board at the crest");
-        }
-    }
-
-    private static string Shot(string stamp)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, "tests/fixtures/evidence/2026-12-19/race-152", $"board-{stamp}.png");
-        return string.Empty;
-    }
-
-    private sealed class LocalReplayAttribute : FactAttribute
-    {
-        public LocalReplayAttribute()
-        {
-            if (Mounted.Concat(Unmounted).Concat(Crest).Any(stamp => !File.Exists(Shot(stamp))))
-                Skip = "需要 152 山道滑板实拍。";
         }
     }
 }

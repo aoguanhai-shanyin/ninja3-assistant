@@ -9,11 +9,20 @@ internal static class FamilyAbyssBattleReplay
     internal const string BossWithCards = CaptureDirectory + "family-abyss-152/boss-cards.png";
     internal const string FirstRelay = CaptureDirectory + "family-abyss-152/relay-5-two-left.png";
 
-    public static async Task<object> Verify(string repository, string assets, bool guardOnly = false)
+    public static Task<object> Verify(string repository, string assets, bool guardOnly = false) =>
+        Replay(assets, guardOnly, path =>
+        {
+            using var image = Cv2.ImRead(Path.Combine(repository, path));
+            if (image.Size() != new Size(1280, 720))
+                throw new InvalidOperationException($"家族深渊战斗回放：{path}");
+            return image.CvtColor(ColorConversionCodes.BGR2RGBA);
+        });
+
+    internal static async Task<object> Replay(string assets, bool guardOnly, Func<string, Mat> read)
     {
-        using var cardPage = Load(EquippedCards);
-        using var boss = Load(BossWithCards);
-        using var paid = Load(FirstRelay);
+        using var cardPage = read(EquippedCards);
+        using var boss = read(BossWithCards);
+        using var paid = read(FirstRelay);
         var device = new MockTouch();
         using var touch = new TouchLoop(device);
         var events = new List<string>();
@@ -25,7 +34,7 @@ internal static class FamilyAbyssBattleReplay
             if (!touch.TryStamp(++sequence, out var stamp)) throw new InvalidOperationException("无法生成回放帧。");
             return stamp;
         }
-        // Mark the real paper-doll card as conditional to exercise both outcomes on the same battle frame.
+        // Exercise both card policies on the same battle frame.
         Rect artwork = new(294, 170, 70, 70);
         if (guardOnly)
         {
@@ -34,20 +43,20 @@ internal static class FamilyAbyssBattleReplay
         }
 
         const string fixture = "tests/fixtures/evidence/2026-11-27/family-abyss-152/";
-        using var ground = Load(fixture + "preboss-ground.png");
-        using var rope = Load(fixture + "preboss-rope.png");
-        using var relay = Load("tests/fixtures/experiments/abyss/2026-11-20/run-30.png");
-        using var room = Load("tests/fixtures/evidence/2026-11-27/daily-exploration/194152-abyss152-room.png");
-        using var spentCards = Load(fixture + "boss-spent-cards.png");
-        using var bounty = Load("tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0037-battle.png");
-        using var darkPaid = Load(fixture + "relay-5-two-left-dark.png");
-        using var threeChoices = Load(fixture + "relay-three-choices.png");
-        using var twoChoices = Load(fixture + "relay-two-choices.png");
-        using var middle = Load(fixture + "relay-partial-skill.png");
-        using var charged = Load("tests/fixtures/runtime/daily-cleanup/runs/20261117-101325-011400-bounty-A/0006-battle.png");
-        using var nearlyCharged = Load(fixture + "blue-nearly-full.png");
-        using var nearRelay = Load(fixture + "relay-nearly-full.png");
-        using var fullThird = Load(fixture + "third-relay-full.png");
+        using var ground = read(fixture + "preboss-ground.png");
+        using var rope = read(fixture + "preboss-rope.png");
+        using var relay = read("tests/fixtures/experiments/abyss/2026-11-20/run-30.png");
+        using var room = read("tests/fixtures/evidence/2026-11-27/daily-exploration/194152-abyss152-room.png");
+        using var spentCards = read(fixture + "boss-spent-cards.png");
+        using var bounty = read("tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/0037-battle.png");
+        using var darkPaid = read(fixture + "relay-5-two-left-dark.png");
+        using var threeChoices = read(fixture + "relay-three-choices.png");
+        using var twoChoices = read(fixture + "relay-two-choices.png");
+        using var middle = read(fixture + "relay-partial-skill.png");
+        using var charged = read("tests/fixtures/runtime/daily-cleanup/runs/20261117-101325-011400-bounty-A/0006-battle.png");
+        using var nearlyCharged = read(fixture + "blue-nearly-full.png");
+        using var nearRelay = read(fixture + "relay-nearly-full.png");
+        using var fullThird = read(fixture + "third-relay-full.png");
         bool CardTapped() => device.Presses.Any(p => Math.Abs(p.X - 522) < 4 && Math.Abs(p.Y - 568) < 4);
         Check(new[] { ground, rope, boss, spentCards }.All(FamilyAbyssBattle.IsAbyssHud) &&
               !new[] { room, paid, cardPage, bounty }.Any(FamilyAbyssBattle.IsAbyssHud), "深渊战斗 HUD 判定错误");
@@ -97,7 +106,7 @@ internal static class FamilyAbyssBattleReplay
         }
         Check(CardTapped(), "达到条件后未点击卡牌");
         combat.Reset(Stamp(), touch);
-        using (var talent = Load("tests/fixtures/evidence/2026-11-27/daily-exploration/203650-abyss152-pet-final-talent.png"))
+        using (var talent = read("tests/fixtures/evidence/2026-11-27/daily-exploration/203650-abyss152-pet-final-talent.png"))
         using (var icon = new Mat(talent, new Rect(472, 563, 70, 70)))
         using (var equipped = cardPage.Clone())
         using (var equippedIcon = new Mat(equipped, artwork))
@@ -216,12 +225,6 @@ internal static class FamilyAbyssBattleReplay
         static void Check(bool valid, string label)
         {
             if (!valid) throw new InvalidOperationException("家族深渊战斗回放：" + label);
-        }
-        Mat Load(string path)
-        {
-            using var image = Cv2.ImRead(Path.Combine(repository, path));
-            Check(image.Size() == new Size(1280, 720), path);
-            return image.CvtColor(ColorConversionCodes.BGR2RGBA);
         }
     }
 }

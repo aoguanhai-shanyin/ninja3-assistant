@@ -9,7 +9,7 @@ public sealed class WeekendWeaponTests
     private static HayabusaWeapons Reader() =>
         new(allowSecondStage: true, requireBossBar: false) { MultiplayerRace = true };
 
-    [FrameFact("switch", "left-lit", "left-still-lit", "left-persisting")]
+    [Fact]
     public void ADeliveredButStillLitWeaponCanRetryAfterTheSwitchAnimation()
     {
         using var pulse = Read("switch");
@@ -36,8 +36,7 @@ public sealed class WeekendWeaponTests
         for (int ms = 3200; ms <= 5200; ms += 100) Assert.Null(At(later, ms));
     }
 
-    [FrameFact("shift-dark", "shift-wedge", "shift-lit", "shift-stable",
-        "bloom", "bloom-end", "bloom-clear")]
+    [Fact]
     public void AnExpandingOrShadedIconIsNotYetAStableFirstPress()
     {
         Check("shift-dark", "shift-wedge", "shift-lit", "shift-stable");
@@ -58,7 +57,7 @@ public sealed class WeekendWeaponTests
         }
     }
 
-    [FrameFact("shift-wedge", "shift-stable", "bloom", "bloom-clear", "bloom-done")]
+    [Fact]
     public void TwoIdenticalAnimationFramesStillAllowThePromptRetry()
     {
         Check("shift-wedge", "shift-stable");
@@ -86,8 +85,7 @@ public sealed class WeekendWeaponTests
         }
     }
 
-    [FrameFact("152-switch-glow", "152-switch-fading", "152-switch-lit", "152-switch-steady",
-        "152-switch-still", "152-switch-one-second", "152-switch-cooled")]
+    [Fact]
     public void SwitchShadeAndWhitePulseCanFadeTogetherWithoutLosingTheRetry()
     {
         // The first saved frame is 5 ms after SDK delivery. Replay the pulse
@@ -155,7 +153,7 @@ public sealed class WeekendWeaponTests
         Assert.Equal(retry ? Left : (ScreenPoint?)null, At(stable, 1100));
     }
 
-    [FrameFact("retry-wait", "retry-late", "retry-long")]
+    [Fact]
     public void UnspentWeaponKeepsCheckingWithBoundedBackoffUntilTheGameResponds()
     {
         using var ready = Read("retry-wait");
@@ -222,7 +220,7 @@ public sealed class WeekendWeaponTests
         }
     }
 
-    [FrameFact("right-ready", "switch", "both-cd")]
+    [Fact]
     public void BothGreenCountdownsAreConfirmedOnlyAfterTheirOwnReceipt()
     {
         using var first = Read("right-ready");
@@ -271,7 +269,7 @@ public sealed class WeekendWeaponTests
         for (int ms = 2250; ms < 5400; ms += 100) Assert.Null(At(ms));
     }
 
-    [FrameFact("left-16", "left-16-1", "left-16-2", "left-16-3", "left-16-4", "left-16-5")]
+    [Fact]
     public void MissedLeftCastRetainsItsIdentityAcrossThePulse()
     {
         var weapons = Reader();
@@ -331,8 +329,7 @@ public sealed class WeekendWeaponTests
         for (int ms = reason == "stale" ? 600 : 200; ms < 4200; ms += 100) Assert.Null(At(ms));
     }
 
-    [FrameFact("152-172741-922", "152-172807-435", "152-172832-959", "152-172858-485",
-        "152-172923-984", "152-173318-976", "152-173319-332", "152-173250-446")]
+    [Fact]
     public void LeftSlotRecoversAfterTwoDeliveredPressesAndFreshStableEvidence()
     {
         // Match 35 supplied five still-lit samples over 102 s. Replay them with
@@ -375,7 +372,7 @@ public sealed class WeekendWeaponTests
         for (int i = 102400; i < 110000; i += 100) Assert.Null(At(spent, i));
     }
 
-    [FrameFact("152-173317-904", "152-173318-976", "152-173319-332", "152-173250-800")]
+    [Fact]
     public void BothOuterSlotsNeedFreshUnchargedEvidenceAfterAShortOcclusion()
     {
         foreach (var point in new[] { Left, Right })
@@ -417,7 +414,7 @@ public sealed class WeekendWeaponTests
         }
     }
 
-    [FrameFact("152-173317-904")]
+    [Fact]
     public void OnlyADeliveredSecondStageMayRetireTheFirstStageRetry()
     {
         foreach (var point in new[] { Left, Right })
@@ -468,7 +465,7 @@ public sealed class WeekendWeaponTests
         }
     }
 
-    [FrameFact("152-173317-904")]
+    [Fact]
     public void NeitherLitSlotCanStarveTheOtherDuringRepeatedUnspentPresses()
     {
         using var hud = Slot(Left, "152-173317-904");
@@ -498,28 +495,5 @@ public sealed class WeekendWeaponTests
         return hud;
     }
 
-    private static string PathTo(string name)
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "worker/Ninja3Worker.csproj")))
-                return Path.Combine(dir.FullName, "tests/fixtures/evidence/2026-12-19",
-                    name.StartsWith("152-", StringComparison.Ordinal) ? $"race-152/weapon-{name[4..]}.png" :
-                    $"weekend-185/race-weapon-{name}.png");
-        return "";
-    }
-
-    private static Mat Read(string name)
-    {
-        using var bgr = Cv2.ImRead(PathTo(name));
-        return bgr.CvtColor(ColorConversionCodes.BGR2RGBA);
-    }
-
-    private sealed class FrameFactAttribute : FactAttribute
-    {
-        public FrameFactAttribute(params string[] names)
-        {
-            if (names.Any(name => !File.Exists(PathTo(name))))
-                Skip = "需要多人竞速武器实拍。";
-        }
-    }
+    private static Mat Read(string name) => TestFrames.ReadWeapons("WeekendWeapons", name);
 }

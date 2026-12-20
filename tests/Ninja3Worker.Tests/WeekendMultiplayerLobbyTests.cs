@@ -218,17 +218,7 @@ public sealed class WeekendMultiplayerLobbyTests
         }
     }
 
-    [LocalReplay("spring-cave-approach.png", "spring-cave-a.png", "spring-cave-b.png",
-        "spring-cave-c.png", "spring-cave-launch.png", "spring-cave-high.png",
-        "spring-cave-wall.png", "spring-bamboo-approach.png", "spring-bamboo-near.png",
-        "spring-bamboo-a.png", "spring-bamboo-top.png", "spring-bamboo-b.png",
-        "spring-bamboo-launch.png", "spring-bamboo-earlier.png", "spring-bamboo-exit.png",
-        "spring-bamboo-flock.png", "spring-cave-step.png", "spring-cave-black.png",
-        "spring-mountain-early.png", "spring-mountain-late.png", "spring-mountain-rings.png",
-        "spring-cave-cliff.png", "spring-cave-climbing.png", "spring-cave-above.png",
-        "spring-cave-airborne.png", "spring-cave-at-top.png", "spring-cave-missed.png",
-        "spring-cave-blocked.png", "spring-cave-early.png", "spring-cave-crest.png",
-        "spring-cave-passed.png", "spring-ocean-arrow.png", "spring-blue-slope.png")]
+    [Fact]
     public void OnlyTheMarkedSectionsOnTheirOwnMapsUseTheSprings()
     {
         // At the same progress the step can be ahead of us, or already underfoot.
@@ -246,17 +236,14 @@ public sealed class WeekendMultiplayerLobbyTests
         {
             foreach (var name in frames)
             {
-                using var shot = Cv2.ImRead(Path.Combine(Root!, Shots, $"spring-{name}.png"));
-                using var rgba = shot.CvtColor(ColorConversionCodes.BGR2RGBA);
+                using var rgba = TestFrames.ReadSpring(name);
                 var actual = RaceSprings.Read(rgba);
                 Assert.True(expected == actual, $"{name}: expected {expected}, got {actual}");
             }
         }
     }
 
-    [LocalReplay("spring-bamboo-slow.png", "spring-bamboo-delayed.png", "spring-bamboo-ability.png",
-        "spring-bamboo-up.png", "spring-bamboo-on-top.png", "spring-bamboo-back-wall.png",
-        "spring-bamboo-back-clear.png")]
+    [Fact]
     public void BambooWalkContinuesWhileTheWallStillBlocksTheSpring()
     {
         // With a slow debuff the marker can advance past the usual launch point
@@ -276,8 +263,7 @@ public sealed class WeekendMultiplayerLobbyTests
 
         static SpringSection Read(string name, SpringSection current)
         {
-            using var shot = Cv2.ImRead(Path.Combine(Root!, Shots, $"spring-bamboo-{name}.png"));
-            using var rgba = shot.CvtColor(ColorConversionCodes.BGR2RGBA);
+            using var rgba = TestFrames.ReadSpring($"bamboo-{name}");
             return RaceSprings.Read(rgba, current);
         }
     }
