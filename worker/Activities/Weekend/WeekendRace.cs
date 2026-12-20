@@ -82,6 +82,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private long spectateRetryAt;
     private int spectateRetries;
     private bool standingsSeen;
+    private readonly bool watchLeader = activity == "multiplayer" &&
+        Environment.GetCommandLineArgs().Contains("--weekend-watch-leader");
+    private long watchingSince;
     private long returnedToLobbyAt;
     private long airUntil;
     private bool ducking;
@@ -228,6 +231,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (armed && observedRace && ConfirmedSettlement(now))
         {
             matches.Record();
+            watchingSince = 0;
             reviewSettlements++;
             queueRequestedAt = 0;
             loadSeenAt = admissionSeenAt = returnedToLobbyAt = 0;
@@ -288,6 +292,15 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (openingBurst.Active(now) && !liveControlsSeen &&
             screen.Phase is WeekendPhase.Unknown or WeekendPhase.Ready or WeekendPhase.Respawn)
             return;
+        // A spectated runner may expose the same HUD and weapons as the local
+        // runner. Ignore their controls until the local settlement arrives.
+        if (watchingSince != 0 && RaceSpectator.IsPlayback(screen.Phase))
+        {
+            if (now - watchingSince <= Qpc.Milliseconds(240_000)) lastKnown = now;
+            else if (EntryWaitExpired(lastKnown, loadSeenAt, now, armed))
+                completion.TrySetException(new InvalidOperationException("观战后未收到最终名次。"));
+            return;
+        }
         // A worker may attach mid-race. Once it has seen a finish, the
         // last race's HUD can flash again before the scores. Only a new queue
         // or ready confirmation may arm the next multiplayer match.
@@ -443,6 +456,16 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 Tap(screen.CloseDailyTasks);
             else if (screen.Phase == WeekendPhase.Lobby)
                 Tap(new(65, 45));
+            return;
+        }
+        if (watchLeader && watchingSince == 0 && armed && observedRace && !standingsSeen &&
+            screen.Phase == WeekendPhase.Summary && RaceSpectator.TryLeader(rgba, out var leader))
+        {
+            if (Tap(leader, 1800))
+            {
+                watchingSince = lastKnown = now;
+                status($"{label}：已淘汰，已提交观战当前领先选手，等待最终名次。");
+            }
             return;
         }
         if (screen.ContinueAfterRace is { } proceed)
@@ -660,6 +683,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             spectateRetryAt = returnedToLobbyAt = 0;
             spectateRetries = 0;
             standingsSeen = false;
+            watchingSince = 0;
             loadSeenAt = admissionSeenAt = 0;
             openingBurst.Reset();
             approach.Reset();
@@ -689,7 +713,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             // Ground hazards and a safe lower route are mutually exclusive.
             // A stale view must never extend a slide across a missing deck.
             string? lowRoute = !visible || section != SpringSection.None ? null :
-                RaceBambooLane.HasLowerLane(rgba, x) ? "竹林双层绳" :
+                RaceBambooLane.HasLowerLane(rgba, x, following: lowerLane) ? "竹林双层绳" :
                 RaceMountainRope.HasLowerLane(rgba, x) ? "山道长绳" :
                 RaceSeaLane.HasLowerLane(rgba, x) ? "海面下道" : null;
             if (lowRoute is not null)
@@ -741,6 +765,16 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "骑乘滑板";
                 else if (RaceBambooDeck.HasUpperDeck(rgba, x))
                     reason = "竹林上层木台";
+                else if (RaceBambooLane.HasRopeSpikes(rgba, x))
+                    reason = "竹林绳上尖刺";
+                else if (RaceMountainHand.HasGroundHand(rgba, x))
+                    reason = "山道地刺";
+                else if (RaceMountainFork.NeedsJumpOnly(rgba, x))
+                    reason = "山道上路风筝";
+                else if (RaceMountainGap.NeedsJumpOnly(rgba, x))
+                    reason = "山道末段断崖";
+                else if (RaceSeaObstacles.HasRisingSpikes(rgba, x))
+                    reason = "海面连续尖刺";
                 else if (RaceAvoidance.HasMountainNeedles(rgba, x))
                     reason = "山道连续尖刺";
             }

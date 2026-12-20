@@ -181,7 +181,9 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
             int unit = item.Groups[2].Value switch { "小时" => 3600, "秒" => 1, _ => 60 };
             total += (long)unit * numeric;
         }
-        return total is > 0 and <= 7 * 24 * 3600 ? (int)total : null;
+        const int maximum = 7 * 24 * 3600;
+        return total is > 0 and <= maximum
+            ? Math.Min(maximum, (int)total + DailyCountdown.HiddenSeconds(text)) : null;
     }
 
     private void Defer(long now) => nextAction = now + Qpc.Milliseconds(650);

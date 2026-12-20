@@ -189,9 +189,7 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
             if (ready != wall)
             {
                 RecheckAt = ready;
-                CompletionStatus = ready is { } due
-                    ? $"可用于扫荡的饭团不足，预计 {due.ToLocalTime():HH:mm} 复查忍村试炼。"
-                    : "可用于扫荡的饭团不足，等待 05:00 刷新后复查。";
+                CompletionStatus = $"可用于扫荡的饭团不足，预计 {ready.ToLocalTime():HH:mm} 复查忍村试炼。";
                 return completion.TrySetResult();
             }
             if (awaitingSweep is not null && foodBeforeSweep - food >= SweepCost)
@@ -356,7 +354,7 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
         deadline is { } finish ? Math.Max(0, TrainingCost - (int)Math.Max(0, (finish - now).TotalMinutes / MinutesPerRice))
             : TrainingCost;
 
-    internal static DateTimeOffset? EarliestSweep(int food, DateTimeOffset? deadline, DateTimeOffset now)
+    internal static DateTimeOffset EarliestSweep(int food, DateTimeOffset? deadline, DateTimeOffset now)
     {
         // As training approaches, a recovered rice ball may itself need to be reserved.
         var candidate = now;
@@ -365,8 +363,8 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
             candidate = candidate.AddMinutes(MinutesPerRice);
             food++;
         }
-        // The scheduler starts a fresh scan at 05:00 unless we carry a deadline across the reset.
-        return DailyProgress.GameDay(candidate) == DailyProgress.GameDay(now) ? candidate : null;
+        // The 05:00 reset replenishes stage attempts, not rice.
+        return candidate;
     }
 
     internal static bool SameCounter(Mat before, Mat after)

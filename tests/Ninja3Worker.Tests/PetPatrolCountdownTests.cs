@@ -33,17 +33,34 @@ public sealed class PetPatrolCountdownTests
         Assert.Equal(expected, PetPatrol.Remaining(timer));
     }
 
+    [Theory]
+    [InlineData("01小时03分", 3780, 3839)]
+    [InlineData("1小时59分钟", 7140, 7199)]
+    [InlineData("00小时03分", 180, 239)]
+    [InlineData("00小时40秒", 40, 40)]
+    [InlineData("01小时42秒", 3642, 3642)]
+    [InlineData("01:03:00", 3780, 3780)]
+    [InlineData("03分00秒", 180, 180)]
+    [InlineData("7分钟", 420, 420)]
+    [InlineData("8小时", 28800, 28800)]
+    [InlineData("08小时00分", 28800, 28800)]
+    public void OnlyHoursWithMinutesNeedRoomForHiddenSeconds(string timer, int displayed, int upperBound)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(displayed), PetPatrol.Remaining(timer));
+        Assert.Equal(TimeSpan.FromSeconds(upperBound), PetPatrol.RemainingUpperBound(timer));
+    }
+
     [LocalReplay]
-    [InlineData("192534-056.png", 92 * 60)]
+    [InlineData("192534-056.png", 92 * 60 + 59)]
     [InlineData("203017-153.png", 27 * 60 + 48)]
     [InlineData("204439-623.png", 13 * 60 + 27)]
     [InlineData("205055-232.png", 7 * 60 + 10)]
     [InlineData("205055-845.png", 7 * 60 + 11)]
     [InlineData("205056-466.png", 7 * 60 + 10, "205055-845.png")]
     [InlineData("205500-050.png", 3 * 60 + 5)]
-    [InlineData("205829-462.png", 119 * 60)]
-    [InlineData("210548-322.png", 112 * 60)]
-    [InlineData("211640-323.png", 101 * 60)]
+    [InlineData("205829-462.png", 119 * 60 + 59)]
+    [InlineData("210548-322.png", 112 * 60 + 59)]
+    [InlineData("211640-323.png", 101 * 60 + 59)]
     [InlineData("205055-845.png", 180, null, true)]
     public async Task HomeCountdownKeepsSecondsAndDoesNotStartAnotherPatrol(
         string file, int seconds, string? previous = null, bool unreadable = false)

@@ -11,6 +11,52 @@ public sealed class RaceBambooLaneTests
     private static Mat Read(string name) =>
         TestFrames.Read("RaceTerrain", $"bamboo-lane-{name}", new Rect(135, 71, 1030, 646));
 
+    [Fact]
+    public void ARunnerCanCoverTheRopeButNotABreakAhead()
+    {
+        var forest = new Scalar(70, 160, 90, 255);
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, forest);
+        var gold = new Scalar(244, 163, 42, 255);
+        Cv2.Rectangle(frame, new Rect(260, 510, 875, 12), new Scalar(12, 12, 12, 255), -1);
+        Cv2.Rectangle(frame, new Rect(342, 449, 72, 78), forest, -1);
+        Cv2.Rectangle(frame, new Rect(506, 465, 22, 20), gold, -1);
+        Cv2.Rectangle(frame, new Rect(678, 465, 22, 20), gold, -1);
+        Assert.True(RaceBambooLane.HasLowerLane(frame, 423));
+        Cv2.Rectangle(frame, new Rect(496, 455, 220, 40), forest, -1);
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 424));
+        Assert.True(RaceBambooLane.HasLowerLane(frame, 424, following: true));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 0, following: true));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 439, following: true));
+        Cv2.Rectangle(frame, new Rect(642, 440, 72, 124), forest, -1);
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 424, following: true));
+    }
+
+    [Theory]
+    [InlineData(450, 519, 758, true)]   // 152, 12:10:17
+    [InlineData(451, 573, 813, true)]   // 185, 12:36:49
+    [InlineData(452, 572, 812, true)]   // 185, 12:40:48
+    [InlineData(467, 841, 1081, true)]  // second group, 12:40:59
+    [InlineData(425, 572, 812, false)]
+    [InlineData(0, 572, 812, false)]
+    [InlineData(452, 572, 736, false)]
+    [InlineData(452, 572, 572, false)]
+    public void JumpOverSpikesRootedOnTheSingleRope(int progress, int first, int second, bool expected)
+    {
+        var forest = new Scalar(70, 160, 90, 255);
+        var black = new Scalar(12, 12, 12, 255);
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, forest);
+        Cv2.Rectangle(frame, new Rect(260, 510, 1000, 12), black, -1);
+        foreach (int x in new[] { first, second })
+            Cv2.Rectangle(frame, new Rect(x - 3, 354, 6, 158), black, -1);
+        Assert.Equal(expected, RaceBambooLane.HasRopeSpikes(frame, progress));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, progress));
+        Cv2.Rectangle(frame, new Rect(260, 510, 1000, 12), forest, -1);
+        Assert.False(RaceBambooLane.HasRopeSpikes(frame, progress));
+        Cv2.Rectangle(frame, new Rect(260, 510, 1000, 12), black, -1);
+        Cv2.Rectangle(frame, new Rect(135, 124, 955, 301), new Scalar(44, 120, 179, 255), -1);
+        Assert.False(RaceBambooLane.HasRopeSpikes(frame, progress));
+    }
+
     [Theory]
     [InlineData("approach", 418)] // 11:52:45.329, before the upper spikes are visible
     [InlineData("split", 425)]    // 11:52:46.329

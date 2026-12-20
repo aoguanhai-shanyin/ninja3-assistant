@@ -35,13 +35,16 @@ public sealed class VillageRecheckTests
     }
 
     [Fact]
-    public void OnlyRecheckBeforeTheFiveAmGameDayReset()
+    public void RiceRecoveryKeepsItsFullDeadlineAcrossTheFiveAmReset()
     {
         var reset = Start.AddHours(21);
         var last = reset.AddMinutes(-30).AddSeconds(-1);
         Assert.Equal(reset.AddSeconds(-1), VillageSweep.EarliestSweep(4, reset.AddHours(8), last));
-        Assert.Null(VillageSweep.EarliestSweep(4, reset.AddHours(8), reset.AddMinutes(-30)));
-        Assert.Null(VillageSweep.EarliestSweep(0, null, reset.AddMinutes(-1).ToUniversalTime()));
+        Assert.Equal(reset, VillageSweep.EarliestSweep(4, reset.AddHours(8), reset.AddMinutes(-30)));
+        Assert.Equal(reset.AddSeconds(1), VillageSweep.EarliestSweep(4, reset.AddHours(8), reset.AddMinutes(-30).AddSeconds(1)));
+        var beforeReset = reset.AddMinutes(-1).ToUniversalTime();
+        Assert.Equal(reset.AddMinutes(149), VillageSweep.EarliestSweep(0, reset.AddHours(8), beforeReset));
+        Assert.Equal(reset.AddMinutes(299), VillageSweep.EarliestSweep(0, null, beforeReset));
     }
 
     [Fact]
@@ -131,20 +134,23 @@ public sealed class VillageRecheckTests
     }
 
     [LocalReplay(FiveRice)]
-    [InlineData(480, 180)]
-    [InlineData(180, 330)]
-    public async Task SchedulerWaitsForFiveRiceThenSweepsOnceAndRechecksFromZero(int houseMinutes, int nextMinutes)
+    [InlineData(480, 180, false)]
+    [InlineData(180, 330, false)]
+    [InlineData(480, 180, true)]
+    public async Task SchedulerWaitsForFiveRiceThenSweepsOnceAndRechecksFromZero(
+        int houseMinutes, int nextMinutes, bool acrossReset)
     {
         string assets = Path.Combine(Root!, "assets");
         await using var ocr = new OcrQueue(assets);
-        var now = Start;
+        var start = acrossReset ? Start.AddHours(20).AddMinutes(59) : Start;
+        var now = start;
         var checks = new ConcurrentQueue<DateTimeOffset?>();
         int starts = 0;
         using var daily = new DailySequence(_ => { }, clock: () => now, stayOnline: true);
         daily.AddLongRunning("忍村试炼", () =>
         {
             Interlocked.Increment(ref starts);
-            var village = new VillageSweep(assets, ocr, () => Start.AddMinutes(houseMinutes), () => now);
+            var village = new VillageSweep(assets, ocr, () => start.AddMinutes(houseMinutes), () => now);
             return new(village, village, village.Completion, () => checks.Enqueue(village.RecheckAt),
                 RecheckAt: () => village.RecheckAt);
         }, periodic: true);
@@ -153,18 +159,18 @@ public sealed class VillageRecheckTests
         await touch.Initialized;
         long sequence = 0;
         await Until(Capture(FourRice), () => checks.Count == 1);
-        Assert.Equal(Start.AddMinutes(30), Assert.Single(checks));
+        Assert.Equal(start.AddMinutes(30), Assert.Single(checks));
         byte[] recovered = Capture(FiveRice);
-        now = Start.AddMinutes(30).AddSeconds(-1);
+        now = start.AddMinutes(30).AddSeconds(-1);
         for (int i = 0; i < 5; i++) await Tick(recovered);
         Assert.Equal(1, Volatile.Read(ref starts));
         Assert.Empty(device.Presses);
 
-        now = Start.AddMinutes(30);
+        now = start.AddMinutes(30);
         await Until(recovered, () => Volatile.Read(ref device.UpCount) >= 2);
         await Until(Capture(NoRice), () => checks.Count == 2);
         Assert.Equal(2, Volatile.Read(ref starts));
-        Assert.Equal(Start.AddMinutes(nextMinutes), checks.Last());
+        Assert.Equal(start.AddMinutes(nextMinutes), checks.Last());
         Assert.Collection(device.Presses, stage =>
         {
             Assert.InRange(stage.X, 694, 701);

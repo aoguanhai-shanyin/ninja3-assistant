@@ -145,7 +145,7 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
     {
         if (screen.Is(GameScene.Home))
         {
-            var remaining = Remaining(Label(words, FullCountdown, HomeCountdown)?.Text);
+            var remaining = RemainingUpperBound(Label(words, FullCountdown, HomeCountdown)?.Text);
             if (remaining is null && !HomeTimer(rgba))
                 return false;
             // A second can tick between OCR submission and the glyph check.
@@ -167,7 +167,7 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
                     return sentClaim = true;
                 return false;
             }
-            var remaining = Remaining(Label(words, Countdown, PatrolCountdown)?.Text);
+            var remaining = RemainingUpperBound(Label(words, Countdown, PatrolCountdown)?.Text);
             if (remaining is not null || PatrolTimer(rgba))
                 return ConfirmPatrol(remaining);
             var patrol = OcrLabels.Find(words, ".+", MainAction);
@@ -276,6 +276,12 @@ internal sealed class PetPatrol(string assets, OcrQueue ocr, string reward, int 
         return remaining <= TimeSpan.FromHours(8) ? remaining : null;
 
         int Part(string name) => int.TryParse(match.Groups[name].Value, out int value) ? value : 0;
+    }
+
+    internal static TimeSpan? RemainingUpperBound(string? timer)
+    {
+        var upperBound = Remaining(timer) + TimeSpan.FromSeconds(DailyCountdown.HiddenSeconds(timer));
+        return upperBound > TimeSpan.FromHours(8) ? TimeSpan.FromHours(8) : upperBound;
     }
 
     private bool ConfirmPatrol(TimeSpan? remaining)

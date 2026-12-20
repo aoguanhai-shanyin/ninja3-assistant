@@ -4,7 +4,7 @@ namespace Ninja3Worker;
 
 internal static class RaceBambooLane
 {
-    internal static bool HasLowerLane(Mat rgba, int progress)
+    internal static bool HasLowerLane(Mat rgba, int progress, bool following = false)
     {
         // The same rope later carries spikes on its own surface. Never infer
         // this earlier fork from the rope alone or a missing distance pointer.
@@ -18,9 +18,25 @@ internal static class RaceBambooLane
             if (!ContinuousRope(rows, y)) continue;
             // The pickups running along the rope arrive before the spiked
             // upper platform. Either side of the rope can carry the next row.
-            if (PickupPair(rows[y - 40]) || y + 44 < rgba.Height && PickupPair(rows[y + 44]) ||
-                UpperSpikes(rows, y)) return true;
+            // Pickups disappear under the runner. Once the fork is identified,
+            // only the intact rope in this frame can keep the runner below.
+            if (following || PickupPair(rows[y - 40]) || y + 44 < rgba.Height && PickupPair(rows[y + 44]) ||
+                SpikePair(rows, y - 176, upper: true)) return true;
         }
+        return false;
+    }
+
+    internal static bool HasRopeSpikes(Mat rgba, int progress)
+    {
+        // After the fork there is no lower tier. Two rows of widely spaced
+        // spikes grow out of the rope that was safe to follow at the fork.
+        if (progress is < 446 or > 482 || rgba.Width != FrameLoop.Width ||
+            rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4 ||
+            RaceSprings.BambooShare(rgba) < .60) return false;
+
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 352; y <= 692; y += 4)
+            if (ContinuousRope(rows, y) && SpikePair(rows, y - 16, upper: false)) return true;
         return false;
     }
 
@@ -37,11 +53,13 @@ internal static class RaceBambooLane
                 gap = 0;
                 dark++;
             }
-            else if (++gap >= 5) return false;
+            // The runner can hide about 72 px near x380. Never relax the
+            // gap limit in front of the runner, even on a previously safe rope.
+            else if (++gap >= 5 && (x >= 464 || gap >= 13)) return false;
             if ((WeekendVision.Maximum(above[x]) <= 32 || WeekendVision.Maximum(below[x]) <= 32) &&
                 ++thick > 28) return false;
         }
-        return dark >= 84;
+        return dark >= 79;
     }
 
     private static bool PickupPair(ReadOnlySpan<Vec4b> row)
@@ -67,19 +85,19 @@ internal static class RaceBambooLane
         return false;
     }
 
-    private static bool UpperSpikes(MatRowAccessor<Vec4b> rows, int y)
+    private static bool SpikePair(MatRowAccessor<Vec4b> rows, int footY, bool upper)
     {
-        // Spikes rooted directly in the rope do not reach this band.
-        // A tall trunk continues through the space below the upper deck.
-        var foot = rows[y - 176];
-        var gap = rows[y - 117];
+        // A bamboo trunk continues below the deck. Each group has its own pitch.
+        var foot = rows[footY];
+        var gap = rows[footY + (upper ? 59 : 40)];
+        int end = upper ? 1064 : 1248;
         int width = 0, last = 0;
-        for (int x = 272; x <= 1064; x++)
+        for (int x = 272; x <= end; x++)
         {
             int dark = 0;
-            if (x < 1064 && WeekendVision.Maximum(foot[x]) <= 32 && WeekendVision.Maximum(gap[x]) > 32)
+            if (x < end && WeekendVision.Maximum(foot[x]) <= 32 && WeekendVision.Maximum(gap[x]) > 32)
             {
-                for (int line = y - 281; line < y - 169; line += 10)
+                for (int line = footY - 105; line < footY + 7; line += 10)
                     if (WeekendVision.Maximum(rows[line][x]) <= 32) dark++;
             }
             if (dark >= 9)
@@ -90,7 +108,9 @@ internal static class RaceBambooLane
             if (width is >= 3 and <= 17)
             {
                 int center = x - (width + 2) / 2;
-                if (center >= 470 && center - last is >= 146 and <= 199) return true;
+                int pitch = center - last;
+                if (center >= 470 && (upper ? pitch is >= 146 and <= 199 : pitch is >= 207 and <= 257))
+                    return true;
                 last = center;
             }
             width = 0;
