@@ -30,6 +30,7 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
     public Task Completion => completion.Task;
     public CaptureContext CaptureMode => activity?.Policy.CaptureMode ?? CaptureContext.Work;
     public DateTimeOffset? RecheckAt { get; private set; }
+    public bool MayQueueMultiplayer { get; private set; } = options.ContainsKey("multiplayer");
     private IActivityCheckpoint? Checkpoint => activity?.Policy as IActivityCheckpoint;
     public bool CanReceiveBountyInvite => activity?.Policy.CanReceiveBountyInvite ?? false;
     private IDeferredActivityHandoff? Deferred => activity?.Policy as IDeferredActivityHandoff;
@@ -251,6 +252,7 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
             if (options.TryGetValue(id, out string? mode))
             {
                 status($"本期周末活动为{label}，使用已配置的目标。");
+                MayQueueMultiplayer = id == "multiplayer";
                 starting = Task.Run(() => startActivity(id, mode));
             }
             else Defer($"本期周末活动为{label}，该项目未启用。", retry: false);

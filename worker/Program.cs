@@ -932,7 +932,7 @@ internal static class Program
                     Status);
                 return new(rotation, rotation, rotation.Completion, rotation.Save, () => rotation.RecheckAt);
             }, eligible: () => WeekendRotation.IsOpen(DateTimeOffset.UtcNow, weekendRotation.ContainsKey("oni")), squad: weekendSquad,
-                afterOtherTasks: unlimitedBrawl, background: unlimitedBrawl);
+                afterOtherTasks: unlimitedBrawl, background: unlimitedBrawl, multiplayer: weekendRotation.ContainsKey("multiplayer"));
 
             async Task<DailySequence.Entry> StartWeekend(string active, string goal)
             {
@@ -979,7 +979,8 @@ internal static class Program
                 var race = Activities.WeekendRace.For(weekendActivity)(assets, ocr, weekend, weekendActivity, weekendMode!, matches,
                     matchFinished: () => Emit("kill", 1));
                 return new(race, race, race.Completion, () => Emit("status", "周末竞速目标已确认。"));
-            }, eligible: () => WeekendRace.IsOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: true, squad: weekendSquad);
+            }, eligible: () => WeekendRace.IsOpen(DateTimeOffset.UtcNow), checkDailyBeforeOpening: true, squad: weekendSquad,
+                multiplayer: weekendActivity == "multiplayer");
         }
 
         DailySequence.Entry StartOni(WeekendActivityModels? models, bool ownsModels = false)

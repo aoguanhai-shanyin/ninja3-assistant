@@ -188,12 +188,98 @@ public sealed class WeekendPriorityTests
         Assert.Equal([Rotation, "小屋修炼", Preparation], run.Visits.ToArray());
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task WarOpeningParksMultiplayerSixMinutesAheadAndResumesAfterWar(bool rotation, int days)
+    {
+        var opening = Saturday.AddDays(days).AddHours(11).ToUniversalTime();
+        using var run = new Schedule(opening.AddMinutes(-6).AddTicks(-1));
+        var events = new List<string>();
+        var weekend = new LongActivity(events, finishOnResume: false);
+        var war = new LongActivity([]);
+        run.Daily.AddLongRunning("家族战", () => run.Visit("家族战", war, () => FamilyWarSchedule.NextStart(run.Now)),
+            recheckAt: FamilyWarSchedule.ActiveOrNextStart(run.Now));
+        run.Daily.Add("小屋修炼", () => run.Visit("小屋修炼"), recheckAt: opening.AddMinutes(-3), periodic: true);
+        run.Daily.AddLongRunning(Preparation, () => run.Visit(Preparation));
+        string label = rotation ? Rotation : "周末竞速";
+        if (rotation) run.RegisterRotation("multiplayer=unlimited,brawl=daily", weekend);
+        else run.Daily.AddLongRunning(label, () => run.Visit(label, weekend), multiplayer: true);
+
+        await run.Until(() => weekend.Decisions >= 2);
+        Assert.False(weekend.Requested);
+        run.Now = opening.AddMinutes(-6);
+        run.Tick();
+        Assert.True(weekend.Requested);
+        Assert.False(weekend.Leaving);
+        weekend.Safe = true;
+        run.Tick();
+        Assert.True(weekend.Leaving);
+        Assert.False(weekend.Parked);
+        weekend.AtHome = true;
+        run.Tick();
+        Assert.True(weekend.Parked);
+        run.Now = opening.AddMinutes(-3);
+        await run.Until(() => run.Visits.Count == 2);
+        run.Now = opening.AddTicks(-1);
+        for (int i = 0; i < 12; i++) { run.Tick(); await Task.Delay(2); }
+        Assert.Equal([label, "小屋修炼"], run.Visits.ToArray());
+        Assert.True(weekend.Parked);
+
+        run.Now = opening;
+        await run.Until(() => war.Decisions > 0);
+        Assert.Equal([label, "小屋修炼", "家族战"], run.Visits.ToArray());
+        Assert.True(weekend.Parked);
+        war.Complete();
+        await run.Until(() => !weekend.Parked);
+        run.Tick();
+        Assert.False(weekend.Requested);
+        Assert.Equal(["settled", "home", "resumed"], events);
+    }
+
+    [Theory]
+    [InlineData("multiplayer=unlimited", true, 0, true)]
+    [InlineData("multiplayer=unlimited", false, 0, false)]
+    [InlineData("multiplayer=unlimited", true, 2, false)]
+    [InlineData("brawl=unlimited,samescreen=daily", true, 1, false)]
+    public async Task WarOpeningOnlyBlocksNewMultiplayerOnEnabledWeekends(
+        string options, bool enabled, int days, bool held)
+    {
+        var opening = Saturday.AddDays(days).AddHours(11);
+        using var run = new Schedule(opening.AddMinutes(-2));
+        if (enabled)
+            run.Daily.AddLongRunning("家族战", () => run.Visit("家族战"),
+                recheckAt: FamilyWarSchedule.ActiveOrNextStart(run.Now));
+        var activity = new LongActivity([]);
+        string label = days == 2 ? "周末竞速" : Rotation;
+        if (days == 2)
+            run.Daily.AddLongRunning(label, () => run.Visit(label, activity),
+                eligible: () => WeekendRace.IsOpen(run.Now), multiplayer: true);
+        else run.RegisterRotation(options, activity);
+        await run.Initialized;
+        if (held)
+        {
+            for (int i = 0; i < 12; i++) { run.Tick(); await Task.Delay(2); }
+            Assert.Empty(run.Visits);
+            run.Now = opening;
+            await run.Until(() => activity.Decisions > 0);
+            Assert.Equal(["家族战", Rotation], run.Visits.ToArray());
+        }
+        else
+        {
+            await run.Until(() => activity.Decisions > 0);
+            Assert.Equal([label], run.Visits.ToArray());
+            Assert.False(activity.Requested);
+        }
+    }
+
     private sealed class Schedule : IDisposable
     {
         private readonly TouchLoop touch = new(new MockTouch());
         private long sequence;
         public DateTimeOffset Now { get; set; }
         public DailySequence Daily { get; }
+        public Task Initialized => touch.Initialized;
         public readonly System.Collections.Concurrent.ConcurrentQueue<string> Visits = new();
 
         public Schedule(DateTimeOffset now)
@@ -208,7 +294,7 @@ public sealed class WeekendPriorityTests
             bool background = enabled.GetValueOrDefault("brawl") == "unlimited";
             Daily.AddLongRunning(Rotation, () => Visit(Rotation, activity, recheckAt),
                 eligible: () => WeekendRotation.IsOpen(Now, enabled.ContainsKey("oni")),
-                squad: 10, afterOtherTasks: background, background: background);
+                squad: 10, afterOtherTasks: background, background: background, multiplayer: enabled.ContainsKey("multiplayer"));
         }
 
         public DailySequence.Entry? Visit(string label, LongActivity? activity = null, Func<DateTimeOffset?>? recheckAt = null)

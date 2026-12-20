@@ -9,11 +9,22 @@ internal sealed class RaceMountainLaunch
 {
     private long firstSeen, lastSeen, lastFrame, pickupAt;
     internal bool Active { get; private set; }
+    private int pickupX;
+    private bool dropped;
+    internal bool WantsDrop { get; private set; }
+
+    internal void DropSubmitted()
+    {
+        WantsDrop = false;
+        dropped = true;
+    }
     internal static bool Opening(int progress) => progress is >= 283 and <= 286;
 
     internal bool Read(Mat rgba, int progress, long at, bool visible)
     {
+        WantsDrop = false;
         if (at <= lastFrame) return Active;
+        long elapsed = at - lastFrame;
         lastFrame = at;
         bool opening = Opening(progress);
         if (!visible || !Valid(rgba) || !opening && (progress is < 735 or > 741 ||
@@ -35,8 +46,18 @@ internal sealed class RaceMountainLaunch
             if (following && (!Active || at - pickupAt >= Qpc.Milliseconds(480)) ||
                 RaceBoard.OpeningPickup(rgba, following) is not { } board)
                 return Active = false;
-            if (following) return Active = !RaceBoard.IsRiding(rgba, progress);
+            if (following)
+            {
+                if (RaceBoard.IsRiding(rgba, progress)) return Active = false;
+                // Require motion across two fresh observations. The remaining
+                // time to the board can be shorter than a full skating cycle.
+                WantsDrop = !dropped && elapsed <= Qpc.Milliseconds(200) &&
+                    board.X + 8 <= pickupX && RaceBoard.AboveOpeningBoard(rows, board);
+                pickupX = board.X;
+                return Active = true;
+            }
             if (!TwoSteps(rows, board)) return Active = false;
+            pickupX = board.X;
             pickupAt = at;
             return Active = true;
         }
@@ -52,7 +73,8 @@ internal sealed class RaceMountainLaunch
     internal void Reset()
     {
         firstSeen = lastSeen = lastFrame = pickupAt = 0;
-        Active = false;
+        pickupX = 0;
+        dropped = WantsDrop = Active = false;
     }
 
     // The arrow stands on the upper blue slab. The previous step is 160 px

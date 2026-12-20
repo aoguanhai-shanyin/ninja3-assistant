@@ -15,6 +15,7 @@ internal interface IPetActivity : IActivityStatus
 }
 internal interface IWeekendRotation : IActivity, IActivityCheckpoint
 {
+    bool MayQueueMultiplayer => true;
     DateTimeOffset? RecheckAt { get; }
     void Save();
 }

@@ -81,6 +81,68 @@ public sealed class RaceMountainPickupTests
         Assert.False(route.Read(frame, 285, At(45), true));
     }
 
+    [Theory]
+    [InlineData(584, 404, 215)]
+    [InlineData(596, 328, 181)]
+    [InlineData(612, 296, 190)]
+    [InlineData(724, 340, 226)]
+    public void AnApproachingBoardBelowTheRunnerGetsOneShortDrop(int x, int y, int runner)
+    {
+        using var first = Pickup(820, 256, 164);
+        using var near = Pickup(x, y, runner);
+        var route = new RaceMountainLaunch();
+        Assert.True(route.Read(first, 284, At(0), true));
+        Assert.False(route.WantsDrop);
+        Assert.True(route.Read(near, 285, At(172), true));
+        Assert.True(route.WantsDrop);
+        route.DropSubmitted();
+        Assert.False(route.WantsDrop);
+        using var later = Pickup(x - 40, y + 16, runner);
+        Assert.True(route.Read(later, 285, At(206), true));
+        Assert.False(route.WantsDrop);
+        route.Reset();
+        Assert.False(route.WantsDrop);
+        Assert.True(route.Read(first, 284, At(220), true));
+        Assert.True(route.Read(near, 285, At(412), true));
+        Assert.True(route.WantsDrop);
+    }
+
+    [Theory]
+    [InlineData(680, 280, 210)] // Already descending onto the board.
+    [InlineData(680, 340, 262)] // A normal low arc.
+    [InlineData(792, 344, 204)] // Still ahead.
+    [InlineData(508, 376, 170)] // Already passing the runner.
+    [InlineData(588, 392, 418)] // Runner on the lower step.
+    public void LowLateAndDistantPickupsKeepTheirNaturalArc(int x, int y, int runner)
+    {
+        using var first = Pickup(820, 256, 164);
+        using var next = Pickup(x, y, runner);
+        var route = new RaceMountainLaunch();
+        Assert.True(route.Read(first, 284, At(0), true));
+        route.Read(next, 285, At(162), true);
+        Assert.False(route.WantsDrop);
+    }
+
+    [Fact]
+    public void AStaleOrStationaryBoardCannotOrderADrop()
+    {
+        using var first = Pickup(676, 340, 166);
+        using var next = Pickup(592, 384, 166);
+        var route = new RaceMountainLaunch();
+        Assert.True(route.Read(first, 284, At(0), true));
+        Assert.False(route.WantsDrop);
+        Assert.True(route.Read(first, 284, At(50), true));
+        Assert.False(route.WantsDrop);
+        Assert.True(route.Read(next, 285, At(100), true));
+        Assert.True(route.WantsDrop);
+        route.Read(next, 285, At(110), false);
+        Assert.False(route.WantsDrop);
+        route.Reset();
+        route.Read(first, 284, At(120), true);
+        route.Read(next, 285, At(470), true);
+        Assert.False(route.WantsDrop);
+    }
+
     private static Mat Pickup(int x, int y, int runner = 166)
     {
         var image = new Mat(720, 1280, MatType.CV_8UC4, Sky);

@@ -67,6 +67,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         public Func<bool>? Eligible { get; } = eligible;
         public bool CheckDailyBeforeOpening { get; } = checkDailyBeforeOpening;
         public bool Periodic { get; init; }
+        public bool Multiplayer { get; init; }
         public bool AfterOtherTasks { get; } = afterOtherTasks;
         public bool HighPriority { get; } = highPriority;
         public bool Background { get; } = background || idleObserver;
@@ -158,19 +159,21 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
     public void Add(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
         DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false, bool highPriority = false,
-        int squad = 0, bool background = false, bool idleObserver = false, bool periodic = false) =>
+        int squad = 0, bool background = false, bool idleObserver = false, bool periodic = false,
+        bool multiplayer = false) =>
         entries.Add(new(label, start, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver)
-            { Done = recheckAt is not null, Periodic = periodic });
+            { Done = recheckAt is not null, Periodic = periodic, Multiplayer = multiplayer });
 
     public void AddLongRunning(string label, Func<Entry?> start, bool extras = false, Func<bool>? eligible = null,
         DateTimeOffset? recheckAt = null, bool checkDailyBeforeOpening = false, bool afterOtherTasks = false,
-        bool highPriority = false, int squad = 0, bool background = false, bool idleObserver = false, bool periodic = false)
+        bool highPriority = false, int squad = 0, bool background = false, bool idleObserver = false, bool periodic = false,
+        bool multiplayer = false)
     {
         Add(label, () =>
         {
             Entry? entry = start();
             return entry is null ? null : ValidateLongActivity(entry);
-        }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver, periodic);
+        }, extras, eligible, recheckAt, checkDailyBeforeOpening, afterOtherTasks, highPriority, squad, background, idleObserver, periodic, multiplayer);
     }
 
     internal void AddPeriodic(DailyProgress progress, PeriodicCheck check, Func<Entry> start)
@@ -314,9 +317,10 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     // Opening a weekend window changes eligibility without necessarily setting a deadline.
                     // Ask the running preparation to finish its round, then apply the same rule when resuming.
                     bool weekendOpening = YieldsToWeekend(current!);
+                    bool beforeWar = HoldsForWar(current!);
                     bool interrupt = (acceptsHandoff || canInterrupt || checkpointState?.CanYield == true) &&
                         (acceptsHandoff || current!.RecheckAt is null || current.RecheckAt > wall) &&
-                        (weekendOpening || entries.Any(item => item != current &&
+                        (weekendOpening || beforeWar || entries.Any(item => item != current &&
                             (Due(item) || checkTimers && item.NeedsFirstTimerCheck || item.HighPriority && !current!.HighPriority ||
                              current is { Background: true, AfterOtherTasks: true } && !item.Background && !item.IdleObserver) && Ready(item)));
                     if (acceptsHandoff)
@@ -324,6 +328,8 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                         deferred!.RequestHandoff(interrupt || day != today && entries.Contains(current!));
                         if (weekendOpening && !current!.Interrupted)
                             status("周末活动已到开放时间，已通知深渊备战在局间交接。");
+                        if (beforeWar && !current!.Interrupted)
+                            status("家族战即将开放，多人竞速在本局结束后暂停匹配。");
                         if (interrupt) current!.Interrupted = true;
                     }
                     if (interrupt && canInterrupt && !acceptsHandoff)
@@ -471,7 +477,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             day = today;
         }
         if (HandleInvitation()) return;
-        if (equipping is { } selected && !Eligible(selected))
+        if (equipping is { } selected && (!Eligible(selected) || HoldsForWar(selected)))
         {
             StopEquipping();
             return;
@@ -595,7 +601,14 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
         bool YieldsToWeekend(Work item) => item.IsPreparation &&
             entries.Any(other => other.IsWeekend && other.IdleRecruitAt is null && Eligible(other, allowEarlyCheck: false));
-        bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) && !YieldsToWeekend(item) &&
+        // A multiplayer race plus the return home can take five minutes. Reserve
+        // the queue only. The war keeps its actual opening time and other timers
+        // remain eligible. Preparation must still yield to the parked weekend.
+        bool HoldsForWar(Work item) => item.Multiplayer &&
+            (item == current ? active : item.Parked)?.Policy is not IWeekendRotation { MayQueueMultiplayer: false } &&
+            entries.Any(war => war.Label == "家族战" && war.Done && war.DeferredDay != day &&
+                war.RecheckAt is { } opening && opening > wall && opening - wall <= TimeSpan.FromMinutes(6));
+        bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) && !YieldsToWeekend(item) && !HoldsForWar(item) &&
             // Unlimited rotations still wait for ordinary daily work. Waiting for preparation
             // as well would make the two activities block one another.
             (!item.AfterOtherTasks || !entries.Any(other => other != item && !(item.IsWeekend && other.IsPreparation) &&

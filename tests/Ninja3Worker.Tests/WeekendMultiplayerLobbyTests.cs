@@ -49,6 +49,42 @@ public sealed class WeekendMultiplayerLobbyTests
 
     private const string Shots = "tests/fixtures/evidence/2026-12-19/weekend-185";
 
+    [LocalReplay("race-lobby-plain.png", "race-running.png")]
+    public async Task RequestedHandoffPreventsRequeueOnTheFrameThatSettlesFromLobby()
+    {
+        await using var ocr = new OcrQueue(Assets);
+        using var model = await WeekendModel.Open(Path.Combine(Assets, "weekend-matcher"), offlineCpu: true);
+        var progress = new WeekendMatchProgress();
+        using var race = new WeekendRace(Assets, ocr, model, "multiplayer", "unlimited", progress,
+            clock: () => new DateTimeOffset(2026, 12, 20, 19, 55, 0, TimeSpan.FromHours(8)), report: _ => { });
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long seq = 0;
+        await Feed("race-running.png");
+        await Feed("race-lobby-plain.png");
+        await Task.Delay(3050);
+        await Feed("race-lobby-plain.png");
+        Assert.Equal(1, progress.Completed);
+        Assert.DoesNotContain(new ScreenPoint(990, 675), device.Presses);
+        Assert.Contains(new ScreenPoint(65, 45), device.Presses);
+        Assert.False(race.Completion.IsCompleted);
+
+        async Task Feed(string name)
+        {
+            using var image = Cv2.ImRead(Path.Combine(Root!, Shots, name));
+            var pixels = SimulationReplay.ToCapture(image);
+            for (int i = 0; i < 5; ++i)
+            {
+                Assert.True(touch.TryStamp(++seq, out var stamp));
+                race.Recognize(stamp, pixels);
+                if (race.AcceptsHandoffRequest) race.RequestHandoff(true);
+                race.Decide(stamp, touch);
+                await Task.Delay(75);
+            }
+        }
+    }
+
     [LocalReplay]
     public async Task FirstVisitAndEmptyTaskSlotUseTheirOwnButtons()
     {

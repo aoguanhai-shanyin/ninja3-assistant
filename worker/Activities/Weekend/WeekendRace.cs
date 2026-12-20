@@ -152,9 +152,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private bool MultiplayerLobby => activity == "multiplayer" && screen.CurrentLayout && screen.HasMatchButton;
     public bool CanYield => !leaving && !armed && screen.Phase == WeekendPhase.Lobby &&
         (checkedTasks || MultiplayerLobby);
-    public bool AcceptsHandoffRequest => CanYield;
+    // A sustained lobby can settle and requeue in one decision. Only veto
+    // a fresh queue or a confirmed failed retry, never a live match.
+    private FrameStamp? yieldBeforeQueue;
+    public bool AcceptsHandoffRequest => CanYield ||
+        !leaving && armed && screen.Phase == WeekendPhase.Lobby && MultiplayerLobby;
     public void RequestHandoff(bool requested)
     {
+        yieldBeforeQueue = requested ? screen.Frame : null;
         if (requested && CanYield) ReturnToHome();
     }
     public bool Parked { get; private set; }
@@ -702,6 +707,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
 
         void StartMatch()
         {
+            if (yieldBeforeQueue == frame)
+            {
+                armed = false;
+                queueRetries = 0;
+                queueRequestedAt = admissionSeenAt = loadSeenAt = 0;
+                ReturnToHome();
+                return;
+            }
             if (!Tap(screen.CurrentLayout ? new(990, 675) : new(1140, 677), 1400))
                 return;
             // An expired recognition frame must not consume a retry or disarm
@@ -794,8 +807,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             bool wasAtLaunch = mountainLaunch.Active || previousLaunch == BambooLaunch.Coast;
             if (mountainLaunch.Read(rgba, x, frame.CapturedAt, visible) || launch == BambooLaunch.Coast)
             {
-                // The down arrow confirms takeoff. Preserve the current arc,
-                // without a second gap jump, a skating jump or a dive.
+                // The down arrow confirms takeoff. Stop the skating cycle;
+                // only the first mountain board can request a short drop.
                 if (!wasAtLaunch)
                 {
                     combat.Movement.Stop(frame, touch);
@@ -808,6 +821,12 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                         : RaceMountainLaunch.Opening(x)
                         ? $"{label}：山道上层滑板，暂缓补跳和下滑。"
                         : $"{label}：山道上层斜弹簧，保持当前起跳轨迹。");
+                }
+                if (mountainLaunch.WantsDrop && Qpc.Now - frame.CapturedAt <= Qpc.Milliseconds(60) &&
+                    screen.Tap(new(190, 630), touch, finger: 3, holdMs: 55))
+                {
+                    mountainLaunch.DropSubmitted();
+                    status($"{label}：山道首板接近，已提交一次短按下落。");
                 }
                 UseSkills();
                 return true;

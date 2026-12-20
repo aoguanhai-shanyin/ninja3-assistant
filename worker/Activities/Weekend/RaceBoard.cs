@@ -160,13 +160,40 @@ internal sealed class RaceBoard
             for (int col = x - 48; col <= x + 48; col += step)
             {
                 var p = row[col];
-                if (p.Item0 is < 83 or > 223 || p.Item2 < 45 ||
-                    Math.Abs(p.Item0 - p.Item1) > 40 || Math.Abs(p.Item1 - p.Item2) > 44) continue;
+                if (!RiderPixel(p)) continue;
                 if (p.Item0 < 152) shaded++;
                 else light++;
             }
         }
         return shaded >= 55 && light >= 30 && shaded + light >= 110;
+    }
+
+    private static bool RiderPixel(Vec4b p) =>
+        p.Item0 is >= 83 and <= 223 && p.Item2 >= 45 &&
+        Math.Abs(p.Item0 - p.Item1) <= 40 && Math.Abs(p.Item1 - p.Item2) <= 44;
+
+    // In the opening jump a low arc already intersects the board. Only a
+    // high runner still approaching the centre needs a downward input.
+    internal static bool AboveOpeningBoard(MatRowAccessor<Vec4b> rows, ScreenPoint board)
+    {
+        if (board.X is < 540 or > 740 || board.Y is < 288 or > 464) return false;
+        int shaded = 0, light = 0, sumX = 0, sumY = 0;
+        for (int y = 92; y <= 318; y += 2)
+        {
+            var row = rows[y];
+            for (int x = 462; x <= 548; x += 2)
+            {
+                var p = row[x];
+                if (!RiderPixel(p)) continue;
+                if (p.Item0 < 152) shaded++;
+                else light++;
+                sumX += x;
+                sumY += y;
+            }
+        }
+        int size = shaded + light;
+        return shaded >= 55 && light >= 30 && size >= 110 &&
+            sumX <= (board.X - 40) * size && sumY <= (board.Y - 72) * size;
     }
 
     private static bool HasArrow(MatRowAccessor<Vec4b> rows, int x, int y, int required)

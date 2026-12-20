@@ -102,6 +102,27 @@ public sealed class RaceSeaOpeningTests
     }
 
     [Fact]
+    public void APassingDiverMustNotBrieflyRearmTheLowerRoute()
+    {
+        using var frame = Read("short");
+        using var mixed = Read("mixed");
+        using var fish = mixed.SubMat(new Rect(612, 354, 66, 60));
+        Assert.True(RaceSeaLane.HasLowerLane(frame, 304));
+        // The same diver drifts from x360 to x342 in front of the wake.
+        foreach (int eye in new[] { 360, 342 })
+        {
+            using var current = frame.Clone();
+            using var target = current.SubMat(new Rect(eye - 24, 372, 66, 60));
+            fish.CopyTo(target);
+            Assert.False(RaceSeaLane.HasLowerLane(current, 304));
+            Assert.False(RaceSeaLane.HasLowerLane(current, 304, following: true));
+        }
+        // Red equipment without the grey body cannot veto a safe route.
+        Cv2.Rectangle(frame, new Rect(342, 378, 12, 12), new Scalar(205, 10, 10, 255), -1);
+        Assert.True(RaceSeaLane.HasLowerLane(frame, 304, following: true));
+    }
+
+    [Fact]
     public void ACloserDiverCancelsTheHighFishHint()
     {
         using var frame = Read("short");

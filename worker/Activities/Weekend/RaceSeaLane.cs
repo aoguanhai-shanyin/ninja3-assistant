@@ -59,7 +59,10 @@ internal static class RaceSeaLane
             var row = rows[y];
             // A low fish can overlap the runner before its eye crosses x450.
             // When following under leaves, one high eye can be nearer too.
-            for (int x = y < 324 && !occluded ? 450 : 360; x <= 1038; x += 6)
+            // At the opening the diver can drift just behind the wake
+            // before the next low fish arrives. Only extend the veto.
+            int first = y >= 324 && opening ? 342 : y < 324 && !occluded ? 450 : 360;
+            for (int x = first; x <= 1038; x += 6)
             {
                 if (!Puffer(rows, row[x], x, y)) continue;
                 if (y >= 324) return false;
