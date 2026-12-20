@@ -11,6 +11,38 @@ public sealed class RaceBambooLaneTests
     private static Mat Read(string name) =>
         TestFrames.Read("RaceTerrain", $"bamboo-lane-{name}", new Rect(135, 71, 1030, 646));
 
+    // Progress comes from the blue pointer in the source image. Each crop keeps
+    // the same sampled pixels of the map and downhill surface, without players' names.
+    private static Mat Opening(string name) =>
+        TestFrames.Read("RaceTerrain", $"bamboo-start-{name}",
+            new Rect(135, 124, 955, 301), new Rect(704, 512, 136, 172));
+
+    [Theory]
+    [InlineData("before", 291)] // 152, before the first row enters
+    [InlineData("raised", 292)] // 185, camera shifts up during the approach
+    [InlineData("first", 295)]  // 185, first row
+    [InlineData("second", 305)] // 152, descending second row
+    public void OpeningSlopeSelectsJumpOnlyForBothBombRows(string name, int progress)
+    {
+        using var frame = Opening(name);
+        Assert.True(RaceBambooLane.HasOpeningSlope(frame, progress));
+        Assert.False(RaceBambooLane.HasOpeningSlope(frame, 0));
+        Assert.False(RaceBambooLane.HasOpeningSlope(frame, 290));
+        Assert.False(RaceBambooLane.HasOpeningSlope(frame, 306));
+        Assert.False(RaceBambooLane.HasOpeningSlope(frame, 425));
+    }
+
+    [Fact]
+    public void TheFirstPlatformOrAnotherMapCannotInhibitSliding()
+    {
+        using var platform = Opening("platform");
+        Assert.False(RaceBambooLane.HasOpeningSlope(platform, 295));
+        using var frame = Opening("first");
+        using var backdrop = frame.SubMat(new Rect(135, 124, 955, 301));
+        backdrop.SetTo(new Scalar(40, 108, 170, 255));
+        Assert.False(RaceBambooLane.HasOpeningSlope(frame, 295));
+    }
+
     [Fact]
     public void ARunnerCanCoverTheRopeButNotABreakAhead()
     {

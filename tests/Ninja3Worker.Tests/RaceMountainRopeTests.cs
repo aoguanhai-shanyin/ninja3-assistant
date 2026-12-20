@@ -33,6 +33,23 @@ public sealed class RaceMountainRopeTests
         using var frame = Read(name);
         Assert.False(RaceMountainRope.HasLowerLane(frame, progress));
         Assert.False(RaceMountainRope.HasLowerLane(frame, 550));
+        Assert.False(RaceMountainRope.HasLowerLane(frame, 550, following: true));
+    }
+
+    [Theory]
+    [InlineData("behind", 542)]
+    [InlineData("runner", 544)]
+    [InlineData("edge", 545)]
+    [InlineData("boots", 549)]
+    public void AConfirmedRopeStaysLowAsTheRunnerMovesAcrossIt(string name, int progress)
+    {
+        using var frame = Read(name);
+        Assert.False(RaceMountainRope.HasLowerLane(frame, progress));
+        Assert.True(RaceMountainRope.HasLowerLane(frame, progress, following: true));
+        // Even a brief interruption ahead must return control to gap avoidance.
+        using var gap = frame.SubMat(new Rect(608, 388, 40, 206));
+        gap.SetTo(new Scalar(42, 152, 210, 255));
+        Assert.False(RaceMountainRope.HasLowerLane(frame, progress, following: true));
     }
 
     [Fact]
@@ -65,5 +82,6 @@ public sealed class RaceMountainRopeTests
         using var frame = Read("cutoff"); // 152 12:23:04.715, x565
         Assert.True(RaceMountainRope.HasLowerLane(frame, 564));
         Assert.False(RaceMountainRope.HasLowerLane(frame, progress));
+        Assert.False(RaceMountainRope.HasLowerLane(frame, progress, following: true));
     }
 }

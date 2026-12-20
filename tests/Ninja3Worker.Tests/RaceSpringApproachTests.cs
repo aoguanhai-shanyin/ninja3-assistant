@@ -5,6 +5,26 @@ namespace Ninja3Worker;
 
 public sealed class RaceSpringApproachTests
 {
+    [Theory]
+    [InlineData("coins", 422, true)]
+    [InlineData("air", 425, true)]
+    [InlineData("clear", 426, true)]
+    [InlineData("mountain", 425, false)]
+    [InlineData("bamboo", 425, false)]
+    [InlineData("sea", 425, false)]
+    public void OnlyTheApproachToTheSecondCaveStepNeedsAJump(string name, int progress, bool expected)
+    {
+        // Restore only the background samples used by CaveShare.
+        using var frame = TestFrames.Read("RaceTerrain", "step-" + name, new Rect(0, 0, 80, 26));
+        var rows = frame.AsRows<Vec4b>();
+        for (int y = 0; y < 26; y++)
+            for (int x = 0; x < 80; x++)
+                rows[124 + 12 * y][135 + 12 * x] = rows[y][x];
+        Assert.Equal(expected, RaceSprings.BeforeCaveStep(frame, progress));
+        Assert.False(RaceSprings.BeforeCaveStep(frame, 421));
+        Assert.False(RaceSprings.BeforeCaveStep(frame, 428));
+    }
+
     [Fact]
     public void LightningHidesTheCaveButDoesNotMoveTheCrestEarlier()
     {

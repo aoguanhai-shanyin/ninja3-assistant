@@ -16,7 +16,9 @@ internal static class RaceSprings
         var rows = rgba.AsRows<Vec4b>();
         var bar = rows[39];
         int run = 0;
-        for (int x = 238; x < 756; x++)
+        // A complete portrait and the first non-blue pixel are needed even
+        // when the runner is next to the flag at x914.
+        for (int x = 238; x < 950; x++)
         {
             if (Blue(bar[x]))
             {
@@ -46,6 +48,12 @@ internal static class RaceSprings
 
     internal static double BambooShare(Mat rgba) => WeekendVision.Share(rgba, Background, static p =>
         p.Item1 > 95 && p.Item1 > p.Item0 + 18 && p.Item1 > p.Item2 + 20, 12);
+
+    // The second cave launcher sits above a step. Sliding down on its approach
+    // can drive the runner into the vertical face. Once on top, Section takes
+    // precedence so the runner walks onto the pad without another jump.
+    internal static bool BeforeCaveStep(Mat rgba, int x) =>
+        x is >= 422 and <= 427 && CaveShare(rgba) >= .5;
 
     internal static SpringSection Section(Mat rgba, int x, SpringSection current, bool confirmed = false)
     {

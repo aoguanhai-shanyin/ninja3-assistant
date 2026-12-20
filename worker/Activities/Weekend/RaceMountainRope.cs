@@ -5,7 +5,7 @@ namespace Ninja3Worker;
 
 internal static class RaceMountainRope
 {
-    internal static bool HasLowerLane(Mat rgba, int progress)
+    internal static bool HasLowerLane(Mat rgba, int progress, bool following = false)
     {
         // Flying birds cross above the long mountain rope. At x565 the board
         // can already appear, even if the end of the rope is still in view.
@@ -18,7 +18,11 @@ internal static class RaceMountainRope
         // Camera height follows the runner. A short floating ledge, a thick
         // platform and a gap must all leave crossing decisions to the normal path.
         var rows = rgba.AsRows<Vec4b>();
-        for (int y = 412; y <= 568; y += 4)
+        // At the hanging height the runner hides up to 88 pixels near x360.
+        // Only tolerate that occlusion on an already confirmed rope. Keep the
+        // original gap limit for every sample ahead of the runner.
+        int stride = following ? 1 : 4;
+        for (int y = 412; y <= 568; y += stride)
         {
             var rope = rows[y];
             var above = rows[y - 24];
@@ -32,8 +36,8 @@ internal static class RaceMountainRope
                     dark++;
                     if (Sky(above[x]) && Sky(below[x])) clear++;
                 }
-                else if (++missing >= 4) break;
-                if (x == 1096 && dark >= 88 && clear >= 76) return true;
+                else if (++missing >= 4 && (!following || x >= 464 || missing >= 13)) break;
+                if (x == 1096 && dark >= (following ? 84 : 88) && clear >= 76) return true;
             }
         }
         return false;

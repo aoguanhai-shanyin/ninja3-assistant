@@ -4,6 +4,18 @@ namespace Ninja3Worker;
 
 internal static class RaceBambooLane
 {
+    // Both rows in the opening descent move vertically. The first bombs can
+    // already be at the runner on their first visible frame. Use the live bar
+    // and the green slope over its dark base to inhibit diving before contact.
+    internal static bool HasOpeningSlope(Mat rgba, int progress) =>
+        progress is >= 291 and <= 305 && rgba.Width == FrameLoop.Width &&
+        rgba.Height == FrameLoop.Height && rgba.Type() == MatType.CV_8UC4 &&
+        RaceSprings.BambooShare(rgba) >= .70 &&
+        WeekendVision.Share(rgba, new Rect(704, 512, 136, 108), static p =>
+            p.Item1 > 88 && p.Item1 > p.Item0 + 55 && Math.Abs(p.Item1 - p.Item2) < 48, 8) >= .20 &&
+        WeekendVision.Share(rgba, new Rect(704, 620, 136, 64), static p =>
+            p.Item0 < 50 && p.Item1 < 90 && p.Item2 < 90 && p.Item2 > p.Item0 + 6, 8) >= .55;
+
     internal static bool HasLowerLane(Mat rgba, int progress, bool following = false)
     {
         // The same rope later carries spikes on its own surface. Never infer
@@ -85,12 +97,36 @@ internal static class RaceBambooLane
         return false;
     }
 
-    private static bool SpikePair(MatRowAccessor<Vec4b> rows, int footY, bool upper)
+    private static bool SpikePair(MatRowAccessor<Vec4b> rows, int footY, bool upper) =>
+        upper
+            ? RaceSpikeRows.HasPair(rows, footY, gapOffset: 59, end: 1064, minPitch: 146, maxPitch: 199)
+            : RaceSpikeRows.HasPair(rows, footY, gapOffset: 40, end: 1248, minPitch: 207, maxPitch: 257);
+}
+
+internal static class RaceSpikeRows
+{
+    internal static bool HasMountainSpikes(Mat rgba, int progress)
     {
-        // A bamboo trunk continues below the deck. Each group has its own pitch.
+        // Three rows on the opening slope. Each row has three tall spikes
+        // about 150 px apart. The next ledge can appear as early as x342.
+        if (progress is < 325 or > 343 || rgba.Width != FrameLoop.Width ||
+            rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4) return false;
+
+        if (WeekendVision.Share(rgba, new Rect(135, 124, 955, 301), static p =>
+            p.Item2 > 108 && p.Item2 > p.Item1 + 19 && p.Item1 > p.Item0 + 24, 12) < .68) return false;
+
+        var rows = rgba.AsRows<Vec4b>();
+        for (int footY = 500; footY <= 548; footY += 16)
+            if (HasPair(rows, footY, gapOffset: 59, end: 1248, minPitch: 142, maxPitch: 157)) return true;
+        return false;
+    }
+
+    internal static bool HasPair(MatRowAccessor<Vec4b> rows, int footY, int gapOffset, int end,
+        int minPitch, int maxPitch)
+    {
+        // Each tip needs a dark vertical core and a clear sample below the base.
         var foot = rows[footY];
-        var gap = rows[footY + (upper ? 59 : 40)];
-        int end = upper ? 1064 : 1248;
+        var gap = rows[footY + gapOffset];
         int width = 0, last = 0;
         for (int x = 272; x <= end; x++)
         {
@@ -109,7 +145,7 @@ internal static class RaceBambooLane
             {
                 int center = x - (width + 2) / 2;
                 int pitch = center - last;
-                if (center >= 470 && (upper ? pitch is >= 146 and <= 199 : pitch is >= 207 and <= 257))
+                if (center >= 470 && pitch >= minPitch && pitch <= maxPitch)
                     return true;
                 last = center;
             }

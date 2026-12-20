@@ -11,7 +11,11 @@ public sealed class RaceOpeningBoardTests
     [InlineData(367)]
     [InlineData(397)]
     [InlineData(725)]
-    public void TheLocalMarkerCoversBothOpeningBoardsAndLaterSprings(int progress)
+    [InlineData(735)]
+    [InlineData(758)]
+    [InlineData(843)]
+    [InlineData(914)]
+    public void TheLocalMarkerFollowsTheEntireCourse(int progress)
     {
         using var frame = new Mat(FrameLoop.Height, FrameLoop.Width, MatType.CV_8UC4, Scalar.Black);
         var blue = new Scalar(47, 82, 163, 255);

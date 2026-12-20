@@ -80,7 +80,8 @@ SOURCES = {
     "multiplayer": (
         "Activities/Weekend/WeekendRaceGuide.cs", "Activities/Weekend/RaceSprings.cs",
         "Activities/Weekend/RaceBlades.cs", "Activities/Weekend/RaceBoard.cs",
-        "Activities/Weekend/RaceSeaLane.cs", "Activities/Weekend/RaceBambooLane.cs",
+        "Activities/Weekend/RaceSeaLane.cs",
+        "Activities/Weekend/RaceSeaPierTraps.cs", "Activities/Weekend/RaceBambooLane.cs",
         "Activities/Weekend/RaceBambooDeck.cs", "Activities/Weekend/RaceMountainRope.cs",
         "Activities/Weekend/RaceSeaVolley.cs", "Activities/Weekend/RaceMountainHand.cs",
         "Activities/Weekend/RaceMountainGap.cs",
@@ -92,7 +93,8 @@ SOURCES = {
     "samescreen": (
         "Activities/Weekend/WeekendRaceGuide.cs", "Activities/Weekend/RaceSprings.cs",
         "Activities/Weekend/RaceBlades.cs", "Activities/Weekend/RaceBoard.cs",
-        "Activities/Weekend/RaceSeaLane.cs", "Activities/Weekend/RaceBambooLane.cs",
+        "Activities/Weekend/RaceSeaLane.cs",
+        "Activities/Weekend/RaceSeaPierTraps.cs", "Activities/Weekend/RaceBambooLane.cs",
         "Activities/Weekend/RaceBambooDeck.cs", "Activities/Weekend/RaceMountainRope.cs",
         "Activities/Weekend/RaceSeaVolley.cs", "Activities/Weekend/RaceMountainHand.cs",
         "Activities/Weekend/RaceMountainGap.cs",

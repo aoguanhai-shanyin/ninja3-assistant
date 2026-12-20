@@ -10,9 +10,9 @@ internal static class RaceSeaLane
         if (rgba.Width != FrameLoop.Width || rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4)
             return false;
 
-        // The first school precedes the pointer reader's range. Unknown progress
+        // The pointer can be covered by an effect. Unknown progress
         // still needs all the visual evidence, never just a blue background.
-        bool school = progress is >= 0 and <= 320 or >= 556 and <= 578 or >= 692 and <= 728;
+        bool school = progress is >= 0 and <= 320 or >= 556 and <= 578 or >= 683 and <= 728;
         bool pier = progress is 0 or >= 620 and <= 682;
         return school && OpenSurf(rgba, progress) || pier && UnderSpikes(rgba);
     }
@@ -37,7 +37,9 @@ internal static class RaceSeaLane
         for (int y = 132; y <= 492; y += 6)
         {
             var row = rows[y];
-            for (int x = 450; x <= 1038; x += 6)
+            // A low fish can overlap the runner before its eye crosses x450.
+            // Only count upper fish ahead. Ignore a diver already behind us.
+            for (int x = y < 324 ? 450 : 360; x <= 1038; x += 6)
             {
                 var eye = row[x];
                 if (eye.Item0 < 160 || eye.Item1 >= 70 || eye.Item2 >= 80 ||

@@ -714,7 +714,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             // A stale view must never extend a slide across a missing deck.
             string? lowRoute = !visible || section != SpringSection.None ? null :
                 RaceBambooLane.HasLowerLane(rgba, x, following: lowerLane) ? "竹林双层绳" :
-                RaceMountainRope.HasLowerLane(rgba, x) ? "山道长绳" :
+                RaceMountainRope.HasLowerLane(rgba, x, following: lowerLane) ? "山道长绳" :
+                RaceSeaPierTraps.HasLowerLane(rgba, x, following: lowerLane) ? "码头悬空炸符" :
                 RaceSeaLane.HasLowerLane(rgba, x) ? "海面下道" : null;
             if (lowRoute is not null)
             {
@@ -763,6 +764,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "海面横箭准星";
                 else if (board.Active(rgba, x, frame.CapturedAt))
                     reason = "骑乘滑板";
+                else if (RaceBambooLane.HasOpeningSlope(rgba, x))
+                    reason = "竹林起坡双排炸弹";
                 else if (RaceBambooDeck.HasUpperDeck(rgba, x))
                     reason = "竹林上层木台";
                 else if (RaceBambooLane.HasRopeSpikes(rgba, x))
@@ -775,7 +778,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "山道末段断崖";
                 else if (RaceSeaObstacles.HasRisingSpikes(rgba, x))
                     reason = "海面连续尖刺";
-                else if (RaceAvoidance.HasMountainNeedles(rgba, x))
+                else if (section == SpringSection.None && RaceSprings.BeforeCaveStep(rgba, x))
+                    reason = "洞窟弹簧前的高台";
+                else if (RaceSpikeRows.HasMountainSpikes(rgba, x) || RaceAvoidance.HasMountainNeedles(rgba, x))
                     reason = "山道连续尖刺";
             }
             if (reason is null && FollowSprings(section)) return true;
