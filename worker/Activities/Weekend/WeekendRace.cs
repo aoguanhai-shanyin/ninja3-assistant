@@ -4,6 +4,28 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
+internal enum RaceHallAction { Enter, Recheck, Swipe, Stop }
+
+internal sealed class RaceHallSearch
+{
+    private int swipes;
+    public bool HasVisited { get; private set; }
+
+    public void Arrived(WeekendPhase phase)
+    {
+        // An entrance was found even when the match button has not returned.
+        if (phase is not (WeekendPhase.Lobby or WeekendPhase.Ranking)) return;
+        HasVisited = true;
+        swipes = 0;
+    }
+
+    public void Swiped() => swipes++;
+
+    public RaceHallAction Choose(bool cardVisible, bool titleConfirmed) =>
+        cardVisible ? titleConfirmed ? RaceHallAction.Enter : RaceHallAction.Recheck :
+        swipes < 3 ? RaceHallAction.Swipe : RaceHallAction.Stop;
+}
+
 internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel model, string activity, string mode,
     WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false,
     Func<DateTimeOffset>? clock = null, Action<string>? report = null)
@@ -79,7 +101,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private int reviewSettlements;
     private long lastKnown;
     private long waitingForStandingsAt;
-    private long nextLobbyBack;
+    private long nextLobbyBack, lobbyUnavailableSince;
     private long returnedToLobbyAt;
     private long airUntil;
     private bool ducking;
@@ -90,14 +112,16 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private long springSeenAt, jumpOnlyUntil;
     private readonly RaceBladeApproach blades = new();
     private readonly RacePierApproach pier = new();
+    private Func<bool>? checkPierLanding;
     private readonly RaceMountainLaunch mountainLaunch = new();
     private readonly RaceBambooKite bambooKite = new();
+    private readonly RaceBambooLaunch bambooLaunch = new();
     private long nextPitReportAt;
     private long nextWallReportAt;
     private long duplicateSince;
     private bool duplicateRaceFrame;
     private long lastSkills;
-    private int hallSwipes;
+    private readonly RaceHallSearch hallSearch = new();
     private bool checkedTasks, taskListSeen;
     private bool armed;
     private bool observedRace;
@@ -158,7 +182,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         }
         duplicateSince = 0;
         GameScreenReader.CopyUpright(pixels, rgba);
-        screen = vision.Read(frame, rgba, checkLanding: blades.Active || pier.Active || trialTripleSkate ||
+        screen = vision.Read(frame, rgba, checkLanding: blades.Active || trialTripleSkate ||
             activity == "samescreen" && crossingUntil != 0 ||
             activity == "multiplayer" && avoidance.CrossingSameGap);
         openingLabel = false;
@@ -217,6 +241,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             blades.Reset();
             pier.Reset();
             mountainLaunch.Reset();
+            bambooLaunch.Reset();
             bambooKite.Reset();
             Ninjutsu.Reset();
             combat.ResetWeapons(frame, touch);
@@ -269,8 +294,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             combat.ResetWeapons(frame, touch);
             lastSkills = 0;
             previous = screen.Phase;
+            hallSearch.Arrived(screen.Phase);
             if (screen.Phase == WeekendPhase.Lobby)
-                hallSwipes = 0;
+                lobbyUnavailableSince = 0;
             // A generation change cancels queued touch plans; clear their local deadlines too.
             combat.Movement.Stop(frame, touch);
             if (trialTripleSkate) triple.Reset(frame, touch);
@@ -279,6 +305,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             blades.Reset();
             pier.Reset();
             mountainLaunch.Reset();
+            bambooLaunch.Reset();
             bambooKite.Reset();
             board.Reset();
             seaBoard.Reset();
@@ -306,6 +333,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             lastKnown = now;
             if (!screen.ControlsVisible && !screen.Obscured)
             {
+                bambooLaunch.Reset();
                 if (lowerLane) combat.Movement.Stop(frame, touch);
                 lowerLane = false;
                 return;
@@ -464,8 +492,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 }
                 if (now - waitingForStandingsAt < Qpc.Milliseconds(240_000)) lastKnown = now;
             }
+            else if (lobbyUnavailableSince != 0 &&
+                now - lobbyUnavailableSince >= Qpc.Milliseconds(45000))
+            {
+                completion.TrySetException(new TimeoutException($"{label}：结算后大厅未恢复匹配。"));
+            }
             else if (now >= nextLobbyBack && Tap(new(50, 45), 1800))
             {
+                if (lobbyUnavailableSince == 0) lobbyUnavailableSince = now;
                 status($"{label}：大厅尚未恢复匹配，返回活动列表后重进。");
                 nextLobbyBack = now + Qpc.Milliseconds(5000);
             }
@@ -618,19 +652,32 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             else if (reader.IsHall() || screen.Phase == WeekendPhase.Hall)
             {
                 var title = OcrLabels.Find(result.Words, label, new(900, 100, 380, 130));
-                if (title.Length == 1 && Unchanged(title[0].Bounds) &&
-                    (screen.Scores.Has("entry") || screen.Scores.Has("entry-current")) && Tap(new(1130, 390)))
-                    return;
-                if (hallSwipes < 3 && touch.Swipe(frame, new(1150, 410), new(300, 410)))
+                bool hasCard = screen.Scores.Has(activity == "multiplayer" ? "entry-current" : "entry");
+                bool confirmed = hasCard && title.Length == 1 && Unchanged(title[0].Bounds);
+                switch (hallSearch.Choose(hasCard, confirmed))
                 {
-                    hallSwipes++;
-                    nextTap = now + Qpc.Milliseconds(850);
-                    return;
-                }
-                if (hallSwipes >= 3)
-                {
-                    completion.TrySetException(new ActivityDeferredTodayException($"集会所三次查找后未确认{label}入口，今日暂缓。"));
-                    return;
+                    case RaceHallAction.Enter:
+                        if (Tap(new(1130, 390)) && activity == "multiplayer" && nextLobbyBack != 0)
+                            nextLobbyBack = now + Qpc.Milliseconds(5000);
+                        return;
+                    case RaceHallAction.Swipe:
+                        if (touch.Swipe(frame, new(1150, 410), new(300, 410)))
+                        {
+                            hallSearch.Swiped();
+                            nextTap = now + Qpc.Milliseconds(850);
+                        }
+                        return;
+                    case RaceHallAction.Stop:
+                        // A confirmed race cannot disappear for the day because
+                        // a later search ran out of swipes. Let the scheduler retry.
+                        completion.TrySetException(hallSearch.HasVisited
+                            ? new TimeoutException($"返回集会所后未重新确认{label}入口。")
+                            : new ActivityDeferredTodayException($"集会所三次查找后未确认{label}入口，今日暂缓。"));
+                        return;
+                    case RaceHallAction.Recheck:
+                        // The title result may belong to a moving card. Submit
+                        // the current frame below before considering another swipe.
+                        break;
                 }
             }
         }
@@ -713,7 +760,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 status($"{label}：竹林风筝前的鱼列，短暂保留技能。");
             }
             SeaBoard surf = canSelect ? seaBoard.Read(rgba, x, frame.CapturedAt) : SeaBoard.None;
-            string? lowRoute = !canSelect ? null :
+            var previousLaunch = bambooLaunch.Current;
+            var launch = bambooLaunch.Read(rgba, x, frame.CapturedAt, canSelect);
+            string? lowRoute = !canSelect || launch == BambooLaunch.Coast ? null :
                 surf == SeaBoard.Pickup ? "海面接冲浪板" :
                 RaceBambooLane.HasLowerLane(rgba, x, following: lowerLane) ? "竹林双层绳" :
                 RaceMountainRope.HasLowerLane(rgba, x, following: lowerLane) ? "山道长绳" :
@@ -739,8 +788,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 lowerLane = false;
                 combat.Movement.Stop(frame, touch);
             }
-            bool wasAtLaunch = mountainLaunch.Active;
-            if (mountainLaunch.Read(rgba, x, frame.CapturedAt, visible))
+            bool wasAtLaunch = mountainLaunch.Active || previousLaunch == BambooLaunch.Coast;
+            if (mountainLaunch.Read(rgba, x, frame.CapturedAt, visible) || launch == BambooLaunch.Coast)
             {
                 // The down arrow confirms takeoff. Preserve the current arc,
                 // without a second gap jump, a skating jump or a dive.
@@ -751,7 +800,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     if (ducking && now < airUntil) touch.Revoke(frame, 3);
                     crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
                     avoidance.ForgetTerrainContinuity();
-                    status($"{label}：山道上层斜弹簧，保持当前起跳轨迹。");
+                    status(launch == BambooLaunch.Coast
+                        ? $"{label}：竹林上层弹簧，保持当前起跳轨迹。"
+                        : $"{label}：山道上层斜弹簧，保持当前起跳轨迹。");
                 }
                 UseSkills();
                 return true;
@@ -776,7 +827,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 return true;
             }
             bool wasAtPier = pier.Active;
-            if (pier.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
+            if (pier.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible,
+                    checkPierLanding ??= vision.HasGroundSlide))
             {
                 if (!wasAtPier)
                 {
@@ -801,6 +853,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "骑乘冲浪板";
                 else if (board.Active(rgba, x, frame.CapturedAt))
                     reason = "骑乘滑板";
+                else if (launch == BambooLaunch.Climb)
+                    reason = "竹林首块浮台";
                 else if (RaceBambooLane.HasOpeningSlope(rgba, x))
                     reason = "竹林起坡双排炸弹";
                 else if (RaceBambooDeck.HasUpperDeck(rgba, x))
@@ -815,6 +869,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "山道末段断崖";
                 else if (section == SpringSection.None && RaceSeaLane.HasDivingSchool(rgba, x))
                     reason = "海面下潜河豚";
+                else if (RaceSeaObstacles.HasPierLaunch(rgba, x))
+                    reason = "码头上层斜圈";
                 else if (RaceSeaObstacles.HasRisingSpikes(rgba, x))
                     reason = "海面连续尖刺";
                 else if (section == SpringSection.None && RaceSprings.BeforeCaveStep(rgba, x))
@@ -889,6 +945,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             blades.Reset();
             pier.Reset();
             mountainLaunch.Reset();
+            bambooLaunch.Reset();
         }
 
         void ReportWeapon(string message) => status($"{label}：{message}");

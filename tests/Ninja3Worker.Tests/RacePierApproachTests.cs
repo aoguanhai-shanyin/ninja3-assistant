@@ -164,6 +164,133 @@ public sealed class RacePierApproachTests
         Assert.False(course.WantsJump);
     }
 
+    [Fact]
+    public void TheLastBombPassesBeforeTheFirstTwoSpikesAreVisible()
+    {
+        // 152 at 13:03:41.716 / 43.216 / 43.715. Stop the skating cycle
+        // after the last bomb. The captured runner leaves the ground too early.
+        using var approach = Read("approach");
+        using var single = Read("single");
+        using var pair = Read("first-pair");
+        Assert.Equal(0, RaceSeaObstacles.PierEdge(approach, 452, true, out _));
+        Assert.Equal(0, RaceSeaObstacles.PierEdge(single, 454, true, out _));
+        Assert.Equal(505, RaceSeaObstacles.PierEdge(pair, 455, true, out bool jump));
+        Assert.False(jump);
+        var course = new RacePierApproach();
+        long start = Qpc.Now;
+        long At(int ms) => start + Qpc.Milliseconds(ms);
+        Assert.True(course.Read(approach, 452, start, true, false));
+        Assert.True(course.Active);
+        Assert.False(course.WantsJump);
+        Assert.True(course.Read(single, 454, At(1500), true, true));
+        Assert.False(course.WantsJump);
+        Assert.True(course.Read(pair, 455, At(1999), true, true));
+        Assert.False(course.WantsJump);
+
+        // Simulate waiting on the planks. The first post at x505 must
+        // remain intact, even though the original runner is airborne.
+        using var walk = Read("walk");
+        var feet = new Rect(279, 425, 196, 53);
+        using var source = walk.SubMat(feet);
+        using var target = pair.SubMat(feet);
+        source.CopyTo(target);
+        Assert.Equal(505, RaceSeaObstacles.PierEdge(pair, 455, true, out jump));
+        Assert.True(jump);
+        Assert.True(course.Read(pair, 455, At(2033), true, true));
+        Assert.True(course.WantsJump);
+        course.Submitted(455, At(2033));
+        Assert.True(course.Read(pair, 455, At(2070), true, true));
+        Assert.False(course.WantsJump);
+    }
+
+    [Fact]
+    public void TheShortWalkBeforeTheFirstRowCannotRestartOnARepeatedFrame()
+    {
+        using var entry = Read("entry-clear");
+        using var rope = Read("first-rope");
+        using var flash = Read("entry-flash");
+        var course = new RacePierApproach();
+        long start = Qpc.Now;
+        long At(int ms) => start + Qpc.Milliseconds(ms);
+        Assert.False(course.Read(entry, 451, start, true, true));
+        Assert.False(course.Read(entry, 455, At(5), true, true));
+        Assert.False(course.Read(entry, 453, At(10), false, true));
+        Assert.False(course.Read(rope, 453, At(20), true, true));
+        Assert.False(course.Read(flash, 454, At(25), true, true));
+        Assert.True(course.Read(entry, 453, At(30), true, true));
+        Assert.False(course.WantsJump);
+        Assert.True(course.Read(entry, 453, At(1700), true, true));
+        Assert.False(course.Read(entry, 453, At(2431), true, true));
+        Assert.False(course.Read(entry, 453, At(2450), true, true));
+        Assert.False(course.Read(entry, 453, At(150), true, true));
+        course.Reset();
+        Assert.True(course.Read(entry, 453, start, true, true));
+        Assert.False(course.Read(rope, 453, At(30), true, true));
+        Assert.False(course.Active);
+    }
+
+    [Theory]
+    [InlineData("after-ice", 463, 663)]     // 185 12:04:37.064
+    [InlineData("after-release", 490, 661)] // 152 12:41:40.216
+    [InlineData("after-slow", 473, 681)]    // 185 12:49:09.227
+    public void TheFirstClearFrameAfterTheSkillCanRequestALandingCheck(
+        string name, int progress, int edge)
+    {
+        using var frame = Read(name);
+        Assert.Equal(edge, RaceSeaObstacles.PierEdge(frame, progress, true, out bool viable));
+        Assert.True(viable);
+        var course = new RacePierApproach();
+        long start = Qpc.Now;
+        int reads = 0;
+        bool Check()
+        {
+            reads++;
+            return true;
+        }
+        Assert.True(course.Read(frame, progress, start, true, false, Check));
+        Assert.True(course.WantsJump);
+        Assert.Equal(1, reads);
+        course.Submitted(progress, start);
+        Assert.True(course.Read(frame, progress, start + Qpc.Milliseconds(80), true, false, Check));
+        Assert.False(course.WantsJump);
+        Assert.Equal(1, reads);
+
+        course.Reset();
+        Assert.True(course.Read(frame, progress, start, true, false, () => false));
+        Assert.False(course.WantsJump);
+        Assert.True(course.Read(frame, progress, start + Qpc.Milliseconds(45), true, true, Check));
+        Assert.True(course.WantsJump);
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public void TheSlideProbeRunsOnlyForAnOtherwiseActionableRow()
+    {
+        using var high = Read("high");
+        using var far = Read("far");
+        using var walk = Read("walk");
+        using var rope = Read("rope");
+        long start = Qpc.Now;
+        int reads = 0;
+        bool Check()
+        {
+            reads++;
+            return true;
+        }
+        var course = new RacePierApproach();
+        Assert.False(course.Read(walk, 471, start, false, false, Check));
+        Assert.False(course.Read(walk, 0, start + Qpc.Milliseconds(25), true, false, Check));
+        Assert.False(course.Read(rope, 459, start + Qpc.Milliseconds(50), true, false, Check));
+        Assert.True(course.Read(far, 468, start + Qpc.Milliseconds(75), true, false, Check));
+        Assert.True(course.Read(high, 468, start + Qpc.Milliseconds(100), true, false, Check));
+        Assert.False(course.WantsJump);
+        Assert.True(course.Read(walk, 471, start + Qpc.Milliseconds(90), true, false, Check));
+        Assert.Equal(0, reads);
+        Assert.True(course.Read(walk, 471, start + Qpc.Milliseconds(125), true, false, Check));
+        Assert.True(course.WantsJump);
+        Assert.Equal(1, reads);
+    }
+
     // Every sample in the shaft, water, support, runner and overhead grids is
     // packed at its original colour. No UI, account data or source frame is needed.
     private static Mat Read(string name)

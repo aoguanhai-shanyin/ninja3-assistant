@@ -36,7 +36,7 @@ internal static class RaceMountainRope
                     dark++;
                     if (Sky(above[x]) && Sky(below[x])) clear++;
                 }
-                else if (++missing >= 4 && (!following || x >= 464 || missing >= 13)) break;
+                else if (++missing >= 4 && (!following || x >= 488 || missing >= 13)) break;
                 if (x == 1096 && dark >= (following ? 84 : 88) && clear >= 76) return true;
             }
         }

@@ -23,6 +23,7 @@ public sealed class RaceMountainRopeTests
     }
 
     [Theory]
+    [InlineData("wide", 543)]
     [InlineData("approach", 539)]   // 152 12:22:50.716, still on thick ground
     [InlineData("hidden", 547)]     // 152 12:22:54.215, rope below the camera
     [InlineData("gap", 659)]        // 152 12:03:07.050, separated rock pillars
@@ -41,6 +42,8 @@ public sealed class RaceMountainRopeTests
     [InlineData("runner", 544)]
     [InlineData("edge", 545)]
     [InlineData("boots", 549)]
+    [InlineData("wing", 556)]
+    [InlineData("tail", 542)]
     public void AConfirmedRopeStaysLowAsTheRunnerMovesAcrossIt(string name, int progress)
     {
         using var frame = Read(name);
@@ -50,6 +53,18 @@ public sealed class RaceMountainRopeTests
         using var gap = frame.SubMat(new Rect(608, 388, 40, 206));
         gap.SetTo(new Scalar(42, 152, 210, 255));
         Assert.False(RaceMountainRope.HasLowerLane(frame, progress, following: true));
+    }
+
+    [Theory]
+    [InlineData(464)]
+    [InlineData(488)]
+    [InlineData(608)]
+    public void TheWingAllowanceCannotHideAGapAhead(int x)
+    {
+        using var frame = Read("before-hit");
+        using var gap = frame.SubMat(new Rect(x, 388, 32, 206));
+        gap.SetTo(new Scalar(42, 152, 210, 255));
+        Assert.False(RaceMountainRope.HasLowerLane(frame, 556, following: true));
     }
 
     [Fact]

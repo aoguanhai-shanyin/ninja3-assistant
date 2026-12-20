@@ -761,7 +761,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
             Math.Min(mask.Width, (box.Right + 1) & ~1), Math.Min(mask.Height, (box.Bottom + 1) & ~1));
     }
 
-    internal static ScreenPoint? FindRaceHealthBar(Mat rgba)
+    internal static ScreenPoint? FindRaceHealthBar(Mat rgba, bool includeUpper = false)
     {
         if (rgba.Type() != MatType.CV_8UC4 || rgba.Width != FrameLoop.Width || rgba.Height != FrameLoop.Height)
             return null;
@@ -769,7 +769,7 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         ScreenPoint? found = null;
         int foundLeft = 0;
         // Sample the yellow-green core first. Only inspect the outline near a plausible seed.
-        for (int y = 112; y < 590; y += 3)
+        for (int y = includeUpper ? 79 : 112; y < 590; y += 3)
         {
             var row = rows[y];
             for (int x = 220; x < 860; x += 8)

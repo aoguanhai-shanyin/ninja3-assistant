@@ -5,6 +5,48 @@ namespace Ninja3Worker;
 
 public sealed class WeekendMultiplayerLobbyTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReenteringARaceRestartsTheHallSearchEvenBeforeMatchingRecovers(bool lobby)
+    {
+        var search = new RaceHallSearch();
+        for (int visit = 0; visit < 3; visit++)
+        {
+            Assert.Equal(visit > 0, search.HasVisited);
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.Equal(RaceHallAction.Swipe, search.Choose(false, false));
+                search.Swiped();
+                search.Arrived(WeekendPhase.Unknown);
+            }
+            // The previous OCR result arrives as the right hand card settles.
+            Assert.Equal(RaceHallAction.Recheck, search.Choose(true, false));
+            Assert.Equal(RaceHallAction.Enter, search.Choose(true, true));
+            search.Arrived(lobby ? WeekendPhase.Lobby : WeekendPhase.Ranking);
+            search.Arrived(WeekendPhase.Hall);
+        }
+    }
+
+    [Fact]
+    public void SearchExhaustionDoesNotHideACardAppearingAfterTheLastSwipe()
+    {
+        var search = new RaceHallSearch();
+        for (int i = 0; i < 3; i++)
+        {
+            search.Arrived(WeekendPhase.Hall);
+            search.Swiped();
+        }
+        Assert.Equal(RaceHallAction.Stop, search.Choose(false, false));
+        Assert.False(search.HasVisited);
+        Assert.Equal(RaceHallAction.Recheck, search.Choose(true, false));
+        Assert.Equal(RaceHallAction.Enter, search.Choose(true, true));
+        search.Arrived(WeekendPhase.Ranking);
+        for (int i = 0; i < 3; i++) search.Swiped();
+        Assert.Equal(RaceHallAction.Stop, search.Choose(false, true));
+        Assert.True(search.HasVisited);
+    }
+
     private const string Shots = "tests/fixtures/evidence/2026-12-19/weekend-185";
 
     [LocalReplay]

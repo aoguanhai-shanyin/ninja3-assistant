@@ -38,6 +38,8 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
     private FrameStamp? lastVisibleRace;
     internal Mat UprightGray => controls.PreparedMatcher.Gray;
 
+    internal bool HasGroundSlide() => controls.Match("battle-slide") is not null;
+
     public WeekendScreen Read(FrameStamp stamp, Mat rgba, bool checkLanding = true)
     {
         Mat gray = controls.PrepareUprightGray(rgba);
@@ -63,7 +65,7 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
             // The jump glyph proves the HUD is live. Only landing decisions need
             // the slide template as well. Keep it as a fallback when the glyph fades.
             bool jump = HasJumpGlyph(rgba);
-            bool grounded = (checkLanding || !jump) && controls.Match("battle-slide") is not null;
+            bool grounded = (checkLanding || !jump) && HasGroundSlide();
             bool visible = jump || grounded || controls.Match("battle-jump") is not null ||
                 controls.Match("battle-down") is not null;
             if (visible) lastVisibleRace = stamp;
@@ -94,7 +96,7 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
         {
             inRace = true;
             return new(stamp, WeekendPhase.Race, scores, ControlsVisible: true, Obscured: Smoke(rgba),
-                GroundSlideVisible: checkLanding && controls.Match("battle-slide") is not null);
+                GroundSlideVisible: checkLanding && HasGroundSlide());
         }
         return new(stamp, phase, scores, current, LastStampVisible:
             phase == WeekendPhase.Tasks && current && HasClippedFifthStamp(rgba, scores));

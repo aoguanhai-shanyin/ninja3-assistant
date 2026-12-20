@@ -20,6 +20,49 @@ internal static class RaceSeaObstacles
         return HasSea(rows);
     }
 
+    // After the fourth row an ice attack can clear every post. A real
+    // upper ring still needs the current jump, even with no row to track.
+    internal static bool HasPierLaunch(Mat rgba, int progress)
+    {
+        if (progress is < 463 or > 471 || PierEdge(rgba, progress, false, out _) != 0)
+            return false;
+
+        // The top of this ring is off-screen. A dark rim and a luminous lip
+        // reappear above and below the red HUD icons, 30–54 px to the right.
+        var rows = rgba.AsRows<Vec4b>();
+        for (int x = 580; x <= 950; x += 2)
+        {
+            if (Ink(rows[0], x - 4, x + 4) < 3 || Ink(rows[4], x, x + 10) < 3 ||
+                Glow(rows[0], x - 34, x - 6) < 2 || Glow(rows[4], x - 30, x - 2) < 2)
+                continue;
+            int aligned = 0;
+            for (int y = 48; y <= 56; y += 4)
+                if (Ink(rows[y], x + 30, x + 54) >= 2 &&
+                    Glow(rows[y], x + 6, x + 36) >= 2 && ++aligned >= 2) return true;
+        }
+        return false;
+
+        static int Ink(ReadOnlySpan<Vec4b> row, int start, int end)
+        {
+            int count = 0;
+            for (int x = start; x <= end; x += 2)
+                if (Maximum(row[x]) <= 56) count++;
+            return count;
+        }
+
+        static int Glow(ReadOnlySpan<Vec4b> row, int start, int end)
+        {
+            int count = 0;
+            for (int x = start; x <= end; x += 2)
+            {
+                var p = row[x];
+                if (p.Item0 >= 104 && p.Item2 >= 182 &&
+                    p.Item1 - p.Item0 <= 64 && p.Item2 - p.Item0 >= 20) count++;
+            }
+            return count;
+        }
+    }
+
     private static bool HasSea(MatRowAccessor<Vec4b> rows)
     {
         // The same progress can be bamboo or a cave launcher. Check the sea
@@ -148,10 +191,12 @@ internal sealed class RacePierApproach
 {
     private long lastRead, lastSeen, launched;
     private int lastEdge, takeoff;
+    private bool preparedFirstRow;
     internal bool Active => lastSeen != 0;
     internal bool WantsJump { get; private set; }
 
-    internal bool Read(Mat rgba, int progress, long at, bool visible, bool grounded)
+    internal bool Read(Mat rgba, int progress, long at, bool visible, bool grounded,
+        Func<bool>? confirmLanding = null)
     {
         WantsJump = false;
         if (at <= lastRead) return Active;
@@ -163,13 +208,28 @@ internal sealed class RacePierApproach
             return false;
         }
 
-        int edge = RaceSeaObstacles.PierEdge(rgba, progress, grounded, out bool jump);
+        // A skill can hide the previous row. The first clear frame may be
+        // the only usable one. Match the slide glyph only when the actual
+        // planks, the leading pair, the feet and the upper arc all agree.
+        int edge = RaceSeaObstacles.PierEdge(rgba, progress, grounded || confirmLanding is not null,
+            out bool jump);
         if (edge < 0 || Active && at - lastSeen > Qpc.Milliseconds(2400))
         {
             ClearRow();
             if (edge <= 0) return false;
         }
-        if (edge == 0) return Active;
+        if (edge == 0)
+        {
+            // The bomb slide ends at x451. At x452–454 the next row may
+            // still have only one post on screen. Do not spend the next
+            // jump on clear planks before its leading pair arrives.
+            if (!Active && !preparedFirstRow && progress is >= 452 and <= 454)
+            {
+                preparedFirstRow = true;
+                lastSeen = at;
+            }
+            return Active;
+        }
         if (!Active && edge < 440) return false;
 
         // On a new row the front edge comes back in from the right. At low
@@ -179,7 +239,7 @@ internal sealed class RacePierApproach
             launched = 0;
         lastSeen = at;
         lastEdge = edge;
-        WantsJump = launched == 0 && jump;
+        WantsJump = launched == 0 && jump && (grounded || confirmLanding?.Invoke() == true);
         return true;
     }
 
@@ -193,6 +253,7 @@ internal sealed class RacePierApproach
     internal void Reset()
     {
         lastRead = 0;
+        preparedFirstRow = false;
         ClearRow();
     }
 

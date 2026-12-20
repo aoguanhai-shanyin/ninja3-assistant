@@ -26,7 +26,11 @@ internal sealed class RaceBoard
         // The two raised platforms at the start of the mountain course also
         // carry boards. A pickup, a loose deck or a missing marker is not a ride.
         bool opening = progress is >= 282 and <= 324;
-        if ((!opening && progress is < 565 or > 621) || !IsFrame(rgba)) return false;
+        // Bamboo has another set of boards on the last downhill slope.
+        // A side-on rider covers fewer pixels there. Pale hair also gives
+        // four or five solid white samples, fewer than a pickup arrow.
+        bool bamboo = progress is >= 752 and <= 785;
+        if ((!opening && !bamboo && progress is < 565 or > 621) || !IsFrame(rgba)) return false;
 
         var rows = rgba.AsRows<Vec4b>();
         for (int y = 124; y < 644; y += 4)
@@ -45,9 +49,10 @@ internal sealed class RaceBoard
                 if (gold == 0 || x < 820 && x - last <= 48) continue;
                 int center = (first + last) / 2;
                 if (gold >= 20 && last - first is >= 88 and <= 230 && center is >= 355 and <= 695 &&
-                    HasBlackEnds(rows, first, last, y) && HasRider(rows, center, y, opening ? 3 : 4) &&
-                    !HasArrow(rows, center, y) && !HasReleaseRing(rows, center, y))
-                    return OnMountain(rgba);
+                    HasBlackEnds(rows, first, last, y) &&
+                    HasRider(rows, center, y, bamboo ? 2 : opening ? 3 : 4) &&
+                    !HasArrow(rows, center, y, bamboo ? 8 : 4) && !HasReleaseRing(rows, center, y))
+                    return bamboo ? RaceSprings.BambooShare(rgba) >= .60 : OnMountain(rgba);
                 gold = 0;
             }
         }
@@ -140,14 +145,14 @@ internal sealed class RaceBoard
         return shaded >= 55 && light >= 30 && shaded + light >= 110;
     }
 
-    private static bool HasArrow(MatRowAccessor<Vec4b> rows, int x, int y)
+    private static bool HasArrow(MatRowAccessor<Vec4b> rows, int x, int y, int required)
     {
         // Look for the solid white center of the pickup arrow above this board only.
         int solid = 0;
         for (int line = y - 92; line <= y - 20; line += 4)
         for (int col = x - 36; col <= x + 36; col += 4)
             if (WhiteRow(rows[line], col) && WhiteRow(rows[line - 4], col) &&
-                WhiteRow(rows[line + 4], col) && ++solid >= 4) return true;
+                WhiteRow(rows[line + 4], col) && ++solid >= required) return true;
         return false;
 
         static bool WhiteRow(ReadOnlySpan<Vec4b> row, int x) =>
