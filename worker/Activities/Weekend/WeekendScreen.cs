@@ -19,7 +19,6 @@ internal readonly record struct WeekendScreen(FrameStamp Frame, WeekendPhase Pha
         WeekendPhase.ResultProfile => new(1166, 88),
         WeekendPhase.Summary => new(640, 667),
         WeekendPhase.Spectator => new(540, 570),
-        WeekendPhase.Ranking => new(860, 668),
         _ => null
     };
     public ScreenPoint OpenDailyTasks => CurrentLayout ? new(990, 50) : new(885, 47);

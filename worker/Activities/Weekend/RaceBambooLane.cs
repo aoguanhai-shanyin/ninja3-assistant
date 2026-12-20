@@ -20,7 +20,10 @@ internal static class RaceBambooLane
     {
         // The same rope later carries spikes on its own surface. Never infer
         // this earlier fork from the rope alone or a missing distance pointer.
-        if (progress is < 416 or > 438 || rgba.Width != FrameLoop.Width ||
+        // A short platform and a gap separate the two lower ropes. Only the
+        // first one can be close enough to the controls to hide the next fish.
+        bool early = progress is >= 393 and <= 413;
+        if ((!early && progress is < 416 or > 438) || rgba.Width != FrameLoop.Width ||
             rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4 ||
             RaceSprings.BambooShare(rgba) < .60) return false;
 
@@ -32,7 +35,8 @@ internal static class RaceBambooLane
             // upper platform. Either side of the rope can carry the next row.
             // Pickups disappear under the runner. Once the fork is identified,
             // only the intact rope in this frame can keep the runner below.
-            if (following || PickupPair(rows[y - 40]) || y + 44 < rgba.Height && PickupPair(rows[y + 44]) ||
+            if (following || PickupPair(rows[y - 40], early) ||
+                y + 44 < rgba.Height && PickupPair(rows[y + 44], early) ||
                 SpikePair(rows, y - 176, upper: true)) return true;
         }
         return false;
@@ -74,7 +78,7 @@ internal static class RaceBambooLane
         return dark >= 79;
     }
 
-    private static bool PickupPair(ReadOnlySpan<Vec4b> row)
+    private static bool PickupPair(ReadOnlySpan<Vec4b> row, bool early)
     {
         int width = 0, last = 0;
         for (int x = 260; x <= 1164; x += 2)
@@ -89,7 +93,7 @@ internal static class RaceBambooLane
             if (width is >= 5 and <= 17)
             {
                 int center = x - width - 1;
-                if (center >= 470 && center - last is >= 146 and <= 199) return true;
+                if (center >= (early ? 440 : 470) && center - last is >= 146 and <= 199) return true;
                 last = center;
             }
             width = 0;

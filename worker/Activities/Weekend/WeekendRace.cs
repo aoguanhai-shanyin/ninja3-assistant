@@ -78,21 +78,20 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private int queueRetries;
     private int reviewSettlements;
     private long lastKnown;
-    private long rankingSince;
-    private long spectateRetryAt;
-    private int spectateRetries;
-    private bool standingsSeen;
-    private readonly bool watchLeader = activity == "multiplayer" &&
-        Environment.GetCommandLineArgs().Contains("--weekend-watch-leader");
-    private long watchingSince;
+    private long waitingForStandingsAt;
+    private long nextLobbyBack;
     private long returnedToLobbyAt;
     private long airUntil;
     private bool ducking;
     private readonly RaceSpringApproach approach = new();
     private readonly RaceBoard board = new();
+    private readonly RaceSeaBoard seaBoard = new();
     private SpringSection spring;
     private long springSeenAt, jumpOnlyUntil;
     private readonly RaceBladeApproach blades = new();
+    private readonly RacePierApproach pier = new();
+    private readonly RaceMountainLaunch mountainLaunch = new();
+    private readonly RaceBambooKite bambooKite = new();
     private long nextPitReportAt;
     private long nextWallReportAt;
     private long duplicateSince;
@@ -159,7 +158,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         }
         duplicateSince = 0;
         GameScreenReader.CopyUpright(pixels, rgba);
-        screen = vision.Read(frame, rgba, checkLanding: blades.Active || trialTripleSkate ||
+        screen = vision.Read(frame, rgba, checkLanding: blades.Active || pier.Active || trialTripleSkate ||
             activity == "samescreen" && crossingUntil != 0 ||
             activity == "multiplayer" && avoidance.CrossingSameGap);
         openingLabel = false;
@@ -211,10 +210,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         {
             generation = frame.Generation;
             board.Reset();
+            seaBoard.Reset();
             spring = SpringSection.None;
             crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
             lowerLane = false;
             blades.Reset();
+            pier.Reset();
+            mountainLaunch.Reset();
+            bambooKite.Reset();
             Ninjutsu.Reset();
             combat.ResetWeapons(frame, touch);
             request = null;
@@ -231,7 +234,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (armed && observedRace && ConfirmedSettlement(now))
         {
             matches.Record();
-            watchingSince = 0;
+            waitingForStandingsAt = nextLobbyBack = 0;
             reviewSettlements++;
             queueRequestedAt = 0;
             loadSeenAt = admissionSeenAt = returnedToLobbyAt = 0;
@@ -239,17 +242,11 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             openingBurst.Reset();
             approach.Reset();
             board.Reset();
+            seaBoard.Reset();
             matchFinished?.Invoke();
             checkedTasks = armed = observedRace = liveControlsSeen = recovering = false;
             avoidance.Reset();
             lastKnown = now;
-        }
-        if (activity == "multiplayer" && screen.Phase == WeekendPhase.Result && !standingsSeen)
-        {
-            // After elimination the lobby can keep "进入观战" even after the scores
-            // arrive. Reopen the stale board once, without rearming on its duplicate result.
-            standingsSeen = true;
-            spectateRetryAt = now;
         }
         if (openingLabel && armed && openingBurst.Start(frame.CapturedAt))
             ProtocolOutput.Publish("status", "同屏竞速：识别到超级加速，开始连续点击约 5 秒。");
@@ -272,7 +269,6 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             combat.ResetWeapons(frame, touch);
             lastSkills = 0;
             previous = screen.Phase;
-            rankingSince = screen.Phase == WeekendPhase.Ranking ? now : 0;
             if (screen.Phase == WeekendPhase.Lobby)
                 hallSwipes = 0;
             // A generation change cancels queued touch plans; clear their local deadlines too.
@@ -281,7 +277,11 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
             lowerLane = false;
             blades.Reset();
+            pier.Reset();
+            mountainLaunch.Reset();
+            bambooKite.Reset();
             board.Reset();
+            seaBoard.Reset();
             spring = SpringSection.None;
             touch.ChangeScene(frame);
             return;
@@ -292,15 +292,6 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         if (openingBurst.Active(now) && !liveControlsSeen &&
             screen.Phase is WeekendPhase.Unknown or WeekendPhase.Ready or WeekendPhase.Respawn)
             return;
-        // A spectated runner may expose the same HUD and weapons as the local
-        // runner. Ignore their controls until the local settlement arrives.
-        if (watchingSince != 0 && RaceSpectator.IsPlayback(screen.Phase))
-        {
-            if (now - watchingSince <= Qpc.Milliseconds(240_000)) lastKnown = now;
-            else if (EntryWaitExpired(lastKnown, loadSeenAt, now, armed))
-                completion.TrySetException(new InvalidOperationException("观战后未收到最终名次。"));
-            return;
-        }
         // A worker may attach mid-race. Once it has seen a finish, the
         // last race's HUD can flash again before the scores. Only a new queue
         // or ready confirmation may arm the next multiplayer match.
@@ -456,45 +447,35 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 Tap(screen.CloseDailyTasks);
             else if (screen.Phase == WeekendPhase.Lobby)
                 Tap(new(65, 45));
+            else if (screen.Phase == WeekendPhase.Ranking)
+                Tap(new(50, 45));
             return;
         }
-        if (watchLeader && watchingSince == 0 && armed && observedRace && !standingsSeen &&
-            screen.Phase == WeekendPhase.Summary && RaceSpectator.TryLeader(rgba, out var leader))
+        // The button at the lower right opens another player's race. Only
+        // the back arrow can refresh a stale lobby after our own settlement.
+        if (screen.Phase == WeekendPhase.Ranking)
         {
-            if (Tap(leader, 1800))
+            if (activity == "multiplayer" && armed && observedRace)
             {
-                watchingSince = lastKnown = now;
-                status($"{label}：已淘汰，已提交观战当前领先选手，等待最终名次。");
+                if (waitingForStandingsAt == 0)
+                {
+                    waitingForStandingsAt = now;
+                    status($"{label}：等待其他选手结束和最终排名。");
+                }
+                if (now - waitingForStandingsAt < Qpc.Milliseconds(240_000)) lastKnown = now;
+            }
+            else if (now >= nextLobbyBack && Tap(new(50, 45), 1800))
+            {
+                status($"{label}：大厅尚未恢复匹配，返回活动列表后重进。");
+                nextLobbyBack = now + Qpc.Milliseconds(5000);
             }
             return;
         }
         if (screen.ContinueAfterRace is { } proceed)
         {
-            if (activity == "multiplayer" && screen.Phase == WeekendPhase.Ranking)
-            {
-                // The other players may still be running. Keep this deadline across
-                // summary/loading frames so leaving the board cannot start a tap loop.
-                if (spectateRetryAt == 0)
-                {
-                    status($"{label}：等待其他选手结束和最终排名。");
-                    spectateRetryAt = now + Qpc.Milliseconds(90_000);
-                }
-                if (now < spectateRetryAt)
-                    lastKnown = now;
-                else if (spectateRetries < (standingsSeen ? 3 : 2) && Tap(proceed, 1800))
-                {
-                    if (standingsSeen)
-                        status($"{label}：已确认名次，刷新仍显示观战的大厅。");
-                    spectateRetries++;
-                    // Before scores arrive a player can still be running. Afterwards the
-                    // lobby may swallow the first refresh while the podium fades out.
-                    spectateRetryAt = now + Qpc.Milliseconds(standingsSeen ? 5_000 : 90_000);
-                }
-            }
-            else if (screen.Phase == WeekendPhase.Ranking && now - rankingSince >= Qpc.Milliseconds(60_000))
-                Tap(new(45, 45), 1800);
-            else
-                Tap(proceed, screen.Phase == WeekendPhase.Ranking ? 1800 : 750);
+            if (activity == "multiplayer" && screen.Phase == WeekendPhase.Summary && armed &&
+                !RaceSpectator.HasSummaryBack(rgba)) return;
+            Tap(proceed);
             return;
         }
         switch (screen.Phase)
@@ -680,10 +661,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 vision.RememberStartButton(screen);
             armed = true;
             queueRequestedAt = now;
-            spectateRetryAt = returnedToLobbyAt = 0;
-            spectateRetries = 0;
-            standingsSeen = false;
-            watchingSince = 0;
+            waitingForStandingsAt = nextLobbyBack = returnedToLobbyAt = 0;
             loadSeenAt = admissionSeenAt = 0;
             openingBurst.Reset();
             approach.Reset();
@@ -712,11 +690,35 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             bool visible = screen.ControlsVisible && !screen.Obscured;
             // Ground hazards and a safe lower route are mutually exclusive.
             // A stale view must never extend a slide across a missing deck.
-            string? lowRoute = !visible || section != SpringSection.None ? null :
+            bool canSelect = visible && section == SpringSection.None;
+            var previousKite = bambooKite.Current;
+            var kite = bambooKite.Read(rgba, x, frame.CapturedAt, canSelect);
+            if (kite == BambooKite.Walk)
+            {
+                if (previousKite != kite)
+                {
+                    StopCourseInputs();
+                    status($"{label}：竹林断口风筝，暂停滑步和技能，走入风筝。");
+                }
+                return true;
+            }
+            if (kite == BambooKite.ReserveSkills && previousKite != kite)
+            {
+                // Keep both taps of an actual pit jump until the kite is seen.
+                touch.Revoke(frame, 4);
+                if (now >= crossingUntil) touch.Revoke(frame, 5);
+                combat.ResetWeaponState();
+                Ninjutsu.Reset();
+                lastSkills = 0;
+                status($"{label}：竹林风筝前的鱼列，短暂保留技能。");
+            }
+            SeaBoard surf = canSelect ? seaBoard.Read(rgba, x, frame.CapturedAt) : SeaBoard.None;
+            string? lowRoute = !canSelect ? null :
+                surf == SeaBoard.Pickup ? "海面接冲浪板" :
                 RaceBambooLane.HasLowerLane(rgba, x, following: lowerLane) ? "竹林双层绳" :
                 RaceMountainRope.HasLowerLane(rgba, x, following: lowerLane) ? "山道长绳" :
                 RaceSeaPierTraps.HasLowerLane(rgba, x, following: lowerLane) ? "码头悬空炸符" :
-                RaceSeaLane.HasLowerLane(rgba, x) ? "海面下道" : null;
+                RaceSeaLane.HasLowerLane(rgba, x, following: lowerLane) ? "海面下道" : null;
             if (lowRoute is not null)
             {
                 if (!lowerLane)
@@ -737,6 +739,23 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 lowerLane = false;
                 combat.Movement.Stop(frame, touch);
             }
+            bool wasAtLaunch = mountainLaunch.Active;
+            if (mountainLaunch.Read(rgba, x, frame.CapturedAt, visible))
+            {
+                // The down arrow confirms takeoff. Preserve the current arc,
+                // without a second gap jump, a skating jump or a dive.
+                if (!wasAtLaunch)
+                {
+                    combat.Movement.Stop(frame, touch);
+                    if (now < crossingUntil) touch.Revoke(frame, 5);
+                    if (ducking && now < airUntil) touch.Revoke(frame, 3);
+                    crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
+                    avoidance.ForgetTerrainContinuity();
+                    status($"{label}：山道上层斜弹簧，保持当前起跳轨迹。");
+                }
+                UseSkills();
+                return true;
+            }
             bool wasAtBlades = blades.Active;
             if (blades.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
             {
@@ -756,12 +775,30 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 UseSkills();
                 return true;
             }
+            bool wasAtPier = pier.Active;
+            if (pier.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
+            {
+                if (!wasAtPier)
+                {
+                    jumpOnlyUntil = 0;
+                    if (!pier.WantsJump || now < crossingUntil)
+                        combat.Movement.Stop(frame, touch);
+                    if (ducking && now < airUntil) touch.Revoke(frame, 3);
+                    status($"{label}：码头地刺，落地后按每排位置起跳。");
+                }
+                if (pier.WantsJump && now >= crossingUntil && combat.Movement.RaceJumpPair(frame, touch))
+                    pier.Submitted(x, frame.CapturedAt);
+                UseSkills();
+                return true;
+            }
             string? reason = null;
             bool volley = visible && RaceSeaVolley.HasVolley(rgba, x);
             if (visible)
             {
                 if (volley)
                     reason = "海面横箭准星";
+                else if (surf == SeaBoard.Riding)
+                    reason = "骑乘冲浪板";
                 else if (board.Active(rgba, x, frame.CapturedAt))
                     reason = "骑乘滑板";
                 else if (RaceBambooLane.HasOpeningSlope(rgba, x))
@@ -776,6 +813,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "山道上路风筝";
                 else if (RaceMountainGap.NeedsJumpOnly(rgba, x))
                     reason = "山道末段断崖";
+                else if (section == SpringSection.None && RaceSeaLane.HasDivingSchool(rgba, x))
+                    reason = "海面下潜河豚";
                 else if (RaceSeaObstacles.HasRisingSpikes(rgba, x))
                     reason = "海面连续尖刺";
                 else if (section == SpringSection.None && RaceSprings.BeforeCaveStep(rgba, x))
@@ -829,6 +868,16 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
 
             // Leave all movement to the launcher. An already queued dash, skill or
             // pit jump can carry the runner over the pad even after skating stops.
+            StopCourseInputs();
+            spring = section;
+            var location = section == SpringSection.Cave ? "洞窟连跳" :
+                section == SpringSection.BambooFirst ? "竹林前墙" : "竹林后墙";
+            status($"{label}：{location}，停止操作，走入弹簧。");
+            return true;
+        }
+
+        void StopCourseInputs()
+        {
             combat.Movement.Stop(frame, touch);
             touch.Revoke(frame, 3);
             touch.Revoke(frame, 4);
@@ -838,17 +887,15 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             avoidance.Reset();
             crossingStarted = crossingUntil = jumpOnlyUntil = airUntil = lastSkills = 0;
             blades.Reset();
-            spring = section;
-            var location = section == SpringSection.Cave ? "洞窟连跳" :
-                section == SpringSection.BambooFirst ? "竹林前墙" : "竹林后墙";
-            status($"{label}：{location}，停止操作，走入弹簧。");
-            return true;
+            pier.Reset();
+            mountainLaunch.Reset();
         }
 
         void ReportWeapon(string message) => status($"{label}：{message}");
 
         void UseSkills()
         {
+            if (bambooKite.Current != BambooKite.None) return;
             // Outer buttons are weapons. Keep the three middle utility slots on
             // the existing cadence without replacing a submitted weapon touch.
             bool castWeapon = combat.TryWeapon(new(frame, GameScene.Battle), touch, rgba, innerY: null,

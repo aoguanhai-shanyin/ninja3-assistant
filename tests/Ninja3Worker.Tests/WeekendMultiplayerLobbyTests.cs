@@ -62,7 +62,7 @@ public sealed class WeekendMultiplayerLobbyTests
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         long seq = 0;
-        var refresh = new ScreenPoint(860, 668);
+        var refresh = new ScreenPoint(50, 45);
         var refreshWindows = new List<(long Start, long End)>();
         await Feed("race-lobby-plain.png");
         Assert.Equal(new ScreenPoint(990, 675), Assert.Single(device.Presses));
@@ -76,7 +76,13 @@ public sealed class WeekendMultiplayerLobbyTests
         Assert.DoesNotContain(messages, message => message.Contains("比赛进行中"));
         await Feed("race-running.png");
         Assert.Single(messages, message => message.Contains("比赛进行中"));
+        int beforeSummary = device.Presses.Count;
         await Feed("race-summary.png");
+        // Skating steps from the last live frame can still complete during
+        // recognition. The summary may never press any of the five play rows.
+        Assert.DoesNotContain(device.Presses.Skip(beforeSummary),
+            p => p.X >= 240 && p.Y is >= 248 and <= 594);
+        Assert.Equal(new ScreenPoint(640, 667), device.LastPoint);
         Assert.Equal(0, settlements);
         await Task.Delay(800);
         await Feed("race-spectate-lobby.png");
@@ -109,6 +115,7 @@ public sealed class WeekendMultiplayerLobbyTests
         Assert.Equal(2, refreshWindows.Count);
         Assert.True(refreshWindows[1].End - first.Start >= Qpc.Milliseconds(5000));
         Assert.Equal(2, device.Presses.Count(p => p == refresh));
+        Assert.DoesNotContain(new ScreenPoint(860, 668), device.Presses);
         Assert.Equal(1, settlements);
         Assert.Equal(1, progress.Completed);
 

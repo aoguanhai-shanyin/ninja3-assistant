@@ -43,6 +43,33 @@ public sealed class RaceBambooLaneTests
         Assert.False(RaceBambooLane.HasOpeningSlope(frame, 295));
     }
 
+    [Theory]
+    [InlineData("first-approach", 393)] // First appearance of the lower rope, 152.
+    [InlineData("first-edge", 398)]     // The next pickup is behind the HUD, 185.
+    [InlineData("first-row", 402)]      // The upper spikes are already close.
+    [InlineData("first-drop", 408)]     // Landing on the rope before the second row.
+    public void TheEarlierRopeLeadsBelowTheSpikedPlatforms(string name, int progress)
+    {
+        using var frame = Read(name);
+        Assert.True(RaceBambooLane.HasLowerLane(frame, progress));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 392, following: true));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 414, following: true));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 415, following: true));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, 0, following: true));
+        using var gap = frame.SubMat(new Rect(600, 335, 106, 380));
+        gap.SetTo(new Scalar(65, 160, 80, 255));
+        Assert.False(RaceBambooLane.HasLowerLane(frame, progress, following: true));
+    }
+
+    [Fact]
+    public void NeitherTheIsolatedPlatformNorTheSingleSpikedRopeCanStartTheEarlyLane()
+    {
+        using var gap = Read("gap");
+        using var single = Read("single");
+        Assert.False(RaceBambooLane.HasLowerLane(gap, 400, following: true));
+        Assert.False(RaceBambooLane.HasLowerLane(single, 403));
+    }
+
     [Fact]
     public void ARunnerCanCoverTheRopeButNotABreakAhead()
     {

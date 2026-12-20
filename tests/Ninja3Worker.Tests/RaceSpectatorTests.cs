@@ -6,25 +6,24 @@ namespace Ninja3Worker;
 public sealed class RaceSpectatorTests
 {
     [Fact]
-    public void WatchingSuppressesGameplayButLeavesResultsAndNavigationAlone()
+    public void SpectateLobbyHasNoGenericContinueTarget()
     {
-        foreach (var phase in new[] { WeekendPhase.Race, WeekendPhase.Respawn, WeekendPhase.Relay,
-            WeekendPhase.Ready, WeekendPhase.Unknown })
-            Assert.True(RaceSpectator.IsPlayback(phase));
-        foreach (var phase in new[] { WeekendPhase.Finish, WeekendPhase.Result, WeekendPhase.ResultProfile,
-            WeekendPhase.Lobby, WeekendPhase.Ranking, WeekendPhase.Summary })
-            Assert.False(RaceSpectator.IsPlayback(phase));
+        var ranking = new WeekendScreen(default, WeekendPhase.Ranking, default!);
+        Assert.Null(ranking.ContinueAfterRace);
     }
 
     [Theory]
-    [InlineData("bamboo", 994, 576)]
-    [InlineData("cave", 888, 500)]
-    [InlineData("last", 1056, 576)]
-    public void RightmostActivePlayButtonFollowsDistanceInsteadOfRowOrder(string name, int x, int y)
+    [InlineData("bamboo")]
+    [InlineData("cave")]
+    [InlineData("last")]
+    public void OnlyBackCanLeaveAnEliminationBoard(string name)
     {
         using var frame = Read(name);
-        Assert.True(RaceSpectator.TryLeader(frame, out var point));
-        Assert.Equal(new ScreenPoint(x, y), point);
+        var summary = new WeekendScreen(default, WeekendPhase.Summary, default!);
+        Assert.True(RaceSpectator.HasSummaryBack(frame));
+        Assert.Equal(new ScreenPoint(640, 667), summary.ContinueAfterRace);
+        Cv2.Rectangle(frame, new Rect(0, 200, 1280, 400), Scalar.All(128), -1);
+        Assert.True(RaceSpectator.HasSummaryBack(frame));
     }
 
     [Theory]
@@ -32,21 +31,21 @@ public sealed class RaceSpectatorTests
     [InlineData("podium")]
     [InlineData("lobby")]
     [InlineData("opening")]
-    public void OtherPagesAndAnUnsettledBoardCannotEnterSpectatorMode(string name)
+    public void OtherPagesAndAnUnsettledBoardCannotAuthorizeBack(string name)
     {
         using var frame = Read(name);
-        Assert.False(RaceSpectator.TryLeader(frame, out var point));
-        Assert.Equal(default(ScreenPoint), point);
+        Assert.False(RaceSpectator.HasSummaryBack(frame));
     }
 
-    [Fact]
-    public void AllGreyCardsLeaveNoTarget()
+    [Theory]
+    [InlineData(146)]
+    [InlineData(160)]
+    [InlineData(665)]
+    public void MissingAnchorsDoNotAllowAPress(int y)
     {
         using var frame = Read("last");
-        using var grey = frame.SubMat(new Rect(0, 492, 1280, 17));
-        using var last = frame.SubMat(new Rect(0, 568, 1280, 17));
-        grey.CopyTo(last);
-        Assert.False(RaceSpectator.TryLeader(frame, out _));
+        Cv2.Rectangle(frame, new Rect(0, y, 1280, 1), Scalar.Black, -1);
+        Assert.False(RaceSpectator.HasSummaryBack(frame));
     }
 
     [Fact]
@@ -54,19 +53,7 @@ public sealed class RaceSpectatorTests
     {
         using var frame = Read("bamboo");
         Cv2.Rectangle(frame, new Rect(624, 65, 294, 1), new Scalar(236, 129, 33, 255), -1);
-        Assert.False(RaceSpectator.TryLeader(frame, out _));
-    }
-
-    [Fact]
-    public void MissingTheTriangleOrOrangeFlanksInvalidatesEvenTheFurthestButton()
-    {
-        using var frame = Read("cave");
-        Cv2.Rectangle(frame, new Rect(880, 492, 24, 17), Scalar.All(255), -1);
-        Assert.True(RaceSpectator.TryLeader(frame, out var point));
-        Assert.Equal(new ScreenPoint(882, 576), point);
-        Cv2.Rectangle(frame, new Rect(910, 576, 8, 1), Scalar.All(128), -1);
-        Assert.True(RaceSpectator.TryLeader(frame, out point));
-        Assert.Equal(new ScreenPoint(871, 424), point);
+        Assert.False(RaceSpectator.HasSummaryBack(frame));
     }
 
     // Sparse board anchors and three scan lines per play button.
