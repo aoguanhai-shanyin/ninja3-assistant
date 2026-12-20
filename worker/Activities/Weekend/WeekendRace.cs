@@ -115,6 +115,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private Func<bool>? checkGroundSlide;
     private readonly RaceMountainLaunch mountainLaunch = new();
     private readonly RaceMountainGap mountainGap = new();
+    private readonly RaceMountainBombs mountainBombs = new();
     private readonly RaceBambooKite bambooKite = new();
     private readonly RaceBambooLaunch bambooLaunch = new();
     private long nextPitReportAt;
@@ -249,6 +250,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             pier.Reset();
             mountainLaunch.Reset();
             mountainGap.Reset();
+            mountainBombs.Reset();
             bambooLaunch.Reset();
             bambooKite.Reset();
             Ninjutsu.Reset();
@@ -314,6 +316,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             pier.Reset();
             mountainLaunch.Reset();
             mountainGap.Reset();
+            mountainBombs.Reset();
             bambooLaunch.Reset();
             bambooKite.Reset();
             board.Reset();
@@ -805,7 +808,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 checkGroundSlide ??= vision.HasGroundSlide) : SeaBoard.None;
             var previousLaunch = bambooLaunch.Current;
             var launch = bambooLaunch.Read(rgba, x, frame.CapturedAt, canSelect);
+            var bombs = mountainBombs.Select(rgba, x, frame.CapturedAt, canSelect);
             string? lowRoute = !canSelect || launch == BambooLaunch.Coast ? null :
+                bombs == MountainBombLane.Slide ? "山道悬空炸弹" :
                 surf is SeaBoard.Pickup or SeaBoard.Walk ? "海面接冲浪板" :
                 RaceBambooLane.HasLowerLane(rgba, x, following: lowerLane) ? "竹林双层绳" :
                 RaceMountainRope.HasLowerLane(rgba, x, following: lowerLane) ? "山道长绳" :
@@ -834,7 +839,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             if (lowerLane)
             {
                 lowerLane = false;
-                combat.Movement.Stop(frame, touch);
+                // RaceJumps revokes the slide itself. Stopping first would
+                // consume this frame and delay takeoff at a ground row.
+                if (bombs != MountainBombLane.Jump) combat.Movement.Stop(frame, touch);
             }
             bool wasAtLaunch = mountainLaunch.Active || previousLaunch == BambooLaunch.Coast;
             if (mountainLaunch.Read(rgba, x, frame.CapturedAt, visible) || launch == BambooLaunch.Coast)
@@ -900,6 +907,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "竹林上层木台";
                 else if (RaceBambooLane.HasRopeSpikes(rgba, x))
                     reason = "竹林绳上尖刺";
+                else if (bombs == MountainBombLane.Jump)
+                    reason = "山道贴地炸弹";
                 else if (RaceMountainHand.HasGroundHand(rgba, x))
                     reason = "山道地刺";
                 else if (RaceMountainFork.NeedsJumpOnly(rgba, x))
@@ -1001,6 +1010,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             pier.Reset();
             mountainLaunch.Reset();
             mountainGap.Reset();
+            mountainBombs.Reset();
             bambooLaunch.Reset();
         }
 

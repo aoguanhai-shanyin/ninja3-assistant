@@ -5,6 +5,22 @@ namespace Ninja3Worker;
 
 public sealed class RaceSpringApproachTests
 {
+    [Fact]
+    public void CaveStepCanScrollOffTheLeftBeforeThePointerAdvances()
+    {
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(176, 135, 70, 255));
+        Cv2.Rectangle(frame, new Rect(0, 395, 1280, 325), new Scalar(28, 16, 13, 255), -1);
+        Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 425, SpringSection.None, true));
+
+        Cv2.Rectangle(frame, new Rect(0, 335, 1280, 60), new Scalar(108, 64, 49, 255), -1);
+        Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 424, SpringSection.None, true));
+        Assert.Equal(SpringSection.Cave, RaceSprings.Section(frame, 425, SpringSection.None, true));
+        Assert.Equal(SpringSection.Cave, RaceSprings.Section(frame, 425, SpringSection.Cave, true));
+
+        Cv2.Rectangle(frame, new Rect(0, 0, 300, 480), new Scalar(176, 135, 70, 255), -1);
+        Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 425, SpringSection.None, true));
+    }
+
     [Theory]
     [InlineData(428, 1240, false, false, false)]
     [InlineData(429, 904, false, false, false)]

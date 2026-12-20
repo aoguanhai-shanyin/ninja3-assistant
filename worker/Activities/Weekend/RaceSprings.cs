@@ -97,7 +97,12 @@ internal static class RaceSprings
             }
             return CaveStep.Ahead;
         }
-        return CaveStep.Unknown;
+        // The left edge can leave the screen before the next progress tick.
+        // Require the brown top and broad dark face together under the runner.
+        return WeekendVision.Share(rgba, new(112, 414, 500, 62), Rock, 6) >= .90 &&
+            WeekendVision.Share(rgba, new(112, 330, 500, 66), static p => p.Item0 > 70 &&
+                p.Item0 > p.Item1 + 14 && p.Item1 > p.Item2 + 5 && p.Item1 < 98, 6) >= .45
+            ? CaveStep.Crest : CaveStep.Unknown;
     }
 
     private static bool CoolHighlight(Vec4b p) => p.Item2 > 95 && p.Item2 + 15 >= p.Item0 && p.Item1 > 85;

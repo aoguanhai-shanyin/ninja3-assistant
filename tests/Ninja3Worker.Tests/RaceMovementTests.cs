@@ -104,6 +104,31 @@ public sealed class RaceMovementTests
     }
 
     [Fact]
+    public async Task ASlideAndAGroundRowCanReplaceEachOtherOnTheFirstVisibleFrame()
+    {
+        var device = new Probe();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized.WaitAsync(TimeSpan.FromSeconds(3));
+        var movement = new BattleMovement();
+        Assert.True(touch.TryStamp(1, out var high));
+        Assert.True(movement.GroundSkate(high, touch, stayLow: true));
+        await Task.Delay(150);
+        Assert.Contains(device.Presses, p => p.Finger == 1);
+        Assert.True(touch.TryStamp(2, out var low));
+        Assert.True(movement.RaceJumps(low, touch));
+        await device.JumpedAfter(low.CapturedAt);
+        long firstJump = device.Presses.First(p => p.Finger == 2).At;
+        await Task.Delay(200);
+        Assert.DoesNotContain(device.Presses, p => p.At > firstJump && p.Finger == 1);
+        Assert.True(touch.TryStamp(3, out var next));
+        Assert.True(movement.GroundSkate(next, touch, stayLow: true));
+        await Task.Delay(375);
+        Assert.Contains(device.Presses, p => p.At >= next.CapturedAt && p.Finger == 1);
+        Assert.DoesNotContain(device.Presses, p => p.At >= next.CapturedAt && p.Finger == 2);
+        Assert.Equal(0, Count(touch, "rejected"));
+    }
+
+    [Fact]
     public async Task LowerLaneReplacesQueuedJumpsAndAnOpenDeckRestoresThem()
     {
         var device = new Probe();
