@@ -16,6 +16,29 @@ public sealed class WeekendCourseHudTests
         ("race-spectate-lobby", new(810, 610, 280, 78), WeekendPhase.Ranking),
     ];
 
+    [Theory]
+    [InlineData(8)]
+    [InlineData(9)]
+    [InlineData(12)]
+    public void StartingWavesCannotStandInForTheJumpButton(int stripeHeight)
+    {
+        // A horizontal glint on the water covers 13–21% of the jump crop
+        // before the HUD appears. The actual white glyph has a dark disk.
+        using var image = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(36, 185, 220, 255));
+        Cv2.Rectangle(image, new Rect(1030, 625, 130, stripeHeight), Scalar.White, -1);
+        Assert.False(WeekendVision.HasJumpGlyph(image, requireBacking: true));
+
+        Cv2.Circle(image, new Point(1090, 630), 57, new Scalar(5, 63, 81, 255), -1);
+        Assert.False(WeekendVision.HasJumpGlyph(image, requireBacking: true));
+        Cv2.Line(image, new Point(1076, 649), new Point(1106, 610), Scalar.White, 12);
+        Assert.True(WeekendVision.HasJumpGlyph(image, requireBacking: true));
+
+        // A bright effect can cross the button after the start.
+        Cv2.Circle(image, new Point(1090, 630), 57, new Scalar(124, 142, 223, 255), -1);
+        Cv2.Line(image, new Point(1076, 649), new Point(1106, 610), Scalar.White, 12);
+        Assert.True(WeekendVision.HasJumpGlyph(image));
+    }
+
     [LocalFrames]
     public async Task RacingNeedsLiveControlsAndCourseEvidenceWhenTheTopMarkersFade()
     {

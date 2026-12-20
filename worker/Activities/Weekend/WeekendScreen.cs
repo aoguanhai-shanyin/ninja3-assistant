@@ -40,7 +40,7 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
 
     internal bool HasGroundSlide() => controls.Match("battle-slide") is not null;
 
-    public WeekendScreen Read(FrameStamp stamp, Mat rgba, bool checkLanding = true)
+    public WeekendScreen Read(FrameStamp stamp, Mat rgba, bool checkLanding = true, bool startingRace = false)
     {
         Mat gray = controls.PrepareUprightGray(rgba);
         WeekendScores scores = model.ReadCourse(stamp, gray, inRace);
@@ -64,7 +64,7 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
             bool obscured = Smoke(rgba);
             // The jump glyph proves the HUD is live. Only landing decisions need
             // the slide template as well. Keep it as a fallback when the glyph fades.
-            bool jump = HasJumpGlyph(rgba);
+            bool jump = HasJumpGlyph(rgba, requireBacking: startingRace);
             bool grounded = (checkLanding || !jump) && HasGroundSlide();
             bool visible = jump || grounded || controls.Match("battle-jump") is not null ||
                 controls.Match("battle-down") is not null;
@@ -254,13 +254,18 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
         return false;
     }
 
-    internal static bool HasJumpGlyph(Mat rgba) => Share(rgba, new(1060, 598, 63, 59),
-        static p => Minimum(p) > 210) > .13;
+    // The starting surf alone can fill the white-pixel quota before any
+    // buttons appear. Once racing, bright effects can cover the dark disk.
+    internal static bool HasJumpGlyph(Mat rgba, bool requireBacking = false)
+    {
+        var button = new Rect(1060, 598, 63, 59);
+        return Share(rgba, button, static p => Minimum(p) > 210) > .13 &&
+            (!requireBacking || Share(rgba, button, static p => Maximum(p) < 120, step: 2) >= .35);
+    }
 
     private static bool HasLiveCourseHud(Mat rgba)
     {
-        if (RaceSprings.ProgressX(rgba) == 0 || !HasJumpGlyph(rgba) ||
-            Share(rgba, new(1060, 598, 63, 59), static p => Maximum(p) < 120, step: 2) < .35)
+        if (RaceSprings.ProgressX(rgba) == 0 || !HasJumpGlyph(rgba, requireBacking: true))
             return false;
         // Sample the white progress line and its darker edges together. A
         // screen-wide flash can cover both the line and the jump glyph.

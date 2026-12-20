@@ -6,6 +6,32 @@ namespace Ninja3Worker;
 public sealed class RaceSpringApproachTests
 {
     [Theory]
+    [InlineData(428, 1240, false, false, false)]
+    [InlineData(429, 904, false, false, false)]
+    [InlineData(431, 584, false, false, false)]
+    [InlineData(429, 240, false, true, false)]
+    [InlineData(426, 368, false, false, true)]
+    [InlineData(425, 664, true, false, true)]
+    [InlineData(425, 664, false, false, false)]
+    [InlineData(427, 504, false, false, false)]
+    public void CaveStepTracksTheVisibleLedge(int progress, int face, bool rising, bool blocked, bool walk)
+    {
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(176, 135, 70, 255));
+        Cv2.Rectangle(frame, new Rect(face, 260, 1280 - face, 55), new Scalar(108, 64, 49, 255), -1);
+        Cv2.Rectangle(frame, new Rect(face, 315, 1280 - face, 405), new Scalar(28, 16, 13, 255), -1);
+        if (rising)
+            Cv2.Line(frame, new Point(335, 170), new Point(469, 222), Scalar.Black, 17);
+        if (blocked)
+            Cv2.Circle(frame, new Point(face - 68, 414), 35, Scalar.White, -1);
+
+        var section = RaceSprings.Section(frame, progress, SpringSection.None, confirmed: true);
+        Assert.Equal(walk ? SpringSection.Cave : SpringSection.None, section);
+        Assert.Equal(!walk, section == SpringSection.None && RaceSprings.BeforeCaveStep(frame, progress));
+        Assert.Equal(SpringSection.Cave, RaceSprings.Section(frame, 432, SpringSection.None, true));
+        Assert.Equal(SpringSection.Cave, RaceSprings.Section(frame, 429, SpringSection.Cave, true));
+    }
+
+    [Theory]
     [InlineData("coins", 422, true)]
     [InlineData("air", 425, true)]
     [InlineData("clear", 426, true)]

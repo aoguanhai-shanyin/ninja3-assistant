@@ -112,7 +112,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private long springSeenAt, jumpOnlyUntil;
     private readonly RaceBladeApproach blades = new();
     private readonly RacePierApproach pier = new();
-    private Func<bool>? checkPierLanding;
+    private Func<bool>? checkGroundSlide;
     private readonly RaceMountainLaunch mountainLaunch = new();
     private readonly RaceMountainGap mountainGap = new();
     private readonly RaceBambooKite bambooKite = new();
@@ -190,7 +190,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
         GameScreenReader.CopyUpright(pixels, rgba);
         screen = vision.Read(frame, rgba, checkLanding: blades.Active || trialTripleSkate ||
             activity == "samescreen" && crossingUntil != 0 ||
-            activity == "multiplayer" && avoidance.CrossingSameGap);
+            activity == "multiplayer" && avoidance.CrossingSameGap,
+            startingRace: activity == "multiplayer" && !liveControlsSeen);
         openingLabel = false;
         // The ready button is actionable even though the admission banner is already up.
         admissionVisible = armed && !observedRace && screen.Phase != WeekendPhase.Ready &&
@@ -751,6 +752,31 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 ? approach.Read(rgba, spring, screen.Obscured, frame.CapturedAt) : SpringSection.None;
             int x = approach.Progress;
             bool visible = screen.ControlsVisible && !screen.Obscured;
+            // The first blade row rises into view while the last cave spring
+            // is still active. A positive sighting ends the walk immediately.
+            bool wasAtBlades = blades.Active;
+            if (blades.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
+            {
+                if (!wasAtBlades)
+                {
+                    spring = SpringSection.None;
+                    jumpOnlyUntil = 0;
+                    if (!blades.WantsJump || now < crossingUntil)
+                        combat.Movement.Stop(frame, touch);
+                    if (ducking && now < airUntil) touch.Revoke(frame, 3);
+                    status($"{label}：洞窟刀刺，按每排位置起跳，暂缓下滑。");
+                }
+                // Use the movement finger so skills stay independent. Retry a
+                // rejected jump only after a fresh observation of the blades.
+                if (blades.WantsJump && now >= crossingUntil && combat.Movement.RaceJumpPair(frame, touch))
+                    blades.Submitted(x, frame.CapturedAt);
+                UseSkills();
+                return true;
+            }
+
+            // When the step flickers, give the walk its grace period before
+            // considering another jump on the approach.
+            if (spring != SpringSection.None && FollowSprings(section)) return true;
             // Ground hazards and a safe lower route are mutually exclusive.
             // A stale view must never extend a slide across a missing deck.
             bool canSelect = visible && section == SpringSection.None;
@@ -761,13 +787,13 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 if (previousKite != kite)
                 {
                     StopCourseInputs();
-                    status($"{label}：竹林断口风筝，暂停滑步和技能，走入风筝。");
+                    status($"{label}：竹林风筝前停止补跳和技能，走入风筝。");
                 }
                 return true;
             }
             if (kite == BambooKite.ReserveSkills && previousKite != kite)
             {
-                // Keep both taps of an actual pit jump until the kite is seen.
+                // Keep both taps of an actual pit jump while the path is uncertain.
                 touch.Revoke(frame, 4);
                 if (now >= crossingUntil) touch.Revoke(frame, 5);
                 combat.ResetWeaponState();
@@ -775,11 +801,12 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 lastSkills = 0;
                 status($"{label}：竹林风筝前的鱼列，短暂保留技能。");
             }
-            SeaBoard surf = canSelect ? seaBoard.Read(rgba, x, frame.CapturedAt) : SeaBoard.None;
+            SeaBoard surf = canSelect ? seaBoard.Read(rgba, x, frame.CapturedAt, screen.GroundSlideVisible,
+                checkGroundSlide ??= vision.HasGroundSlide) : SeaBoard.None;
             var previousLaunch = bambooLaunch.Current;
             var launch = bambooLaunch.Read(rgba, x, frame.CapturedAt, canSelect);
             string? lowRoute = !canSelect || launch == BambooLaunch.Coast ? null :
-                surf == SeaBoard.Pickup ? "海面接冲浪板" :
+                surf is SeaBoard.Pickup or SeaBoard.Walk ? "海面接冲浪板" :
                 RaceBambooLane.HasLowerLane(rgba, x, following: lowerLane) ? "竹林双层绳" :
                 RaceMountainRope.HasLowerLane(rgba, x, following: lowerLane) ? "山道长绳" :
                 RaceSeaPierTraps.HasLowerLane(rgba, x, following: lowerLane) ? "码头悬空炸符" :
@@ -793,9 +820,14 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     crossingStarted = crossingUntil = airUntil = jumpOnlyUntil = 0;
                     avoidance.ForgetTerrainContinuity();
                     lowerLane = true;
-                    status($"{label}：{lowRoute}，贴地滑行避开上方障碍。");
+                    status(surf == SeaBoard.Walk
+                        ? $"{label}：冲浪板前已贴水，暂停滑跳走上板。"
+                        : $"{label}：{lowRoute}，贴地滑行避开上方障碍。");
                 }
-                combat.Movement.GroundSkate(frame, touch, stayLow: true);
+                if (surf == SeaBoard.Walk)
+                    combat.Movement.Stop(frame, touch);
+                else
+                    combat.Movement.GroundSkate(frame, touch, stayLow: true);
                 UseSkills();
                 return true;
             }
@@ -831,28 +863,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 UseSkills();
                 return true;
             }
-            bool wasAtBlades = blades.Active;
-            if (blades.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible))
-            {
-                if (!wasAtBlades)
-                {
-                    spring = SpringSection.None;
-                    jumpOnlyUntil = 0;
-                    if (!blades.WantsJump || now < crossingUntil)
-                        combat.Movement.Stop(frame, touch);
-                    if (ducking && now < airUntil) touch.Revoke(frame, 3);
-                    status($"{label}：洞窟刀刺，按每排位置起跳，暂缓下滑。");
-                }
-                // Use the movement finger so skills stay independent. Retry a
-                // rejected jump only after a fresh observation of the blades.
-                if (blades.WantsJump && now >= crossingUntil && combat.Movement.RaceJumpPair(frame, touch))
-                    blades.Submitted(x, frame.CapturedAt);
-                UseSkills();
-                return true;
-            }
             bool wasAtPier = pier.Active;
             if (pier.Read(rgba, x, frame.CapturedAt, visible, screen.GroundSlideVisible,
-                    checkPierLanding ??= vision.HasGroundSlide))
+                    checkGroundSlide ??= vision.HasGroundSlide))
             {
                 if (!wasAtPier)
                 {
@@ -908,7 +921,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 else if (RaceSpikeRows.HasMountainSpikes(rgba, x) || RaceAvoidance.HasMountainNeedles(rgba, x))
                     reason = "山道连续尖刺";
             }
-            if (reason is null && FollowSprings(section)) return true;
+            if (reason is null && section != SpringSection.None && FollowSprings(section)) return true;
             if (reason is not null)
             {
                 if (jumpOnlyUntil == 0)

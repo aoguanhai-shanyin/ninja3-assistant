@@ -3,39 +3,71 @@ using static Ninja3Worker.WeekendVision;
 
 namespace Ninja3Worker;
 
-internal enum SeaBoard { None, Pickup, Riding }
+internal enum SeaBoard { None, Pickup, Riding, Walk }
 
 internal sealed class RaceSeaBoard
 {
-    private long mountedAt;
+    private long mountedAt, pickupAt;
+    private int pickupProgress;
 
-    internal void Reset() => mountedAt = 0;
+    internal void Reset() => mountedAt = pickupAt = 0;
 
-    internal SeaBoard Read(Mat rgba, int progress, long at)
+    internal SeaBoard Read(Mat rgba, int progress, long at,
+        bool grounded = false, Func<bool>? checkLanding = null)
     {
         bool following = mountedAt != 0 && at > mountedAt && at - mountedAt <= Qpc.Milliseconds(700);
-        var state = Detect(rgba, progress, following, out bool rider);
+        var state = Detect(rgba, progress, following, out bool rider, out bool waterAhead);
         if (rider) mountedAt = at;
-        else if (!following || state == SeaBoard.Pickup || progress is < 408 or > 423) Reset();
+        else if (!following || state == SeaBoard.Pickup || progress is < 408 or > 423) mountedAt = 0;
+
+        // The slide button can still be visible in midair. Require the runner
+        // at the waterline too. Bridge only the last part of the approach
+        // where the button row can hide the board. A rider always wins.
+        bool close = state == SeaBoard.None && pickupAt != 0 && at > pickupAt &&
+            at - pickupAt <= Qpc.Milliseconds(240) && progress >= pickupProgress && progress <= 412;
+        if ((state == SeaBoard.Pickup || close) && RaceSeaObstacles.HasRisingSpikes(rgba, progress))
+        {
+            pickupAt = 0;
+            return SeaBoard.None;
+        }
+        if ((state == SeaBoard.Pickup || close) && waterAhead &&
+            Rider(rgba.AsRows<Vec4b>(), 404, 580) && (grounded || checkLanding?.Invoke() == true))
+        {
+            if (!close)
+            {
+                pickupAt = at;
+                pickupProgress = progress;
+            }
+            return SeaBoard.Walk;
+        }
+        pickupAt = 0;
         return state;
     }
 
-    internal static SeaBoard Detect(Mat rgba, int progress, bool following, out bool rider)
+    internal static SeaBoard Detect(Mat rgba, int progress, bool following, out bool rider) =>
+        Detect(rgba, progress, following, out rider, out _);
+
+    private static SeaBoard Detect(Mat rgba, int progress, bool following, out bool rider, out bool waterAhead)
     {
+        waterAhead = false;
         rider = false;
         if (progress is < 405 or > 423 || rgba.Width != FrameLoop.Width ||
             rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4)
             return SeaBoard.None;
 
         var rows = rgba.AsRows<Vec4b>();
-        int water = 0;
+        int water = 0, ahead = 0;
         for (int y = 420; y <= 552; y += 24)
         for (int x = 312; x <= 1092; x += 24)
-            if (Water(rows[y][x])) water++;
+            if (Water(rows[y][x]))
+            {
+                water++;
+                if (x >= 600) ahead++;
+            }
         if (water < 100) return SeaBoard.None;
+        waterAhead = water >= 140 && ahead >= 108;
 
-        // The loose board floats at a fixed height. The white pickup arrow
-        // must still be present and ahead of the runner before we descend.
+        // The white arrow must still be present and ahead of the runner.
         if (progress <= 412 && water >= 150)
         {
             for (int y = 464; y <= 512; y += 4)
@@ -44,10 +76,21 @@ internal sealed class RaceSeaBoard
                     return SeaBoard.Pickup;
         }
 
+        // The camera can put the board alongside the skill buttons. A cast
+        // can hide the water behind us, so check the forward strip as well.
+        // At the edge of a button only the outer red tips may be visible.
+        if (progress <= 412 && waterAhead)
+        {
+            for (int y = 514; y <= 600; y += 2)
+            for (int x = 720; x <= 1064; x += 4)
+                if ((Deck(rows[y], x) || y >= 580 && Deck(rows[y], x, 128)) && Arrow(rows, x, y))
+                    return SeaBoard.Pickup;
+        }
+
         if (progress < 408) return SeaBoard.None;
         // In flight both the rider and the board can leave the frame.
         // A board drifting away, with or without an arrow, is not a ride.
-        for (int y = 160; y <= 532; y += 4)
+        for (int y = 160; y <= 576; y += 4)
         for (int x = 424; x <= 688; x += 4)
             if (Deck(rows[y], x) && !Arrow(rows, x, y) && Rider(rows, x, y))
             {
@@ -66,10 +109,10 @@ internal sealed class RaceSeaBoard
         return SeaBoard.None;
     }
 
-    private static bool Deck(ReadOnlySpan<Vec4b> row, int x)
+    private static bool Deck(ReadOnlySpan<Vec4b> row, int x, int tip = 112)
     {
         // Both red ends and the two white panels survive a flip.
-        if (!Red(row[x - 112]) || !Red(row[x + 112])) return false;
+        if (!Red(row[x - tip]) || !Red(row[x + tip])) return false;
         int left = 0, right = 0;
         for (int dx = 24; dx <= 68; dx += 4)
         {

@@ -68,7 +68,7 @@ public sealed class RaceBambooKiteTests
     }
 
     [Fact]
-    public void TheWeaponIsReservedBeforeItLightsUpAndTheKiteAloneStopsMovement()
+    public void TheLastFishPassesBeforeTheKiteAppearsSoStopTheNextJumpOnTheClearDeck()
     {
         using var item = Read("item");
         using var charged = Read("charged");
@@ -77,7 +77,8 @@ public sealed class RaceBambooKiteTests
         var gate = new RaceBambooKite();
         BambooKite At(Mat frame, int x, int ms) => gate.Read(frame, x, at + Qpc.Milliseconds(ms), true);
         Assert.Equal(BambooKite.ReserveSkills, At(item, 669, 0));
-        Assert.Equal(BambooKite.ReserveSkills, At(charged, 671, 1000));
+        Assert.Equal(BambooKite.Walk, At(charged, 671, 1000));
+        Assert.Equal(BambooKite.Walk, At(charged, 671, 1300));
         Assert.Equal(BambooKite.Walk, At(kite, 672, 1676));
         Assert.Equal(BambooKite.Walk, At(kite, 672, 2176));
         Assert.Equal(BambooKite.None, At(kite, 672, 2726));
@@ -88,6 +89,25 @@ public sealed class RaceBambooKiteTests
         Assert.Equal(BambooKite.ReserveSkills, At(item, 669, 2000));
         Assert.Equal(BambooKite.None, At(item, 669, 2600));
         Assert.Equal(BambooKite.None, At(item, 669, 3500));
+    }
+
+    [Theory]
+    [InlineData("flat")] // fish still extend to the right
+    [InlineData("riding")] // open air, no ledge
+    public void TheApproachNeverStopsJumpingOverMissingTerrainOrAFullRowOfFish(string name)
+    {
+        using var item = Read("fast");
+        using var other = Read(name);
+        using var charged = Read("charged");
+        var gate = new RaceBambooKite();
+        long at = Qpc.Now;
+        Assert.Equal(BambooKite.ReserveSkills, gate.Read(item, 661, at, true));
+        Assert.Equal(BambooKite.ReserveSkills, gate.Read(other, 662, at + Qpc.Milliseconds(350), true));
+        Assert.Equal(BambooKite.Walk, gate.Read(charged, 663, at + Qpc.Milliseconds(650), true));
+        Assert.Equal(BambooKite.None, gate.Read(charged, 664, at + Qpc.Milliseconds(2600), true));
+        Assert.Equal(BambooKite.None, gate.Read(charged, 663, at + Qpc.Milliseconds(700), true));
+        gate.Reset();
+        Assert.Equal(BambooKite.None, gate.Read(charged, 663, at, true));
     }
 
     [Fact]

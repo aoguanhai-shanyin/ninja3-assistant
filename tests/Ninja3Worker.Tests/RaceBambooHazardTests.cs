@@ -27,6 +27,8 @@ public sealed class RaceBambooHazardTests
 
     // Counts from the 61 deck and rock samples on the approach below the first kite.
     [Theory]
+    [InlineData(677, 52, 60)] // 13:20:29.275, just before the skill covers the runway
+    [InlineData(680, 42, 55)] // 18:40:19.234, last visible deck before the wall
     [InlineData(681, 51, 56)] // 17:31:02.429
     [InlineData(681, 35, 57)] // 18:06:33.817
     [InlineData(685, 51, 56)] // the pad has just come into view
@@ -45,7 +47,7 @@ public sealed class RaceBambooHazardTests
         Cv2.Rectangle(frame, new Rect(1070, 610, 25, 30), Scalar.White, -1);
         var approach = new RaceSpringApproach();
         Assert.Equal(SpringSection.BambooFirst, approach.Read(frame, SpringSection.None, false));
-        Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 680, SpringSection.None));
+        Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 676, SpringSection.None));
         Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 691, SpringSection.None));
         Assert.Equal(SpringSection.None, RaceSprings.Section(frame, 0, SpringSection.BambooFirst));
 

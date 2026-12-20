@@ -8,6 +8,9 @@ internal enum SpringSection { None, Cave, BambooFirst, BambooLast }
 
 internal static class RaceSprings
 {
+    // Ninjutsu can cover the entire approach once the runner lands below the kite.
+    internal const int FirstBambooLanding = 677;
+
     internal static SpringSection Read(Mat rgba, SpringSection current = SpringSection.None) =>
         Section(rgba, ProgressX(rgba), current);
 
@@ -43,8 +46,7 @@ internal static class RaceSprings
 
     private static readonly Rect Background = new(135, 124, 955, 301);
 
-    internal static double CaveShare(Mat rgba) => WeekendVision.Share(rgba, Background, static p =>
-        p.Item0 > 62 && p.Item0 > p.Item1 + 8 && p.Item1 > p.Item2 + 14, 12);
+    internal static double CaveShare(Mat rgba) => WeekendVision.Share(rgba, Background, Cave, 12);
 
     internal static double BambooShare(Mat rgba) => WeekendVision.Share(rgba, Background, static p =>
         p.Item1 > 95 && p.Item1 > p.Item0 + 18 && p.Item1 > p.Item2 + 20, 12);
@@ -53,7 +55,54 @@ internal static class RaceSprings
     // can drive the runner into the vertical face. Once on top, Section takes
     // precedence so the runner walks onto the pad without another jump.
     internal static bool BeforeCaveStep(Mat rgba, int x) =>
-        x is >= 422 and <= 427 && CaveShare(rgba) >= .5;
+        x is >= 422 and <= 427 && CaveShare(rgba) >= .5 ||
+        x is >= 428 and <= 431 && ReadCaveStep(rgba) == CaveStep.Ahead;
+
+    private enum CaveStep { Unknown, Ahead, Crest }
+
+    // Find the upper deck's vertical face, with clear cave on its left and
+    // a brown lip above the rock. The standings hide the far right lip.
+    private static CaveStep ReadCaveStep(Mat rgba)
+    {
+        if (CaveShare(rgba) < .5) return CaveStep.Unknown;
+        var rows = rgba.AsRows<Vec4b>();
+        var middle = rows[362];
+        for (int edge = 176; edge <= 1264; edge += 8)
+        {
+            if (!Rock(middle[edge + 8]) ||
+                WeekendVision.Share(rgba, new(edge, 330, 16, 88), Rock, 8) < .80 ||
+                WeekendVision.Share(rgba, new(edge - 42, 330, 32, 88), Cave, 8) < .53 ||
+                edge < 1180 && WeekendVision.Share(rgba, new(edge + 12, 254, 24, 48),
+                    static p => p.Item0 > 70 && p.Item0 > p.Item1 + 14 && p.Item1 > p.Item2 + 5, 8) < .45)
+                continue;
+
+            // A blocked runner can be pushed to the left of the usual foot
+            // position. A visible body below the lip still needs the jump.
+            int left = Math.Max(0, edge - 200);
+            if (WeekendVision.Share(rgba, new(left, 345, edge - left, 127), CoolHighlight, 4) > .08)
+                return CaveStep.Ahead;
+            if (edge <= 420) return CaveStep.Crest;
+
+            // A high takeoff leaves a dark jump streak above a clear lower
+            // lane. Let this arc fall onto the deck before the shortest pad.
+            if (edge <= 720 && WeekendVision.Share(rgba, new(95, 318, Math.Min(550, edge) - 95, 160),
+                Cave, 6) >= .90)
+            {
+                if (WeekendVision.Share(rgba, new(290, 158, 210, 75),
+                    static p => p.Item0 < 84 && p.Item1 < 66 && p.Item2 < 48, 3) >= .10)
+                    return CaveStep.Crest;
+                // A lit silhouette without the streak cannot establish the arc.
+                if (WeekendVision.Share(rgba, new(290, 110, 255, 175), CoolHighlight, 3) >= .07)
+                    return CaveStep.Unknown;
+            }
+            return CaveStep.Ahead;
+        }
+        return CaveStep.Unknown;
+    }
+
+    private static bool CoolHighlight(Vec4b p) => p.Item2 > 95 && p.Item2 + 15 >= p.Item0 && p.Item1 > 85;
+    private static bool Rock(Vec4b p) => p.Item0 < 85 && p.Item1 < 58 && p.Item2 < 48;
+    private static bool Cave(Vec4b p) => p.Item0 > 62 && p.Item0 > p.Item1 + 8 && p.Item1 > p.Item2 + 14;
 
     internal static SpringSection Section(Mat rgba, int x, SpringSection current, bool confirmed = false)
     {
@@ -63,11 +112,19 @@ internal static class RaceSprings
         if (x is >= 384 and <= 401 && (confirmed || CaveShare(rgba) >= .60))
             return SpringSection.Cave;
 
-        // The step can still be ahead at x427. Stop at its crest as soon as
-        // the dark face extends under the runner, before a second skating jump.
+        // The progress marker can lead or lag the step. A visible face may
+        // override the usual entry until the launcher has taken control.
+        if (x is >= 425 and <= 431 && (current != SpringSection.Cave || x == 425))
+        {
+            var step = ReadCaveStep(rgba);
+            if (step == CaveStep.Crest || step == CaveStep.Ahead && current == SpringSection.Cave)
+                return SpringSection.Cave;
+            if (step == CaveStep.Ahead) return SpringSection.None;
+        }
+
         if (x is >= 426 and <= 446 &&
-            (x >= 428 || WeekendVision.Share(rgba, new Rect(320, 414, 86, 64), static p =>
-                p.Item0 < 85 && p.Item1 < 58 && p.Item2 < 48, 4) >= .60) &&
+            (x >= 428 || current == SpringSection.Cave ||
+                WeekendVision.Share(rgba, new Rect(320, 414, 86, 64), Rock, 4) >= .60) &&
             (confirmed && x >= 428 || CaveShare(rgba) >= .26))
             return SpringSection.Cave;
 
@@ -87,7 +144,7 @@ internal static class RaceSprings
         // Missing the kite leaves a ground launcher in front of an earlier wall.
         // A pit jump skips the pad. As the camera climbs, the deck disappears.
         // Only an existing walk may follow that arc to the next kite.
-        if (x is >= 681 and <= 692 && WeekendVision.HasJumpGlyph(rgba) &&
+        if (x is >= FirstBambooLanding and <= 692 && WeekendVision.HasJumpGlyph(rgba) &&
             (current == SpringSection.BambooFirst ? BambooShare(rgba) >= .30 :
                 x <= 690 && RaceBambooLane.BambooRunway(rgba)))
             return SpringSection.BambooFirst;
@@ -129,7 +186,7 @@ internal sealed class RaceSpringApproach
         var map = x switch
         {
             >= 374 and <= 405 or >= 414 and <= 446 => SpringSection.Cave,
-            >= 681 and <= 732 => SpringSection.BambooFirst,
+            >= RaceSprings.FirstBambooLanding and <= 732 => SpringSection.BambooFirst,
             _ => SpringSection.None
         };
         if (map == SpringSection.None) return SpringSection.None;

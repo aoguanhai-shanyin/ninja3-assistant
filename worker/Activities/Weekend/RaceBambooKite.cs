@@ -19,8 +19,8 @@ internal sealed class RaceBambooKite
             return Current = BambooKite.None;
 
         var rows = rgba.AsRows<Vec4b>();
-        // The kite can arrive as early as x663. Its cross and ledge, never the
-        // progress pointer or the approach alone, may stop skating and dodging.
+        // The kite can arrive as early as x663. Its cross and ledge confirm
+        // the last step even when an effect hid the approach.
         if (sightedAt != 0)
             return Current = Current == BambooKite.Walk && at - sightedAt < Qpc.Milliseconds(1050)
                 ? BambooKite.Walk : BambooKite.None;
@@ -33,8 +33,13 @@ internal sealed class RaceBambooKite
         // The forward weapon can start before the kite enters the screen.
         // The last row of fish and the red pickup allow a brief skill hold.
         if (reservedAt != 0)
-            return Current = Current == BambooKite.ReserveSkills && at - reservedAt < Qpc.Milliseconds(2600)
-                ? BambooKite.ReserveSkills : BambooKite.None;
+        {
+            if (Current == BambooKite.None || at - reservedAt >= Qpc.Milliseconds(2600))
+                return Current = BambooKite.None;
+            // A double jump after the last fish carries the runner above the
+            // sail. Walk only with a continuous deck ahead after the red pickup.
+            return Current = OnRunway(rows, finishing: true) ? BambooKite.Walk : BambooKite.ReserveSkills;
+        }
         // On the faster approach the pickup crosses the screen at x661.
         // The fish row and the runway still have to be present together.
         if (progress > 671 || !OnRunway(rows)) return Current = BambooKite.None;
@@ -48,20 +53,25 @@ internal sealed class RaceBambooKite
         Current = BambooKite.None;
     }
 
-    private static bool OnRunway(MatRowAccessor<Vec4b> rows)
+    private static bool OnRunway(MatRowAccessor<Vec4b> rows, bool finishing = false)
     {
-        int first = 0, last = 0, fish = 0, floor = 0;
+        int first = 0, last = 0, fish = 0, floor = 0, ahead = 0;
         var row = rows[480];
         var deck = rows[512];
         for (int x = 480; x < 1140; x += 4)
         {
-            if (Jade(deck[x])) floor++;
+            if (Jade(deck[x]))
+            {
+                floor++;
+                if (x is >= 872 and < 1056) ahead++;
+            }
             var p = row[x];
             if (p.Item0 < 205 || p.Item1 is < 108 or > 232 ||
                 p.Item0 - p.Item2 < 108 || p.Item1 - p.Item2 < 50) continue;
             if (fish++ == 0) first = x;
             last = x;
         }
+        if (finishing) return floor >= 100 && ahead >= 25 && last <= 800;
         if (floor < 70 || fish < 8 || last - first < 140) return false;
         int red = 0;
         for (int y = 430; y < 454; y += 4)

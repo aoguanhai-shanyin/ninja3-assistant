@@ -59,7 +59,12 @@ internal static class RaceSeaObstacles
     // upper ring still needs the current jump, even with no row to track.
     internal static bool HasPierLaunch(Mat rgba, int progress)
     {
-        if (progress is < 463 or > 471 || PierEdge(rgba, progress, false, out _) != 0)
+        if (progress is < 463 or > 471 || rgba.Width != FrameLoop.Width ||
+            rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4)
+            return false;
+
+        if (progress <= 467 && IceOverPier(rgba.AsRows<Vec4b>())) return true;
+        if (PierEdge(rgba, progress, false, out _) != 0)
             return false;
 
         // The top of this ring is off-screen. A dark rim and a luminous lip
@@ -97,6 +102,62 @@ internal static class RaceSeaObstacles
             return count;
         }
     }
+
+    // In the fourth row the ice burst destroys the posts and hides the
+    // upper ring. Preserve the rising pair before the dive, while the
+    // near half of the same pier and the clear jump arc are still visible.
+    private static bool IceOverPier(MatRowAccessor<Vec4b> rows)
+    {
+        int violet = 0, white = 0;
+        for (int band = 246; band <= 462; band += 108)
+        {
+            int before = violet + white;
+            for (int y = band; y < band + 108; y += 18)
+            {
+                var row = rows[y];
+                for (int x = 792; x <= 1140; x += 18)
+                {
+                    var p = row[x];
+                    if (p.Item2 >= 210 && p.Item0 >= 110 && p.Item1 <= p.Item0 + 40 &&
+                        p.Item2 >= p.Item0 + 35) violet++;
+                    else if (p.Item2 >= 230 && p.Item0 >= 198 && p.Item1 >= 210) white++;
+                }
+            }
+            if (violet + white - before < 8) return false;
+        }
+        if (violet < 40 || white < 12) return false;
+
+        // Follow the camera during takeoff. A rope has no matching
+        // crossbeam. A break underfoot cancels even during a full flash.
+        for (int y = 434; y <= 562; y += 8)
+        {
+            int beams = 0, above = 0, below = 0;
+            for (int x = 144; x <= 1080; x += 12)
+            {
+                var deck = rows[y][x];
+                var beam = rows[y + 18][x];
+                if (Water(deck) && Water(beam))
+                {
+                    beams = 0;
+                    break;
+                }
+                if (x > 720) continue;
+                if (IsPierBeam(deck, beam)) beams++;
+                if (Water(rows[y - 38][x])) above++;
+                if (Water(rows[y + 54][x])) below++;
+            }
+            if (beams >= 25 && above >= 18 && below >= 18 && above + below >= 48)
+                return FirstPair(rows, 382, end: 1192, minimum: 376) == 0 &&
+                    (y == 498 || FirstPair(rows, y - 116, end: 1192, minimum: 376) == 0) &&
+                    ClearAbove(rows, 740);
+        }
+        return false;
+    }
+
+    private static bool IsPierBeam(Vec4b deck, Vec4b beam) =>
+        deck.Item0 < 32 && deck.Item1 is >= 50 and <= 135 &&
+        deck.Item2 is >= 65 and <= 157 && deck.Item2 - deck.Item1 is >= -6 and <= 34 &&
+        beam.Item0 < 40 && beam.Item1 <= 90 && beam.Item2 <= 110;
 
     private static bool HasSea(MatRowAccessor<Vec4b> rows)
     {
@@ -168,9 +229,7 @@ internal static class RaceSeaObstacles
             var deck = rows[498][x];
             var beam = rows[516][x];
             if (Water(deck) && Water(beam)) return -1;
-            if (deck.Item0 < 32 && deck.Item1 is >= 50 and <= 135 &&
-                deck.Item2 is >= 65 and <= 157 && deck.Item2 - deck.Item1 is >= -6 and <= 34 &&
-                beam.Item0 < 40 && beam.Item1 <= 90 && beam.Item2 <= 110) beams++;
+            if (IsPierBeam(deck, beam)) beams++;
             if (Water(rows[552][x])) below++;
         }
         if (beams < 44 || below < 36 || !HasSea(rows)) return -1;

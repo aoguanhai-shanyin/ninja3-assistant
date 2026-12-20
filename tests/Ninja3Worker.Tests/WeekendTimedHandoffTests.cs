@@ -54,6 +54,54 @@ public sealed class WeekendTimedHandoffTests
         }
     }
 
+    [LocalReplay(Running)]
+    public async Task ADisappearingStepCannotRestartJumpingOnTheCaveSpring()
+    {
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var model = await WeekendModel.Open(Path.Combine(Assets, "weekend-matcher"), offlineCpu: true);
+        var events = new List<string>();
+        using var race = new WeekendRace(Assets, ocr, model, "multiplayer", "unlimited",
+            clock: () => Start, report: events.Add);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long seq = 0;
+        using var shot = Cv2.ImRead(Path.Combine(Root!, Running));
+        // Only the course marker, cave colour and step edge change between frames.
+        var cave = new Scalar(39, 91, 147);
+        Cv2.Rectangle(shot, new Rect(135, 124, 955, 301), cave, -1);
+        await Feed(424, crest: false);
+        Assert.Contains(events, value => value.Contains("洞窟弹簧前的高台"));
+        await Feed(426, crest: true);
+        Assert.Contains(events, value => value.Contains("洞窟连跳"));
+        int before = device.Presses.Count;
+        await Feed(427, crest: false);
+        await Feed(428, crest: false);
+        await Feed(433, crest: false);
+        Assert.Single(events, value => value.Contains("洞窟弹簧前的高台"));
+        Assert.Empty(device.Presses.Skip(before));
+
+        async Task Feed(int x, bool crest)
+        {
+            var blue = new Scalar(163, 82, 47);
+            Cv2.Rectangle(shot, new Rect(238, 35, 712, 24), Scalar.Black, -1);
+            Cv2.Rectangle(shot, new Rect(x - 21, 35, 43, 9), blue, -1);
+            Cv2.FillConvexPoly(shot, [new(x - 10, 44), new(x + 10, 44), new(x, 59)], blue);
+            Cv2.Rectangle(shot, new Rect(320, 414, 86, 64), crest ? Scalar.Black : cave, -1);
+            var pixels = SimulationReplay.ToCapture(shot);
+            for (int i = 0; i < 6; i++)
+            {
+                Assert.True(touch.TryStamp(++seq, out var stamp));
+                race.Recognize(stamp, pixels);
+                bool fresh = Qpc.Now - stamp.CapturedAt < Qpc.Milliseconds(180);
+                race.Decide(stamp, touch);
+                await Task.Delay(40);
+                if (fresh) return;
+            }
+            Assert.Fail("No fresh race frame");
+        }
+    }
+
     [LocalReplay(Shots + "pressed.png", Shots + "pressed-glint.png", Live + "start-loading.png",
         Live + "start-queued.png", Shots + "admitted.png")]
     public async Task CompressedStartButtonRetriesOnlyAnUnconfirmedMatch()
