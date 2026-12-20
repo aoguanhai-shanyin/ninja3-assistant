@@ -171,6 +171,8 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
                 int.TryParse(number.Text, out int amount) ? amount : reader.TrialFoodTemplate();
             if (food is null && ShowsSingleRice(bgra))
                 food = 1;
+            if (food is null && ShowsFiveRice(bgra))
+                food = 5;
             if (food is null && cachedFood is { } cached)
             {
                 using var current = new Mat(bgra, Counter);
@@ -405,6 +407,38 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
             for (int x = Counter.Left; x < Counter.Right; x++)
             {
                 bool ink = digit.Contains(new Point(x, y)) && (y < digit.Top + 2 || x >= digit.Left + 2);
+                if (Glyph(row[x]) != ink)
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    internal static unsafe bool ShowsFiveRice(Mat bgra)
+    {
+        if (bgra.Type() != MatType.CV_8UC4 || bgra.Width < Counter.Right || bgra.Height < Counter.Bottom)
+            return false;
+        // A lone 5 has an upper-left stem, a lower-right arc and three horizontal
+        // strokes. Require the complete shape and a clear margin on both sides.
+        for (int y = Counter.Top; y < Counter.Bottom; y++)
+        {
+            Vec4b* row = (Vec4b*)bgra.Ptr(y);
+            for (int x = Counter.Left; x < Counter.Right; x++)
+            {
+                int dx = x - 1193;
+                bool ink = (y - 42) switch
+                {
+                    0 => dx is >= 1 and <= 7,
+                    1 or 5 => dx is >= 1 and <= 6,
+                    2 or 3 => dx is 1 or 2,
+                    4 => dx is >= 1 and <= 5,
+                    6 => dx is >= 5 and <= 7,
+                    7 or 8 => dx is 6 or 7,
+                    9 => dx is 0 or >= 5 and <= 7,
+                    10 or 11 => dx is >= 0 and <= 6,
+                    12 => dx == 3,
+                    _ => false
+                };
                 if (Glyph(row[x]) != ink)
                     return false;
             }

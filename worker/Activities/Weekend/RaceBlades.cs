@@ -112,3 +112,67 @@ internal sealed class RaceBladeApproach
         WantsJump = false;
     }
 }
+
+internal static class RaceCaveLane
+{
+    // The up and down blades alternate on one rope. Keep the jump edges
+    // through the pickup trail until the runner can clear the step at its end.
+    internal static bool HasSpikeRope(Mat rgba, int progress)
+    {
+        if (progress is < 610 or > 627 || !InCave(rgba)) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 486; y <= 522; y += 6)
+        {
+            var line = rows[y];
+            var above = rows[y - 14];
+            var below = rows[y + 14];
+            int dark = 0, thin = 0;
+            for (int x = 160; x <= 856; x += 12)
+            {
+                if (Maximum(line[x]) > 32) continue;
+                dark++;
+                if (Maximum(above[x]) > 48 && Maximum(below[x]) > 48) thin++;
+            }
+            if (dark >= 43 && thin >= 21) return true;
+        }
+        return false;
+    }
+
+    // A black pool with a violet edge lies on the floor after the step and
+    // again under the spiders. Exclude the underside of suspended platforms
+    // and leave the final gap to the normal crossing logic.
+    internal static bool HasGroundPool(Mat rgba, int progress)
+    {
+        if (progress is not (>= 627 and <= 639 or >= 674 and <= 690) || !InCave(rgba)) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        // As the camera climbs the first ledge its top starts high on screen.
+        for (int y = progress <= 639 ? 336 : 450; y <= 576; y += 6)
+        {
+            var body = rows[y];
+            var above = rows[y - 42];
+            var lip = rows[y + 24];
+            var floor = rows[y + 72];
+            int run = 0, clear = 0, rim = 0, rock = 0;
+            for (int x = 336; x <= 1032; x += 8)
+            {
+                if (Maximum(body[x]) > 32)
+                {
+                    run = clear = rim = rock = 0;
+                    continue;
+                }
+                var a = above[x];
+                var p = lip[x];
+                if (a.Item0 > 50 && a.Item0 > a.Item1 + 11 && a.Item1 > a.Item2 + 10) clear++;
+                if (p.Item2 > 46 && p.Item2 > p.Item0 + 7 && p.Item0 > p.Item1 + 11 &&
+                    p.Item2 > p.Item1 + 34) rim++;
+                if (Maximum(floor[x]) <= 76) rock++;
+                if (++run >= 17 && clear >= 9 && rim >= 4 && rock >= 11) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool InCave(Mat rgba) =>
+        rgba.Width == FrameLoop.Width && rgba.Height == FrameLoop.Height &&
+        rgba.Type() == MatType.CV_8UC4 && RaceSprings.CaveShare(rgba) >= .55;
+}

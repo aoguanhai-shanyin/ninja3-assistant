@@ -9,15 +9,50 @@ internal static class RaceSeaObstacles
     {
         bool surf = progress is >= 350 and <= 430;
         bool pier = progress is >= 450 and <= 515;
-        if ((!surf && !pier) || rgba.Width != FrameLoop.Width ||
+        bool late = progress is >= 729 and <= 784;
+        if ((!surf && !pier && !late) || rgba.Width != FrameLoop.Width ||
             rgba.Height != FrameLoop.Height || rgba.Type() != MatType.CV_8UC4)
             return false;
 
         // Rising poles and pier spikes have different heights. The camera can
         // also shift the final group of poles down to the pier's sampling band.
         var rows = rgba.AsRows<Vec4b>();
+        if (late) return HasLateRow(rows);
         if ((!surf || FirstPair(rows, 304) == 0) && FirstPair(rows, 382) == 0) return false;
         return HasSea(rows);
+    }
+
+    // After the last puffer school the camera moves the tips from the
+    // horizon to the controls. The long row below the paired rings has
+    // much narrower spacing than the earlier pier. Match both silver edges,
+    // the dark shafts and water on both sides at the same height.
+    private static bool HasLateRow(MatRowAccessor<Vec4b> rows)
+    {
+        int water = 0;
+        for (int x = 440; x <= 1200; x += 24)
+        {
+            if (Water(rows[416][x])) water++;
+            if (Water(rows[488][x])) water++;
+            if (Water(rows[560][x])) water++;
+        }
+        if (water < 36) return false;
+
+        for (int y = 368; y <= 656; y += 24)
+        {
+            var tips = rows[y];
+            var sides = rows[y + 24];
+            var bases = rows[y + 48];
+            int previous = 0;
+            for (int x = 440; x <= 1200; x += 4)
+            {
+                if (Maximum(tips[x]) > 54 || Minimum(tips[x - 8]) < 158 ||
+                    Maximum(bases[x - 4]) > 60 ||
+                    !Water(sides[x - 24]) || !Water(sides[x + 24])) continue;
+                if (x >= 596 && x - previous is >= 48 and <= 116) return true;
+                previous = x;
+            }
+        }
+        return false;
     }
 
     // After the fourth row an ice attack can clear every post. A real

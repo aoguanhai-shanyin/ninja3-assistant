@@ -56,6 +56,82 @@ internal static class RaceBambooLane
         return false;
     }
 
+    // Ink clouds move through the fish trail. Keep both jump edges only
+    // for a wide low cloud above the jade deck, before the kite runway.
+    internal static bool HasLowInk(Mat rgba, int progress)
+    {
+        if (progress is < 644 or > 660 || !BambooRunway(rgba)) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 408; y <= 456; y += 12)
+        {
+            var middle = rows[y];
+            var above = rows[y - 100];
+            var shoulder = rows[y - 20];
+            int run = 0, clear = 0, thick = 0;
+            for (int x = 368; x <= 1088; x += 8)
+            {
+                if (!Mist(middle[x]))
+                {
+                    run = clear = thick = 0;
+                    continue;
+                }
+                if (above[x].Item1 > 100) clear++;
+                if (Mist(shoulder[x])) thick++;
+                if (++run >= 19 && clear >= 10 && thick >= 12) return true;
+            }
+        }
+        return false;
+
+        static bool Mist(Vec4b p) => p.Item0 < 32 && p.Item1 < 62 && p.Item2 < 66 &&
+            p.Item1 > p.Item0 + 5 && p.Item2 > p.Item0 + 5;
+    }
+
+    // After the kite drops the runner, a low bird at y400-440 becomes
+    // a black streak. Its orange eye remains between the dark wing edges.
+    internal static bool HasLowBird(Mat rgba, int progress)
+    {
+        if (progress is < 695 or > 705 || !BambooRunway(rgba)) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 392; y <= 440; y += 4)
+        {
+            var line = rows[y];
+            for (int x = 360; x <= 972; x += 4)
+            {
+                if (!Eye(line[x]) || !Eye(line[x - 4]) || !Eye(line[x + 4])) continue;
+                if (Wing(rows[y - 12][x]) && Wing(rows[y + 12][x]) &&
+                    (Wing(rows[y - 8][x - 16]) || Wing(rows[y + 8][x + 16]))) return true;
+            }
+        }
+        return false;
+
+        static bool Eye(Vec4b p) => p.Item0 > 183 && p.Item1 is > 100 and < 216 &&
+            p.Item0 - p.Item1 > 16 && p.Item1 - p.Item2 > 60;
+        static bool Wing(Vec4b p) => p.Item0 < 181 && p.Item1 < 45 && p.Item2 < 45;
+    }
+
+    internal static bool BambooRunway(Mat rgba, bool landing = false)
+    {
+        if (rgba.Width != FrameLoop.Width || rgba.Height != FrameLoop.Height ||
+            rgba.Type() != MatType.CV_8UC4 || RaceSprings.BambooShare(rgba) < .68) return false;
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 516; y <= (landing ? 612 : 516); y += 16)
+            if (HasRunway(rows[y], rows[y + 52])) return true;
+        return false;
+    }
+
+    private static bool HasRunway(ReadOnlySpan<Vec4b> deck, ReadOnlySpan<Vec4b> baseRow)
+    {
+        int jade = 0, stone = 0;
+        for (int x = 304; x <= 1024; x += 12)
+        {
+            var p = deck[x];
+            if (p.Item0 < 55 && p.Item1 >= 99 && p.Item2 >= 71 && p.Item2 - p.Item0 > 49 &&
+                p.Item1 - p.Item2 is >= 2 and <= 57) jade++;
+            if (WeekendVision.Maximum(baseRow[x]) < 90) stone++;
+        }
+        return jade >= 33 && stone >= 31;
+    }
+
     private static bool ContinuousRope(MatRowAccessor<Vec4b> rows, int y)
     {
         var line = rows[y];

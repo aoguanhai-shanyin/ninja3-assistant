@@ -36,13 +36,16 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
     private (string Kind, int Distance, long Time)? previous;
     private (int Distance, long Time)? priorPit;
     private double speed;
-    private int crossingLead, gapLead, clearFrames;
+    private int crossingLead, gapLead;
+    private long clearSince;
     internal bool CrossingSameGap => crossingLead != 0;
 
     // Update the latch only after the touch loop has accepted a real crossing.
     internal void PitSubmitted()
     {
-        if (multiplayer && LastDodge == "pit") crossingLead = gapLead;
+        if (!multiplayer || LastDodge != "pit") return;
+        crossingLead = gapLead;
+        clearSince = 0;
     }
     private bool brawlHazardObserved;
     private long brawlHazardUntil;
@@ -226,11 +229,14 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         {
             if (hazard != "pit")
             {
-                if (++clearFrames >= 2) crossingLead = 0;
+                // Two samples may be only 17 ms apart at 60 Hz. Require
+                // clear ground to persist across the brief foreground flash.
+                if (clearSince == 0) clearSince = at;
+                else if (at - clearSince >= Qpc.Milliseconds(40)) crossingLead = 0;
             }
             else
             {
-                clearFrames = 0;
+                clearSince = 0;
                 if (gapLead >= crossingLead + 120) crossingLead = 0;
                 else crossingLead = Math.Min(crossingLead, gapLead);
             }
@@ -953,7 +959,8 @@ internal sealed class RaceAvoidance(bool brawl = false, string? spikeImage = nul
         prior = null;
         previous = null;
         priorPit = null;
-        crossingLead = gapLead = clearFrames = 0;
+        crossingLead = gapLead = 0;
+        clearSince = 0;
         speed = 0;
         LastDodge = null;
     }

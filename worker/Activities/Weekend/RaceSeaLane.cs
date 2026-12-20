@@ -23,6 +23,10 @@ internal static class RaceSeaLane
         // Foreground leaves or the runner can hide part of the last school.
         // Never start a new slide from this weaker surface evidence.
         bool canFollow = following && progress is >= 683 and <= 720;
+        // Just before the first bridge the runner can cover the left edge
+        // of the water samples. Require every point ahead to stay clear.
+        bool opening = progress is >= 297 and <= 306;
+        bool clearAhead = opening, runnerOverlap = false;
         bool occluded = false;
         int water = 0;
         for (int x = 558; x <= 1098; x += 18)
@@ -30,10 +34,13 @@ internal static class RaceSeaLane
             int column = 0;
             for (int y = 390; y <= 552; y += 18)
                 if (Water(rows[y][x])) column++;
+            if (x >= 648 && column < 10) clearAhead = false;
             if (column < 7)
             {
-                if (!canFollow || column < 4) return false;
-                occluded = true;
+                if (column < 4) return false;
+                if (opening && x < 648) runnerOverlap = true;
+                else if (canFollow) occluded = true;
+                else return false;
             }
             water += column;
         }
@@ -46,7 +53,7 @@ internal static class RaceSeaLane
         // Demand separate red eyes with round grey bodies overhead. A diving
         // puffer near the runner vetoes the whole school, even on clear water.
         int left = int.MaxValue, right = 0;
-        int bottom = canFollow ? 540 : 492;
+        int bottom = canFollow || opening ? 540 : 492;
         for (int y = 132; y <= bottom; y += 6)
         {
             var row = rows[y];
@@ -56,6 +63,7 @@ internal static class RaceSeaLane
             {
                 if (!Puffer(rows, row[x], x, y)) continue;
                 if (y >= 324) return false;
+                if (y >= 252) clearAhead = false;
                 left = Math.Min(x, left);
                 right = Math.Max(x, right);
             }
@@ -64,10 +72,10 @@ internal static class RaceSeaLane
         // Never relax both the number of fish and the surface evidence.
         bool lastFish = right - left < 126;
         if (lastFish && (!canFollow || occluded || left > 840)) return false;
-        if (occluded && right < 600) return false;
+        if (occluded && right < 600 || runnerOverlap && !clearAhead) return false;
 
         // The runner's wake confirms the low route at all three schools.
-        int foam = 0, required = occluded ? 42 : lastFish ? 28 : 14;
+        int foam = 0, required = occluded || runnerOverlap ? 42 : lastFish ? 28 : 14;
         for (int y = 420; y <= 564; y += 6)
         for (int x = 240; x <= 444; x += 6)
         {
@@ -80,16 +88,27 @@ internal static class RaceSeaLane
         // Require a long, thin white crest bounded by water between the slide
         // and weapon buttons. Never infer a route from open blue sea alone.
         if (progress > 320) return false;
-        for (int y = 600; y <= 702; y += 6)
+        // At the second school the wave curls away from the left buttons.
+        // A shorter crest or the gap between the weapons only counts below
+        // a high pair with an entirely clear approach.
+        // With the high pair and a clear approach already confirmed,
+        // a thin crest can fit entirely between two six-pixel rows.
+        return HasCrest(rows, 246, 330, clearAhead ? 8 : 12, clearAhead ? 1 : 6) ||
+            clearAhead && HasCrest(rows, 696, 846, 12, 1);
+    }
+
+    private static bool HasCrest(MatRowAccessor<Vec4b> rows, int left, int right, int required, int rowStep)
+    {
+        for (int y = 600; y <= 702; y += rowStep)
         {
             int run = 0;
-            for (int x = 246; x <= 330; x += 6)
+            for (int x = left; x <= right; x += 6)
             {
                 var p = rows[y][x];
                 bool crest = p.Item0 >= 148 && p.Item1 >= 210 && p.Item2 >= 210 &&
                     Water(rows[y - 12][x]) && Water(rows[y + 12][x]);
                 run = crest ? run + 1 : 0;
-                if (run >= 12) return true;
+                if (run >= required) return true;
             }
         }
         return false;

@@ -103,6 +103,30 @@ internal sealed class RaceBoard
     private static bool Gold(Vec4b p) => p.Item0 >= 238 &&
         p.Item1 is >= 180 and <= 228 && p.Item2 is >= 30 and <= 124;
 
+    // A stationary pickup has a much narrower stripe than a flipping ride.
+    // Check the runner's lane above it, not a figure on the step below.
+    internal static ScreenPoint? OpeningPickup(Mat rgba, bool following = false)
+    {
+        if (!IsFrame(rgba) || !OnMountain(rgba)) return null;
+        var rows = rgba.AsRows<Vec4b>();
+        for (int y = 224; y <= (following ? 620 : 420); y += 4)
+        {
+            var row = rows[y];
+            for (int x = following ? 420 : 560; x <= 928; x += 4)
+            {
+                if (!Gold(row[x - 60]) || !Gold(row[x + 60])) continue;
+                // The skill buttons can hide the centre and tips on descent.
+                // Both exposed sides and the white arrow must still be there.
+                if (HasArrow(rows, x, y, 8) && (following ||
+                    Gold(row[x - 32]) && Gold(row[x + 32]) &&
+                    HasBlackEnds(rows, x - 76, x + 76, y) &&
+                    HasRider(rows, 480, Math.Min(320, y + 36), 2)))
+                    return new(x, y);
+            }
+        }
+        return null;
+    }
+
     private static bool OnMountain(Mat rgba) =>
         WeekendVision.Share(rgba, new(135, 124, 955, 301), static p =>
             p.Item2 > 108 && p.Item2 > p.Item1 + 19 && p.Item1 > p.Item0 + 24, 12) >= .55;

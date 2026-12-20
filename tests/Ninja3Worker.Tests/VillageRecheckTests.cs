@@ -134,6 +134,45 @@ public sealed class VillageRecheckTests
     }
 
     [LocalReplay(FiveRice)]
+    [InlineData(FiveRice, true)]
+    [InlineData(FourRice, false)]
+    [InlineData(NoRice, false)]
+    public void FiveRiceRequiresTheCompleteSingleDigit(string file, bool expected)
+    {
+        using var image = Cv2.ImRead(Path.Combine(Root!, file));
+        using var wallet = new Mat();
+        Cv2.CvtColor(image, wallet, ColorConversionCodes.BGR2BGRA);
+        Assert.Equal(expected, VillageSweep.ShowsFiveRice(wallet));
+        if (!expected) return;
+
+        using var digit = new Mat(wallet, new Rect(1193, 42, 8, 13));
+        using var extra = new Mat(wallet, new Rect(1181, 42, 8, 13));
+        digit.CopyTo(extra);
+        Assert.False(VillageSweep.ShowsFiveRice(wallet));
+        extra.SetTo(Scalar.Black);
+        Assert.True(VillageSweep.ShowsFiveRice(wallet));
+        wallet.Set(54, 1201, new Vec4b(255, 255, 255, 255));
+        Assert.False(VillageSweep.ShowsFiveRice(wallet));
+        wallet.Set(54, 1201, new Vec4b(0, 0, 0, 255));
+        Cv2.Rectangle(wallet, new Rect(1194, 44, 2, 2), Scalar.Black, -1);
+        Assert.False(VillageSweep.ShowsFiveRice(wallet));
+        digit.SetTo(Scalar.Black);
+        Assert.False(VillageSweep.ShowsFiveRice(wallet));
+    }
+
+    [Fact]
+    public void FiveRiceRejectsOneAndMissingWallet()
+    {
+        using var wallet = new Mat(720, 1280, MatType.CV_8UC4, Scalar.Black);
+        Cv2.Rectangle(wallet, new Rect(1195, 42, 4, 2), Scalar.White, -1);
+        Cv2.Rectangle(wallet, new Rect(1197, 44, 2, 10), Scalar.White, -1);
+        Assert.True(VillageSweep.ShowsSingleRice(wallet));
+        Assert.False(VillageSweep.ShowsFiveRice(wallet));
+        using var cropped = new Mat(wallet, new Rect(0, 0, 1173, 720));
+        Assert.False(VillageSweep.ShowsFiveRice(cropped));
+    }
+
+    [LocalReplay(FiveRice)]
     [InlineData(480, 180, false)]
     [InlineData(180, 330, false)]
     [InlineData(480, 180, true)]
@@ -167,15 +206,22 @@ public sealed class VillageRecheckTests
         Assert.Empty(device.Presses);
 
         now = start.AddMinutes(30);
+        // Selection and sweep each require a new full-screen read before the tap.
+        long beforeSelection = ocr.Submissions;
+        await Until(recovered, () => Volatile.Read(ref device.UpCount) >= 1);
+        var stage = Assert.Single(device.Presses);
+        Assert.InRange(stage.X, 694, 701);
+        Assert.Equal(262, stage.Y);
+        Assert.Equal(1, ocr.Submissions - beforeSelection);
+
         await Until(recovered, () => Volatile.Read(ref device.UpCount) >= 2);
+        var expected = new[] { stage, new ScreenPoint(895, 649) };
+        Assert.Equal(expected, device.Presses);
+        Assert.Equal(2, ocr.Submissions - beforeSelection);
         await Until(Capture(NoRice), () => checks.Count == 2);
         Assert.Equal(2, Volatile.Read(ref starts));
         Assert.Equal(start.AddMinutes(nextMinutes), checks.Last());
-        Assert.Collection(device.Presses, stage =>
-        {
-            Assert.InRange(stage.X, 694, 701);
-            Assert.Equal(262, stage.Y);
-        }, sweep => Assert.Equal(new ScreenPoint(895, 649), sweep));
+        Assert.Equal(expected, device.Presses);
 
         static byte[] Capture(string name)
         {

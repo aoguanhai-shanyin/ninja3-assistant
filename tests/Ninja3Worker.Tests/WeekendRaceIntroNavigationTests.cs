@@ -56,17 +56,80 @@ public sealed class WeekendRaceIntroNavigationTests
     public Task MatchAdmissionBlocksTheDimmedArrowAndStartButton() =>
         ReturnViaHall(Capture(Glare), Capture(Screens + "race-admitted.png"), Capture(Lobby), new(53, 38));
 
-    [LocalReplay(Lobby, Glare, Race + "matching-185.png")]
-    public Task IdleRaceLobbyReturnsOnlyWhileTheStartButtonIsVisible()
+    [Fact]
+    public void APlayButtonConfirmsOnlyTheBackArrowOnTheRankingPage()
     {
-        using var lobby = Cv2.ImRead(Path.Combine(Root!, Lobby));
+        using var lobby = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(65, 113, 185, 255));
+        // Synthetic arrow, ranking tabs and the play button. No player names or artwork.
+        Cv2.Rectangle(lobby, new Rect(35, 35, 34, 6), Scalar.White, -1);
+        Cv2.Rectangle(lobby, new Rect(35, 24, 14, 28), Scalar.White, -1);
+        Cv2.Rectangle(lobby, new Rect(78, 94, 129, 8), Scalar.White, -1);
+        Cv2.Rectangle(lobby, new Rect(473, 94, 103, 8), Scalar.White, -1);
+        Cv2.Rectangle(lobby, new Rect(845, 626, 292, 65), Scalar.Black, -1);
+        Cv2.Rectangle(lobby, new Rect(858, 633, 80, 46), new Scalar(225, 85, 52, 255), -1);
+        Cv2.FillConvexPoly(lobby, [new(891, 643), new(891, 671), new(913, 657)], Scalar.White);
+        Cv2.Rectangle(lobby, new Rect(970, 650, 115, 8), Scalar.White, -1);
+        Assert.Equal(new ScreenPoint(53, 38), TaskMenuNavigation.ReadRaceMenuBack(lobby));
+
+        foreach (var missing in new[] { new Rect(20, 10, 60, 62), new Rect(78, 90, 129, 26),
+            new Rect(473, 90, 103, 26), new Rect(858, 633, 30, 46), new Rect(890, 642, 26, 31),
+            new Rect(970, 642, 115, 28), new Rect(948, 633, 181, 48) })
+        {
+            using var covered = lobby.Clone();
+            Cv2.Rectangle(covered, missing, Scalar.All(130), -1);
+            Assert.Null(TaskMenuNavigation.ReadRaceMenuBack(covered));
+        }
+    }
+
+    [LocalReplay(Screens + "race-spectate-lobby.png", Screens + "race-spectate-after-score.png", Race + "matching-185.png")]
+    public Task SpectateLobbyReturnsOnlyAfterRecheckingTheArrow() =>
+        VerifyMatchingTransition(Screens + "race-spectate-lobby.png", Screens + "race-spectate-after-score.png");
+
+    [LocalReplay(Screens + "race-admitted.png", Screens + "race-spectate-after-score.png", "assets/ocr/ppocrv6-small/det.onnx")]
+    public async Task RotationDoesNotExitMatchAdmissionBasedOnRankingText()
+    {
+        string assets = Path.Combine(Root!, "assets");
+        await using var ocr = new OcrQueue(assets);
+        using var rotation = new WeekendRotation(assets, ocr, WeekendRotation.ParseOptions("multiplayer=unlimited"),
+            (_, _) => throw new InvalidOperationException("未确认活动卡片时不应启动子活动。"), _ => { });
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        await Observe("race-admitted.png", () => ocr.Submissions >= 3);
+        Assert.Empty(device.Presses);
+        await Observe("race-spectate-after-score.png", () => Volatile.Read(ref device.UpCount) == 1);
+        Assert.Equal(new ScreenPoint(53, 38), Assert.Single(device.Presses));
+        Assert.False(rotation.Completion.IsCompleted);
+
+        async Task Observe(string name, Func<bool> done)
+        {
+            byte[] pixels = Capture(Screens + name);
+            long deadline = Qpc.Now + Qpc.Milliseconds(9000);
+            while (!done() && Qpc.Now < deadline)
+            {
+                Assert.True(touch.TryStamp(++sequence, out var frame));
+                rotation.Recognize(frame, pixels);
+                rotation.Decide(frame, touch);
+                await Task.Delay(50);
+            }
+            Assert.True(done());
+        }
+    }
+
+    [LocalReplay(Lobby, Glare, Race + "matching-185.png")]
+    public Task IdleRaceLobbyReturnsOnlyWhileTheStartButtonIsVisible() => VerifyMatchingTransition(Lobby, Glare);
+
+    private static Task VerifyMatchingTransition(string initial, string resumed)
+    {
+        using var lobby = Cv2.ImRead(Path.Combine(Root!, initial));
         using var matching = Cv2.ImRead(Path.Combine(Root!, Race + "matching-185.png"));
-        // Keep the current leaderboard and back arrow but replace the start button with the matching strip.
+        // Keep the current leaderboard and back arrow but replace the action button with the matching strip.
         var region = new Rect(810, 630, 470, 90);
         using var strip = matching.SubMat(region);
         using var button = lobby.SubMat(region);
         strip.CopyTo(button);
-        return ReturnViaHall(Capture(Lobby), SimulationReplay.ToCapture(lobby), Capture(Glare), new(53, 38));
+        return ReturnViaHall(Capture(initial), SimulationReplay.ToCapture(lobby), Capture(resumed), new(53, 38));
     }
 
     private static async Task ReturnViaHall(byte[] initial, byte[] blocked, byte[] resumed, ScreenPoint expected)

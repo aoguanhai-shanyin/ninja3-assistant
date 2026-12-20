@@ -78,6 +78,20 @@ internal static class RaceSprings
                 p.Item0 < 18 && p.Item1 < 18 && p.Item2 < 18, 12) >= .60)
             return SpringSection.Cave;
 
+        // After the first wall, the camera pans down to the lower runway.
+        // One more jump here overshoots the second pad. An upper platform
+        // or open air at the same progress still needs ordinary movement.
+        if (x is >= 715 and <= 717 && RaceBambooLane.BambooRunway(rgba, landing: true))
+            return SpringSection.BambooLast;
+
+        // Missing the kite leaves a ground launcher in front of an earlier wall.
+        // A pit jump skips the pad. As the camera climbs, the deck disappears.
+        // Only an existing walk may follow that arc to the next kite.
+        if (x is >= 681 and <= 692 && WeekendVision.HasJumpGlyph(rgba) &&
+            (current == SpringSection.BambooFirst ? BambooShare(rgba) >= .30 :
+                x <= 690 && RaceBambooLane.BambooRunway(rgba)))
+            return SpringSection.BambooFirst;
+
         // Controls can return from automatic flight as early as x694.
         // A dash on that first live frame carries the runner over the x705 pad.
         if (x is >= 693 and <= 710 or >= 718 and <= 729 && (confirmed || BambooShare(rgba) >= .30))
@@ -115,7 +129,7 @@ internal sealed class RaceSpringApproach
         var map = x switch
         {
             >= 374 and <= 405 or >= 414 and <= 446 => SpringSection.Cave,
-            >= 690 and <= 732 => SpringSection.BambooFirst,
+            >= 681 and <= 732 => SpringSection.BambooFirst,
             _ => SpringSection.None
         };
         if (map == SpringSection.None) return SpringSection.None;

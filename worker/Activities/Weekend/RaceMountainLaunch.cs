@@ -3,19 +3,21 @@ using static Ninja3Worker.WeekendVision;
 
 namespace Ninja3Worker;
 
-// The first high ring is above the axe. All three recorded approaches already
-// have the down arrow when the ring is visible. Keep that jump, never add one.
+// The opening board and the first high ring both need the current jump.
+// Neither is a reason to jump while the runner is still on the lower step.
 internal sealed class RaceMountainLaunch
 {
-    private long firstSeen, lastSeen, lastFrame;
+    private long firstSeen, lastSeen, lastFrame, pickupAt;
     internal bool Active { get; private set; }
+    internal static bool Opening(int progress) => progress is >= 283 and <= 286;
 
     internal bool Read(Mat rgba, int progress, long at, bool visible)
     {
         if (at <= lastFrame) return Active;
         lastFrame = at;
-        if (progress is < 735 or > 741 || !visible || !Valid(rgba) ||
-            firstSeen != 0 && at - firstSeen >= Qpc.Milliseconds(1050))
+        bool opening = Opening(progress);
+        if (!visible || !Valid(rgba) || !opening && (progress is < 735 or > 741 ||
+            firstSeen != 0 && at - firstSeen >= Qpc.Milliseconds(1050)))
             return Active = false;
 
         var rows = rgba.AsRows<Vec4b>();
@@ -25,6 +27,19 @@ internal sealed class RaceMountainLaunch
             Minimum(rows[638][176]) < 180 || Minimum(rows[638][204]) < 180 ||
             Maximum(rows[612][174]) > 150 || Maximum(rows[612][206]) > 150)
             return Active = false;
+        if (opening)
+        {
+            // Never renew the pause on a frozen arrow. Removing the marker
+            // hands the next frame back to the normal riding check.
+            bool following = pickupAt != 0;
+            if (following && (!Active || at - pickupAt >= Qpc.Milliseconds(480)) ||
+                RaceBoard.OpeningPickup(rgba, following) is not { } board)
+                return Active = false;
+            if (following) return Active = !RaceBoard.IsRiding(rgba, progress);
+            if (!TwoSteps(rows, board)) return Active = false;
+            pickupAt = at;
+            return Active = true;
+        }
         if (FirstRing(rgba, progress) is not null)
         {
             if (firstSeen == 0) firstSeen = at;
@@ -36,8 +51,22 @@ internal sealed class RaceMountainLaunch
 
     internal void Reset()
     {
-        firstSeen = lastSeen = lastFrame = 0;
+        firstSeen = lastSeen = lastFrame = pickupAt = 0;
         Active = false;
+    }
+
+    // The arrow stands on the upper blue slab. The previous step is 160 px
+    // lower. Both lips must have their own dark underside.
+    private static bool TwoSteps(MatRowAccessor<Vec4b> rows, ScreenPoint board)
+    {
+        int x = board.X, y = board.Y + 16;
+        int upper = 0, lower = 0;
+        for (int i = x - 208; i <= x - 88; i += 16)
+        {
+            if (Deck(rows[y], rows[y + 16], i)) upper++;
+            if (Deck(rows[y + 160], rows[y + 176], i - 256)) lower++;
+        }
+        return upper >= 4 && lower >= 5;
     }
 
     private static bool Valid(Mat rgba) => rgba.Width == FrameLoop.Width &&

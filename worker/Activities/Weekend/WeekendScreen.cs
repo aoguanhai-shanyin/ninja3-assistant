@@ -254,7 +254,7 @@ internal sealed class WeekendVision(string assets, WeekendModel model) : IDispos
         return false;
     }
 
-    private static bool HasJumpGlyph(Mat rgba) => Share(rgba, new(1060, 598, 63, 59),
+    internal static bool HasJumpGlyph(Mat rgba) => Share(rgba, new(1060, 598, 63, 59),
         static p => Minimum(p) > 210) > .13;
 
     private static bool HasLiveCourseHud(Mat rgba)

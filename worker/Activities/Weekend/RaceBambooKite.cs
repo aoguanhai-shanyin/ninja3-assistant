@@ -35,7 +35,9 @@ internal sealed class RaceBambooKite
         if (reservedAt != 0)
             return Current = Current == BambooKite.ReserveSkills && at - reservedAt < Qpc.Milliseconds(2600)
                 ? BambooKite.ReserveSkills : BambooKite.None;
-        if (progress is < 667 or > 671 || !OnRunway(rows)) return Current = BambooKite.None;
+        // On the faster approach the pickup crosses the screen at x661.
+        // The fish row and the runway still have to be present together.
+        if (progress > 671 || !OnRunway(rows)) return Current = BambooKite.None;
         reservedAt = at;
         return Current = BambooKite.ReserveSkills;
     }
@@ -65,7 +67,7 @@ internal sealed class RaceBambooKite
         for (int y = 430; y < 454; y += 4)
         {
             var line = rows[y];
-            for (int x = 328; x < 932; x += 4)
+            for (int x = 328; x < 1140; x += 4)
             {
                 var p = line[x];
                 if (p.Item0 > 155 && p.Item0 - p.Item1 > 125 && p.Item0 - p.Item2 > 125 &&

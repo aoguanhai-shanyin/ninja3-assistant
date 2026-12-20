@@ -13,13 +13,15 @@ public sealed class RaceBambooKiteTests
     [Theory]
     [InlineData("dash", 667)] // 152, the dash began before the kite entered the screen.
     [InlineData("item", 669)] // 185, the last red item before the same dash.
+    [InlineData("fast", 661)] // The red pickup arrives at the right edge before x667.
+    [InlineData("late", 666)]
     public void OnlySkillsWaitForTheKiteOnTheLastRowOfFish(string name, int progress)
     {
         using var frame = Read(name);
         Assert.Equal(BambooKite.ReserveSkills, new RaceBambooKite().Read(frame, progress, Qpc.Now, true));
-        Assert.Equal(BambooKite.None, new RaceBambooKite().Read(frame, 666, Qpc.Now, true));
+        Assert.Equal(BambooKite.None, new RaceBambooKite().Read(frame, 659, Qpc.Now, true));
         Assert.Equal(BambooKite.None, new RaceBambooKite().Read(frame, 672, Qpc.Now, true));
-        foreach (var area in new[] { new Rect(328, 430, 604, 24), new Rect(480, 480, 660, 1),
+        foreach (var area in new[] { new Rect(328, 430, 812, 24), new Rect(480, 480, 660, 1),
                      new Rect(480, 512, 660, 1) })
         {
             using var copy = frame.Clone();

@@ -140,7 +140,8 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
         }
         bool hall = navigation.IsHall();
         if (hall) settlementPress = null;
-        if ((WeekendVision.ReadRaceRecoveryExit(rgba) ?? navigation.ReadBrawlRecoveryExit(rgba)) is { } recovered)
+        if ((WeekendVision.ReadRaceRecoveryExit(rgba) ?? navigation.ReadBrawlRecoveryExit(rgba) ??
+            TaskMenuNavigation.ReadRaceMenuBack(rgba)) is { } recovered)
         {
             request = null;
             Tap(recovered);
@@ -210,7 +211,6 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
                 Tap(new(60, 50));
             else if (Has("活动商店", new(1140, 20, 140, 101)) &&
                 (Activities.Any(entry => Has(entry.Pattern, IntroTitle)) ||
-                    Has("每日排行榜", new(35, 72, 285, 55)) ||
                     Has("全国排名", new(1050, 110, 220, 72))) ||
                 Has("讨[伐代]鬼族", new(90, 0, 255, 95)) &&
                 Has("出发|" + WeekendOni.TeamRoomWaiting, new(950, 603, 310, 110)))

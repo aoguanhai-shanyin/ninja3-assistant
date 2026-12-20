@@ -114,6 +114,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private readonly RacePierApproach pier = new();
     private Func<bool>? checkPierLanding;
     private readonly RaceMountainLaunch mountainLaunch = new();
+    private readonly RaceMountainGap mountainGap = new();
     private readonly RaceBambooKite bambooKite = new();
     private readonly RaceBambooLaunch bambooLaunch = new();
     private long nextPitReportAt;
@@ -241,6 +242,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             blades.Reset();
             pier.Reset();
             mountainLaunch.Reset();
+            mountainGap.Reset();
             bambooLaunch.Reset();
             bambooKite.Reset();
             Ninjutsu.Reset();
@@ -305,6 +307,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             blades.Reset();
             pier.Reset();
             mountainLaunch.Reset();
+            mountainGap.Reset();
             bambooLaunch.Reset();
             bambooKite.Reset();
             board.Reset();
@@ -802,6 +805,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     avoidance.ForgetTerrainContinuity();
                     status(launch == BambooLaunch.Coast
                         ? $"{label}：竹林上层弹簧，保持当前起跳轨迹。"
+                        : RaceMountainLaunch.Opening(x)
+                        ? $"{label}：山道上层滑板，暂缓补跳和下滑。"
                         : $"{label}：山道上层斜弹簧，保持当前起跳轨迹。");
                 }
                 UseSkills();
@@ -855,6 +860,8 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "骑乘滑板";
                 else if (launch == BambooLaunch.Climb)
                     reason = "竹林首块浮台";
+                else if (canSelect && RaceBambooLane.HasLowInk(rgba, x))
+                    reason = "竹林低空墨团";
                 else if (RaceBambooLane.HasOpeningSlope(rgba, x))
                     reason = "竹林起坡双排炸弹";
                 else if (RaceBambooDeck.HasUpperDeck(rgba, x))
@@ -865,7 +872,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "山道地刺";
                 else if (RaceMountainFork.NeedsJumpOnly(rgba, x))
                     reason = "山道上路风筝";
-                else if (RaceMountainGap.NeedsJumpOnly(rgba, x))
+                else if (mountainGap.Read(rgba, x, frame.CapturedAt))
                     reason = "山道末段断崖";
                 else if (section == SpringSection.None && RaceSeaLane.HasDivingSchool(rgba, x))
                     reason = "海面下潜河豚";
@@ -873,6 +880,10 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                     reason = "码头上层斜圈";
                 else if (RaceSeaObstacles.HasRisingSpikes(rgba, x))
                     reason = "海面连续尖刺";
+                else if (canSelect && RaceCaveLane.HasSpikeRope(rgba, x))
+                    reason = "洞窟铁索连刺";
+                else if (canSelect && RaceCaveLane.HasGroundPool(rgba, x))
+                    reason = "洞窟地面减速池";
                 else if (section == SpringSection.None && RaceSprings.BeforeCaveStep(rgba, x))
                     reason = "洞窟弹簧前的高台";
                 else if (RaceSpikeRows.HasMountainSpikes(rgba, x) || RaceAvoidance.HasMountainNeedles(rgba, x))
@@ -920,7 +931,19 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
                 return false;
             }
             springSeenAt = frame.CapturedAt;
-            if (spring == section) return true;
+            if (spring == section)
+            {
+                // Only a short ground dodge can interrupt the walk. Keep dashes,
+                // weapons and jumps suppressed until the launcher is clear.
+                if (section == SpringSection.BambooFirst && screen.ControlsVisible && !screen.Obscured &&
+                    now >= airUntil && RaceBambooLane.HasLowBird(rgba, approach.Progress) &&
+                    vision.HasGroundSlide() && screen.Tap(new(190, 630), touch, finger: 3, holdMs: 100))
+                {
+                    if (airUntil == 0) status($"{label}：竹林低飞鸟，已提交短滑，继续保留技能。");
+                    airUntil = now + Qpc.Milliseconds(100);
+                }
+                return true;
+            }
 
             // Leave all movement to the launcher. An already queued dash, skill or
             // pit jump can carry the runner over the pad even after skating stops.
@@ -945,6 +968,7 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
             blades.Reset();
             pier.Reset();
             mountainLaunch.Reset();
+            mountainGap.Reset();
             bambooLaunch.Reset();
         }
 

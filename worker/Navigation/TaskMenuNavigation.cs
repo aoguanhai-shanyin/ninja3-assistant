@@ -336,7 +336,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             WeekendVision.Share(rgba, new(1054, 640, 181, 48), Blue, step: 2) > .70;
     }
 
-    private static ScreenPoint? ReadRaceMenuBack(Mat rgba)
+    internal static ScreenPoint? ReadRaceMenuBack(Mat rgba)
     {
         double White(Rect area) => WeekendVision.Share(rgba, area, static p => WeekendVision.Minimum(p) > 210, step: 2);
         double Black(Rect area) => WeekendVision.Share(rgba, area, static p => WeekendVision.Maximum(p) < 65, step: 2);
@@ -351,10 +351,19 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             Ink(new(1016, 621, 111, 28)) is > .22 and < .43)
             return new(62, 55);
 
-        // Matching keeps the back arrow and both ranking tabs. Require the outlined cyan start button.
+        // Matching keeps the back arrow and both ranking tabs. Require an idle button too.
         if (White(new(39, 35, 28, 6)) < .85 || White(new(29, 16, 48, 42)) is < .23 or > .39 ||
-            White(new(78, 90, 129, 26)) is < .21 or > .37 || White(new(473, 90, 103, 26)) is < .21 or > .37 ||
-            Black(new(880, 639, 205, 6)) < .4 || Black(new(880, 704, 205, 5)) < .45 ||
+            White(new(78, 90, 129, 26)) is < .21 or > .37 || White(new(473, 90, 103, 26)) is < .21 or > .37)
+            return null;
+
+        // The red play icon on the black "进入观战" button confirms the page, never a tap target.
+        if (Black(new(948, 633, 181, 48)) > .72 && White(new(970, 642, 115, 28)) is > .20 and < .39 &&
+            White(new(893, 647, 8, 18)) > .82 &&
+            WeekendVision.Share(rgba, new(858, 633, 80, 46), static p =>
+                p.Item0 > 180 && p.Item1 is > 50 and < 120 && p.Item2 < 95 && p.Item0 > p.Item1 + 90, step: 2) > .74)
+            return new(53, 38);
+
+        if (Black(new(880, 639, 205, 6)) < .4 || Black(new(880, 704, 205, 5)) < .45 ||
             WeekendVision.Share(rgba, new(864, 645, 250, 56), static p =>
                 p.Item2 > 145 && p.Item2 > p.Item0 + 60 && p.Item1 > p.Item0 + 44, step: 2) < .72 ||
             Ink(new(931, 659, 120, 31)) is < .14 or > .36)
