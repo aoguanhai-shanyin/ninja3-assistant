@@ -49,8 +49,13 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private bool channelLoginError;
 
     public Task<bool> Completion => completion.Task;
-    public int CaptureRate => current == Modal.None ? downstream?.CaptureRate ?? FrameLoop.FullRate : FrameLoop.MenuRate;
-    public CaptureContext CaptureMode => current == Modal.None ? downstream?.CaptureMode ?? CaptureContext.Work : CaptureContext.Work;
+    // The popup can outlive the touch receipt and mask the guest's capture mode.
+    private bool HandlingFamilyInvitation => acceptingFamilyBoss || current == Modal.FamilyBossInvite &&
+        (!pressed || acceptedFamilyBoss) && Qpc.Now - startedAt < Qpc.Milliseconds(5000);
+    public int CaptureRate => HandlingFamilyInvitation ? FrameLoop.FullRate :
+        current == Modal.None ? downstream?.CaptureRate ?? FrameLoop.FullRate : FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => HandlingFamilyInvitation ? CaptureContext.Responsive :
+        current == Modal.None ? downstream?.CaptureMode ?? CaptureContext.Work : CaptureContext.Work;
 
     public unsafe void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels)
     {

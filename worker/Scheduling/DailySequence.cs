@@ -113,8 +113,9 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
     private bool reportedDayComplete;
 
     public bool Empty => entries.Count == 0 && resumeFamilyBossInvitation is null && resumeInvitation is null;
-    public int CaptureRate => active?.Policy.CaptureRate ?? FrameLoop.MenuRate;
-    public CaptureContext CaptureMode => invitationOverlay || maintenance == MaintenanceState.Checking || active is null &&
+    private bool OpeningFamilyGuest => preparing is not null && current is not null && current.Start == resumeFamilyBossInvitation;
+    public int CaptureRate => OpeningFamilyGuest ? FrameLoop.FullRate : active?.Policy.CaptureRate ?? FrameLoop.MenuRate;
+    public CaptureContext CaptureMode => OpeningFamilyGuest || invitationOverlay || maintenance == MaintenanceState.Checking || active is null &&
         (navigation?.HasIncomingInvitation == true || navigation?.ObservingReturn == true)
         ? CaptureContext.Responsive : active?.Policy.CaptureMode ?? CaptureContext.Work;
     public Task Completion => completion.Task;

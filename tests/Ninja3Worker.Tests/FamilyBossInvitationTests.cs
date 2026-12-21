@@ -9,6 +9,7 @@ public sealed class FamilyBossInvitationTests
     private const string MemberRight = "tests/fixtures/evidence/2026-12-18/family-abyss-152/204425-014.png";
     private const string Friend = "tests/fixtures/experiments/2026-11-29/bounty-alt-invite/185-popup.png";
     private const string Home = "tests/fixtures/evidence/2026-12-06/family-boss-152-live/152-home.png";
+    private const string Hall = "tests/fixtures/evidence/2026-11-29/ocr-static/05-hall.png";
     private const string Room = "tests/fixtures/evidence/2026-12-13/family-boss-152/waiting.png";
     private const string ReadyRoom = "tests/fixtures/evidence/2026-12-06/family-boss-152-live/152-room-ready.png";
 
@@ -73,13 +74,18 @@ public sealed class FamilyBossInvitationTests
             }
             Assert.True(watch.Started);
             Assert.Equal(enabled, daily.CanAcceptFamilyBossInvitation);
+            await Feed(pixels);
+            if (accept) Assert.Equal(CaptureContext.Responsive, guard.CaptureMode);
             for (int i = 0; i < 120 && device.DownCount == 0; ++i)
                 await Feed(pixels);
+            if (accept) Assert.Equal(CaptureContext.Responsive, guard.CaptureMode);
             if (linger)
             {
                 await Feed(pixels);
+                Assert.Equal(CaptureContext.Responsive, guard.CaptureMode);
                 await Task.Delay(1050);
                 await Feed(pixels);
+                Assert.Equal(CaptureContext.Responsive, guard.CaptureMode);
             }
             using var room = Cv2.ImRead(Path.Combine(Root!, Room));
             await Feed(SimulationReplay.ToCapture(room));
@@ -155,6 +161,47 @@ public sealed class FamilyBossInvitationTests
         }
         Assert.Empty(device.Presses);
         Assert.Null(guest.WeeklyRecheckAt);
+    }
+
+    [InviteReplay(Hall)]
+    public async Task GuestWaitsForRoomWithoutReadingOrOperatingTheInterruptedPage()
+    {
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var hall = Cv2.ImRead(Path.Combine(Root!, Hall));
+        using var home = Cv2.ImRead(Path.Combine(Root!, Home));
+        using var room = Cv2.ImRead(Path.Combine(Root!, Room));
+        var interrupted = SimulationReplay.ToCapture(hall);
+        var transition = SimulationReplay.ToCapture(home);
+        var waiting = SimulationReplay.ToCapture(room);
+        foreach (bool arrives in new[] { false, true })
+        {
+            long start = Qpc.Now, now = start, sequence = 0;
+            var log = new List<string>();
+            using var guest = new FamilyBoss(Path.Combine(Root!, "assets"), ocr, true, log.Add, () => now);
+            var device = new MockTouch();
+            using var touch = new TouchLoop(device);
+            await touch.Initialized;
+            Feed(interrupted, 0);
+            Feed(transition, 2500);
+            Feed(interrupted, 4999);
+            Assert.False(guest.Completion.IsCompleted);
+            Assert.Equal(CaptureContext.Responsive, guest.CaptureMode);
+            Feed(arrives ? waiting : interrupted, 5000);
+            Assert.Equal(!arrives, guest.Completion.IsCompletedSuccessfully);
+            Assert.Equal(!arrives, log.Any(line => line.Contains("未确认入队", StringComparison.Ordinal)));
+            Assert.Equal(CaptureContext.Work, guest.CaptureMode);
+            Assert.Null(guest.WeeklyRecheckAt);
+            Assert.Empty(device.Presses);
+            Assert.Equal(0, ocr.Submissions);
+
+            void Feed(byte[] frame, int ms)
+            {
+                now = start + Qpc.Milliseconds(ms);
+                Assert.True(touch.TryStamp(++sequence, out var stamp));
+                guest.Recognize(stamp, frame);
+                guest.Decide(stamp, touch);
+            }
+        }
     }
 
     [InviteReplay(ReadyRoom, "assets/ready.png", "assets/prepared.png")]

@@ -18,7 +18,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private FrameStamp? request;
     private long generation, nextTap, lastKnown, battleLoadingUntil;
-    private long? guestHomeSince;
+    private long? guestWaitSince;
     private bool createSent, roomKnown, fought, leaving, settled, won;
     private BountyRecruitTab? seenRosterTab;
     private bool rosterTop;
@@ -40,8 +40,10 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     }
 
     public Task Completion => completion.Task;
-    public CaptureContext CaptureMode => fought && !settled ? CaptureContext.Combat : CaptureContext.Work;
-    public int CaptureRate => CaptureMode == CaptureContext.Combat ? FrameLoop.FullRate : FrameLoop.MenuRate;
+    private bool AwaitingGuestRoom => guest && !roomKnown && !leaving && !Completion.IsCompleted;
+    public CaptureContext CaptureMode => AwaitingGuestRoom ? CaptureContext.Responsive :
+        fought && !settled ? CaptureContext.Combat : CaptureContext.Work;
+    public int CaptureRate => CaptureMode == CaptureContext.Work ? FrameLoop.MenuRate : FrameLoop.FullRate;
     public DateTimeOffset? WeeklyRecheckAt { get; private set; }
 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels) => GameScreenReader.CopyUpright(pixels, rgba);
@@ -63,7 +65,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         }
         if (fought) combat.Update(new(frame, BountyTerrain.Unconfirmed, null), touch);
         if (now < nextTap) return;
-        if (now >= battleLoadingUntil && now - lastKnown > Qpc.Milliseconds(fought ? 180_000 : 35_000))
+        if (!AwaitingGuestRoom && now >= battleLoadingUntil && now - lastKnown > Qpc.Milliseconds(fought ? 180_000 : 35_000))
             throw new TimeoutException("未确认家族首领入口、房间或战斗结算。");
 
         if (!guest && roomKnown && !fought && BountyRosterPage.Read(frame, rgba, hasFamilyTab: false, familyOnly: true) is { } roster)
@@ -78,6 +80,17 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         }
         seenRosterTab = null;
         var page = navigation.ReadFamilyBossPage(frame, rgba);
+        var team = fought ? null : navigation.ReadFamilyBossRoom(frame, guest);
+        if (AwaitingGuestRoom && team is null)
+        {
+            // A failed invitation can leave any interrupted screen visible. Never send that
+            // screen to the boss OCR or press its controls while waiting for the server.
+            guestWaitSince ??= now;
+            if (now - guestWaitSince.Value < Qpc.Milliseconds(5000)) return;
+            status("家族首领邀请未确认入队，继续原任务。");
+            completion.TrySetResult();
+            return;
+        }
         // The dim room can still pass waiting-room recognition behind the modal.
         // Resolve the shared leave confirmation before interpreting room controls.
         if (FindLeaveConfirmation(navigation, rgba) is { } leave && Tap(leave, 850))
@@ -112,7 +125,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             Tap(courtyard.Is(GameScene.Guide) ? courtyard.Entry : courtyard.Back);
             return;
         }
-        if (!fought && navigation.ReadFamilyBossRoom(frame, guest) is { } room)
+        if (team is { } room)
         {
             roomKnown = true;
             lastKnown = now;
@@ -317,13 +330,6 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
         {
             if (!leaving && !guest)
                 return Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenFamilyHall), 970);
-            if (guest && !roomKnown && !leaving)
-            {
-                // The invite can close several frames before the server puts us in the room.
-                guestHomeSince ??= now;
-                if (now - guestHomeSince.Value < Qpc.Milliseconds(5000)) return true;
-                status("家族首领邀请未确认入队，继续原任务。");
-            }
             if (handoff.ConfirmHome()) return true;
             if (!guest && WeeklyRecheckAt is null)
                 status(roomKnown && !settled ? "家族首领本轮未凑齐队伍，15 分钟后复查。" :
