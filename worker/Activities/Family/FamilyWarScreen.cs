@@ -8,10 +8,13 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         group = Load(assets, "all-join"), enter = Load(assets, "enter"),
         chest = Load(assets, "battle-chest"), remaining = Load(assets, "remaining"),
         empty = Load(assets, "empty-slot"), preparation = Load(assets, "preparation"),
-        singleFormat = Load(assets, "single-format"), lockTitle = Load(assets, "lock-title"),
-        lockWindow = Load(assets, "lock-window"), joinSlot = Load(assets, "join-slot"), gray = new(), matches = new();
+        singleFormat = Load(assets, "single-format"), lockTitle = LoadClock(assets, "lock-title"),
+        lockWindow = LoadClock(assets, "lock-window"), joinSlot = Load(assets, "join-slot"),
+        gray = new(), matches = new(), clockInk = new();
     private Mat current = null!;
-    private static readonly Rect LockSeconds = new(695, 168, 77, 38);
+    private static readonly Rect LockBand = new(440, 159, 332, 60);
+    private static readonly Rect LockSeconds = new(695 - LockBand.X, 168 - LockBand.Y, 77, 38);
+    private static readonly Scalar ClockFloor = Scalar.All(175);
 
     internal static bool Yellow(Mat rgba, int x, int y)
     {
@@ -40,6 +43,14 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         return button is { } at && Yellow(current, at.X + 82, at.Y) ? at : null;
     }
 
+    // A label clipped out of GroupEntry's search area can only justify scrolling.
+    // Its button is not inferred from the label, even when part of it is visible.
+    internal ScreenPoint? ClippedGroupLabel()
+    {
+        int top = 510 - group.Height + 1;
+        return Find(group, new(545, top, 199, 682 - top), .76);
+    }
+
     internal (ScreenPoint Button, int Slots)? VacantPreparation()
     {
         // Overlap by at least the complete label: y=242 used to split it across both bands.
@@ -61,16 +72,37 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
         return button is { } at && Yellow(current, at.X + 82, at.Y) ? at : null;
     }
 
+    // The same white countdown overlays different arena backgrounds. Suppress
+    // those backgrounds on both sides of the match without relaxing the 5 s gate.
+    private static Mat LoadClock(string assets, string name)
+    {
+        var glyph = Load(assets, name);
+        if (!glyph.Empty()) Cv2.Subtract(glyph, ClockFloor, glyph);
+        return glyph;
+    }
+
+    private bool LastFiveSeconds()
+    {
+        if (lockTitle.Empty() || lockWindow.Empty()) return false;
+        using var band = new Mat(gray, LockBand);
+        Cv2.Subtract(band, ClockFloor, clockInk);
+        using var title = new Mat(clockInk, new Rect(0, 0, 188, 60));
+        Cv2.MatchTemplate(title, lockTitle, matches, TemplateMatchModes.CCoeffNormed);
+        Cv2.MinMaxLoc(matches, out _, out double score, out _, out _);
+        if (score < .95) return false;
+        using var digits = new Mat(clockInk, LockSeconds);
+        // A blank template would score 1 against every entry with CCOEFF_NORMED.
+        Cv2.MinMaxLoc(digits, out double low, out double high, out _, out _);
+        if (high <= low) return false;
+        Cv2.MatchTemplate(lockWindow, digits, matches, TemplateMatchModes.CCoeffNormed);
+        for (int x = 0, width = matches.Width; x < width; x += LockSeconds.Width)
+            if (matches.At<float>(0, x) >= .97f) return true;
+        return false;
+    }
+
     internal ScreenPoint? FillVacancy(int slots)
     {
-        if (slots is not (1 or 3) || lockWindow.Empty() ||
-            Find(lockTitle, new(440, 159, 188, 60), .95) is null) return null;
-        using var digits = new Mat(gray, LockSeconds);
-        Cv2.MatchTemplate(lockWindow, digits, matches, TemplateMatchModes.CCoeffNormed);
-        bool inWindow = false;
-        for (int x = 0, width = matches.Width; x < width; x += LockSeconds.Width)
-            inWindow |= matches.At<float>(0, x) >= .97f;
-        if (!inWindow) return null;
+        if (slots is not (1 or 3) || !LastFiveSeconds()) return null;
 
         if (slots == 1) return EmptyCard(new(25, 275, 550, 290));
         return EmptyCard(new(60, 420, 108, 44)) is { } left &&
@@ -145,7 +177,7 @@ internal sealed class FamilyWarScreen(string assets) : IDisposable
     public void Dispose()
     {
         foreach (var mat in new[] { back, flag, group, enter, chest, remaining, empty, preparation, singleFormat,
-                     lockTitle, lockWindow, joinSlot, gray, matches })
+                     lockTitle, lockWindow, joinSlot, gray, matches, clockInk })
             mat.Dispose();
     }
 }

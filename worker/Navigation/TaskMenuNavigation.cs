@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss, LandladyQuiz, BattlePass, RegionalBoss, WeekendActivity, CreativeWorkshop, FamilyBoss, FamilyWar, Mailbox }
+internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss, LandladyQuiz, BattlePass, RegionalBoss, WeekendActivity, CreativeWorkshop, FamilyBoss, FamilyWar, Mailbox, WarmSnowSolo }
 internal readonly record struct BountyInvitation(char Grade, BountySocialGoal Source);
 
 internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Func<BountyInvitation, bool>? accepts = null,
@@ -517,6 +517,10 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             verifyAgain = true;
             return true;
         }
+        // A menu may fade out before its parent is visible. During the existing
+        // return delay this frame cannot prove that the next activity owns it.
+        if (!chatPanel && screen.Is(GameScene.Unknown) && frame.CapturedAt < returnAfter)
+            return true;
         if (screen.Is(GameScene.Unknown) && back is null && titleRequest is { } reading &&
             reading.Generation == frame.Generation)
             // Waiting for the second OCR result must not restart the scene
@@ -532,6 +536,8 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
                 GameScene.FamilyHall or GameScene.Unknown or GameScene.Battle,
             TaskMenuDestination.FamilyBoss => screen.Scene is GameScene.FamilyHall or GameScene.FamilyBossBoard or GameScene.Unknown,
             TaskMenuDestination.FamilyWar => screen.Scene is GameScene.FamilyHall or GameScene.Unknown,
+            TaskMenuDestination.WarmSnowSolo => screen.Is(GameScene.Unknown) && back is null &&
+                squadSelection is null && reader.IsWarmSnowGear(),
             TaskMenuDestination.Mailbox => screen.Is(GameScene.Mailbox),
             TaskMenuDestination.WeekendActivity => screen.Scene is GameScene.Hall or GameScene.WeekendBrawl or GameScene.Unknown,
             TaskMenuDestination.CreativeWorkshop => screen.Scene is GameScene.Hall or GameScene.CreativeWorkshop or GameScene.Unknown,

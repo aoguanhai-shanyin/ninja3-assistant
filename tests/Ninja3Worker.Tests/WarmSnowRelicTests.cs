@@ -90,6 +90,42 @@ public sealed class WarmSnowRelicTests
     }
 
     [Fact]
+    public void DailyRelicAcceptsADifferentPortraitAndStillRequiresAnEmptySecondarySlot()
+    {
+        using var reader = GearReader(BlueHeart);
+        using var image = Read(BlueHeart);
+        var first = reader.ReadWarmSnowRun(image, 1, 0, false);
+        Assert.Null(reader.Match("warm-snow/gear-menu"));
+        Assert.NotNull(reader.Match("warm-snow/gear-menu", threshold: .86));
+        Assert.Equal(WarmSnowRunStage.EmptySlot, first.Stage);
+        Assert.Equal(new ScreenPoint(156, 522), first.Point);
+
+        using var last = image.SubMat(new Rect(110, 478, 95, 90));
+        last.SetTo(Scalar.Black);
+        var next = reader.ReadWarmSnowRun(image, 1, 0, false);
+        Assert.Equal(WarmSnowRunStage.EmptySlot, next.Stage);
+        Assert.Equal(new ScreenPoint(156, 406), next.Point);
+        Assert.Equal(WarmSnowRunStage.Gear, reader.ReadWarmSnowRun(image, 3, 0, true).Stage);
+
+        // Keep this portrait and use an independently captured occupied core.
+        using var replacement = Read(ThirdSlot);
+        var menu = new Rect(10, 2, 100, 94);
+        using var source = image.SubMat(menu);
+        using var target = replacement.SubMat(menu);
+        source.CopyTo(target);
+        var worn = reader.ReadWarmSnowRun(replacement, 1, 0, false);
+        Assert.Equal(WarmSnowRunStage.Gear, worn.Stage);
+        Assert.Equal(new ScreenPoint(1165, 108), worn.Point);
+
+        using var button = replacement.SubMat(new Rect(1089, 484, 127, 122));
+        button.SetTo(Scalar.Black);
+        Assert.Equal(WarmSnowRunStage.Unknown, reader.ReadWarmSnowRun(replacement, 1, 0, false).Stage);
+        using var close = image.SubMat(new Rect(1118, 63, 95, 95));
+        close.SetTo(Scalar.Black);
+        Assert.Equal(WarmSnowRunStage.Unknown, reader.ReadWarmSnowRun(image, 1, 0, false).Stage);
+    }
+
+    [Fact]
     public void RejectsOccludedGroundIconWithoutTheRelicGlow()
     {
         using var rgba = Read(Occluded);
@@ -114,6 +150,23 @@ public sealed class WarmSnowRelicTests
         var choice = reader.ReadWarmSnowRun(rgba, 3, 3, false, explore: true);
         Assert.Equal(wanted, (int)choice.Stage);
         Assert.NotNull(choice.Point);
+    }
+
+    [Theory]
+    [InlineData(Guide)]
+    [InlineData(Edge)]
+    public void AResumedDailyOnlyAdvancesPastTheGuideAfterReadingTheTasks(string name)
+    {
+        using var rgba = Read(name);
+        using var reader = RoomReader(name);
+        var room = reader.ReadWarmSnowRun(rgba, 1, 1, false);
+        Assert.Equal(WarmSnowRunStage.SafeRoom, room.Stage);
+        Assert.Equal(room, WarmSnowSafeRoom.Resolve(reader, rgba, room, explore: false));
+        var guide = WarmSnowSafeRoom.Resolve(reader, rgba, room, explore: false, pendingDaily: true);
+        Assert.Equal(WarmSnowRunStage.ChapterGuide, guide.Stage);
+        Assert.NotNull(guide.Point);
+        Assert.Equal(room.Exit, guide.Exit);
+        Assert.Equal(guide, WarmSnowSafeRoom.Resolve(reader, rgba, guide, explore: false, pendingDaily: true));
     }
 
     [Theory]

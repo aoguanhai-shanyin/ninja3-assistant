@@ -5,6 +5,44 @@ namespace Ninja3Worker;
 
 public sealed class WarmSnowSafeRoomTests
 {
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(1, 1, true)]
+    [InlineData(3, 2, true)]
+    [InlineData(2, 3, true)]
+    [InlineData(3, 3, false)]
+    [InlineData(null, 1, false)]
+    [InlineData(1, null, false)]
+    [InlineData(-1, 0, false)]
+    [InlineData(1, 4, false)]
+    public void ChapterTravelRequiresTwoValidRowsAndAnOutstandingDaily(int? relics, int? kills, bool expected) =>
+        Assert.Equal(expected, WarmSnowSafeRoom.HasPendingDaily(relics, kills));
+
+    [Theory]
+    [InlineData(0, 0, false, true)]
+    [InlineData(2, 1, false, true)]
+    [InlineData(2, 3, true, true)]
+    [InlineData(3, 0, false, false)]
+    [InlineData(0, 3, false, false)]
+    [InlineData(null, 0, false, false)]
+    [InlineData(0, null, false, false)]
+    public void ACarriedRunNeedsARecheckBeforeLeavingWithUnclaimedRelics(
+        int? relics, int? kills, bool killClaimed, bool expected)
+    {
+        var recovery = new WarmSnowSafeRoom();
+        using var frame = TestFrames.Read("WarmSnow", "daily-edge-door", new Rect(1096, 276, 184, 288));
+        var room = new WarmSnowRunPage(WarmSnowRunStage.SafeRoom, Exit: new(1224, 52));
+        bool Allowed() => recovery.CanUseDailyPortal(relics, kills, false, killClaimed);
+        Assert.False(Allowed());
+        Assert.True(recovery.TryRecheck(room, Qpc.Milliseconds(12_000), frame));
+        Assert.False(Allowed());
+        Assert.False(recovery.ConfirmProgress(new(WarmSnowPanel.Landing), default, false));
+        Assert.False(Allowed());
+        Assert.False(recovery.ConfirmProgress(new(WarmSnowPanel.DailyTasks, Relics: relics,
+            Monsters: kills, MonstersClaimed: killClaimed), default, false));
+        Assert.Equal(expected, Allowed());
+    }
+
     [LocalDailyRoom]
     public Task ResumedDailyUsesTheBlankPortalOnlyAfterReadingTheRemainingKills() =>
         CheckBlankPortal(expireFirst: false);

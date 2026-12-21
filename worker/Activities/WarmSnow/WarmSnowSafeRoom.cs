@@ -7,6 +7,24 @@ internal sealed class WarmSnowSafeRoom
     private enum Recovery { None, Rechecking, Resuming, Confirmed }
     private Recovery recovery;
 
+    // A saved run may resume between chapters after the daily reset. Travel is
+    // allowed only when both rows are known and there is still progress to earn.
+    internal static bool HasPendingDaily(int? relics, int? kills) =>
+        relics is >= 0 and <= 3 && kills is >= 0 and <= 3 && (relics < 3 || kills < 3);
+
+    internal static WarmSnowRunPage ChapterConfirmation(GameScreenReader reader) =>
+        reader.Match("warm-snow/chapter-title") is not null && reader.Match("warm-snow/chapter-enter") is { } enter
+            ? new(WarmSnowRunStage.ChapterConfirm, enter, Exit: new(889, 226)) : default;
+
+    internal bool CanUseDailyPortal(int? relics, int? kills, bool relicClaimed, bool killClaimed)
+    {
+        if (relicClaimed) return !killClaimed && kills is >= 0 and < 3;
+        // A run carried across reset can have an open exit but no remaining
+        // pickups. Require a fresh daily readback after the stalled-room check.
+        return recovery is Recovery.Resuming or Recovery.Confirmed && relics is >= 0 and < 3 &&
+            (killClaimed || kills is >= 0 and < 3);
+    }
+
     internal bool TryRecheck(WarmSnowRunPage room, long stalled, Mat? dailyRoom = null)
     {
         if (recovery != Recovery.None || room.Stage is not (WarmSnowRunStage.SafeRoom or WarmSnowRunStage.RestStatueApproach) || room.Exit is null ||
@@ -35,26 +53,28 @@ internal sealed class WarmSnowSafeRoom
 
     // The regular reader already verified the room timer and menu and found
     // no actionable control. Never replace a known door, reward or dialogue.
-    internal static WarmSnowRunPage Resolve(GameScreenReader reader, Mat rgba, WarmSnowRunPage room, bool explore)
+    internal static WarmSnowRunPage Resolve(GameScreenReader reader, Mat rgba, WarmSnowRunPage room, bool explore,
+        bool pendingDaily = false)
     {
         if (room.Stage != WarmSnowRunStage.SafeRoom || room.Exit is null) return room;
+        bool mayAdvance = explore || pendingDaily;
 
         // The guide's hair and cape animate separately. The two speeches have
         // different anchors, but the pin, ribbon and robe must all be present.
         if (reader.Match("warm-snow/clear-guide-dialog") is { } ending &&
             HasGuide(rgba, ending.X - 99, ending.Y + 140))
             return new(WarmSnowRunStage.ClearGuide, new(ending.X - 99, ending.Y + 175), room.Exit);
-        if (explore && reader.Match("warm-snow/chapter-guide-dialog") is { } warning &&
+        if (mayAdvance && reader.Match("warm-snow/chapter-guide-dialog") is { } warning &&
             HasGuide(rgba, warning.X - 65, warning.Y + 144))
             return new(WarmSnowRunStage.ChapterGuide, new(warning.X - 65, warning.Y + 144), room.Exit);
 
         // Named bosses replace the usual "首领" label and fill the dark portal.
-        if (explore && FindBossPortal(rgba) is { } boss)
+        if (mayAdvance && FindBossPortal(rgba) is { } boss)
             return new(WarmSnowRunStage.Portal, boss, room.Exit);
 
         // The steps behind the head change the background of the usual .92
         // template. Require both flames and the stone plinth on this variant.
-        if (explore && reader.Match("warm-snow/rest-statue", threshold: .82) is { } statue &&
+        if (mayAdvance && reader.Match("warm-snow/rest-statue", threshold: .82) is { } statue &&
             HasRestStatue(rgba, statue))
             return new(WarmSnowRunStage.RestStatueApproach, new(statue.X, statue.Y + 110), room.Exit);
 
@@ -64,6 +84,8 @@ internal sealed class WarmSnowSafeRoom
             WarmSnowRunPage.ConfirmLitVessel(rgba, vessel) && vessel.Y >= 128 &&
             WeekendVision.Share(rgba, new(vessel.X - 29, vessel.Y - 128, 58, 34), Gold, step: 2) >= .40)
             return new(WarmSnowRunStage.Chest, vessel, room.Exit);
+        if (pendingDaily && reader.Match("warm-snow/portal-healing") is { } healing)
+            return new(WarmSnowRunStage.Portal, healing, room.Exit);
         return room;
     }
 

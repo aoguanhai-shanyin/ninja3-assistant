@@ -31,8 +31,8 @@ internal static class Activities
         Register<DailyBountyFactory>(Ninja3Worker.DailyBounty.Create, "bounty", "bounty_s", "bounty_order", "bounty-invite");
     internal static readonly Slot<FamilyAbyssChallengeFactory> FamilyAbyssChallenge =
         Register<FamilyAbyssChallengeFactory>(Ninja3Worker.FamilyAbyssChallenge.Create, "family-abyss", "family-abyss-rewards");
-    internal static readonly Slot<Func<string, OcrQueue, bool, bool, Action<string>, IActivityStatus>> FamilyWarActivity =
-        Register<Func<string, OcrQueue, bool, bool, Action<string>, IActivityStatus>>(Ninja3Worker.FamilyWarActivity.Create, "family-war");
+    internal static readonly Slot<Func<string, OcrQueue, bool, bool, Action<string>, FamilyWarProgress, IActivityStatus>> FamilyWarActivity =
+        Register<Func<string, OcrQueue, bool, bool, Action<string>, FamilyWarProgress, IActivityStatus>>(Ninja3Worker.FamilyWarActivity.Create, "family-war");
     internal static readonly Slot<Func<string, IActivityStatus>> MailboxRewards =
         Register<Func<string, IActivityStatus>>(Ninja3Worker.MailboxRewards.Create, "mail");
     internal static readonly Slot<Func<string, OcrQueue, IActivity<SignInDecision>>> MonthlySignIn =

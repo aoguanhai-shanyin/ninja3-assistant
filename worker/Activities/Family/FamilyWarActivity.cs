@@ -3,12 +3,13 @@ using OpenCvSharp;
 namespace Ninja3Worker;
 
 internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAndCollect, bool autoFill,
-    Action<string> status) : IActivityStatus, IDeferredActivityHandoff
+    Action<string> status, FamilyWarProgress? progress = null) : IActivityStatus, IDeferredActivityHandoff
 {
     public static IActivityStatus Create(string assets, OcrQueue ocr, bool playAndCollect, bool autoFill,
-        Action<string> status) =>
-        new FamilyWarActivity(assets, ocr, playAndCollect, autoFill, status);
+        Action<string> status, FamilyWarProgress progress) =>
+        new FamilyWarActivity(assets, ocr, playAndCollect, autoFill, status, progress);
 
+    private readonly FamilyWarProgress confirmed = progress ?? new();
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, teamInviteButtons: true);
     private readonly FamilyWarScreen war = new(assets);
     private readonly Lazy<AbyssVision> teamVision = new(() => new(new BountyBattleReader(assets)));
@@ -17,15 +18,17 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
     private readonly Mat listPreview = new(), evidencePreview = new(), lastScrolled = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private FrameStamp? request;
+    private FrameStamp? request, previousHall;
+    private int hallReturns;
     private (ScreenPoint Button, int Slots)? previousVacancy;
     private const int TeamDungeonCount = 6;
+    private const string ActivePhase = "准备阶段|参战阶段|战斗阶段|战斗进行中|正在进行中|正在战斗|后结束";
     private long generation, nextTap, progressAt, submittedAt, nextRoom, nextListRead, headClearAt, fieldLoadUntil;
     private long teamLoadDeadline, nextTeamJoin, groupHiddenAt;
     private bool confirmedTeamLoading;
-    private int courtyardMoves, chestCount, expectedSlots, teamRuns;
+    private int courtyardMoves, expectedSlots;
     private bool returning, inList, seenWar, watchingRoom, fillSent, groupInProgress, groupVisited, teamCoinDungeon,
-        participationClaimed, endClaimed, settled, revisitAbove, returnFromAbyss, triedHomeShortcut, fieldBattle;
+        settled, revisitAbove, returnFromAbyss, triedHomeShortcut, fieldBattle;
     private bool? lastScrollUp;
     private string? pendingChest, nextRoomTitle;
     private long nextRoomUntil;
@@ -40,6 +43,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         handoff.Reset();
         returning = triedHomeShortcut = watchingRoom = false;
         courtyardMoves = 0;
+        previousHall = null;
+        hallReturns = 0;
     }
 
     public Task Completion => completion.Task;
@@ -72,13 +77,31 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             throw new TimeoutException("未确认家族战入口或当前阶段，稍后重新检查，不记录为已完成。");
         if (teamLoading) return;
 
+        var priorHall = previousHall;
+        previousHall = null;
         if (navigation.DeclineTeamInvitation(rgba) is { } decline)
         {
             request = null;
             Tap(decline);
             return;
         }
-        bool homeVisible = navigation.ReadLoginHome(rgba, allowDailyVariant: true);
+        // Village exits through the gathering hall. A late transition can still
+        // arrive after Resume, so leave only after confirming the title twice.
+        if (!groupInProgress && !fieldBattle && navigation.IsHall())
+        {
+            request = null;
+            previousHall = frame;
+            if (priorHall is { } last && last.Generation == frame.Generation && last.Sequence < frame.Sequence &&
+                hallReturns < 2 && Tap(new(65, 50), 900))
+            {
+                hallReturns++;
+                previousHall = null;
+                status("家族战 · 已识别集会所，返回主页重新进场。");
+            }
+            return;
+        }
+        bool homeVisible = navigation.IsLoginHome(allowDailyVariant: true);
+        if (homeVisible) hallReturns = 0;
         if (homeVisible && returning)
         {
             request = null;
@@ -112,10 +135,10 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             battleChest = playAndCollect && pendingChest is null ? war.BattlefieldChest() : null;
             if (battleChest is null && !revisitAbove && !settled && pendingChest is null)
             {
-                ScreenPoint? group = playAndCollect && teamRuns < TeamDungeonCount ? war.GroupEntry() : null;
+                ScreenPoint? group = playAndCollect && confirmed.TeamRuns < TeamDungeonCount ? war.GroupEntry() : null;
                 // On return, automatic scrolling briefly shows earlier cards. A single
                 // frame without the entry does not mean a different team event has begun.
-                if (!groupVisited || group is not null) groupHiddenAt = 0;
+                if (!groupVisited || group is not null || war.ClippedGroupLabel() is not null) groupHiddenAt = 0;
                 else if (groupHiddenAt == 0) groupHiddenAt = now;
                 else if (now - groupHiddenAt >= Qpc.Milliseconds(3_000)) groupVisited = false;
                 if (groupVisited) group = null;
@@ -248,9 +271,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 !inList && knownReward && war.HasListChrome()) &&
             YellowTap(Find("确定|领取", new(580, 606, 143, 82))))
         {
-            if (kind == "战场") chestCount++;
-            if (kind == "参与") participationClaimed = true;
-            if (kind == "结束") endClaimed = true;
+            confirmed.ConfirmChest(kind);
             pendingChest = null;
             status(kind is null ? "家族战 · 已确认遗留的奖励弹窗，继续检查。" : $"家族战 · 已确认领取{kind}箱子。");
             return true;
@@ -302,7 +323,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             seenWar = true;
             progressAt = now;
             if (returning) return tap(new(65, 67), 650);
-            if (playAndCollect && !endClaimed && pendingChest is null &&
+            if (playAndCollect && !confirmed.EndClaimed && pendingChest is null &&
                 YellowTap(Find("领取(?:家族战)?(?:结算)?奖励", new(440, 500, 440, 205))))
             {
                 pendingChest = "结束";
@@ -314,7 +335,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         if (!inList && Find("团队战", GroupTitle) is not null &&
             Find("成绩总和|已参战", new(25, 163, 566, 76)) is not null)
         {
-            var join = playAndCollect && teamRuns < TeamDungeonCount ? Find("加入战斗", Footer) : null;
+            var join = playAndCollect && confirmed.TeamRuns < TeamDungeonCount ? Find("加入战斗", Footer) : null;
             // The join button stays yellow while the server is admitting us. A stale button must
             // neither resubmit the same request nor keep renewing the phase timeout.
             if (join is not null && groupInProgress && (teamLoadDeadline == 0 || confirmedTeamLoading ||
@@ -337,8 +358,8 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             {
                 if (groupInProgress && Find("再次挑战", Footer) is not null)
                 {
-                    teamRuns++;
-                    status($"家族战 · 已确认团队战成绩提交，本轮 {teamRuns}/{TeamDungeonCount} 个团本。");
+                    confirmed.ConfirmTeamResult();
+                    status($"家族战 · 已确认团队战成绩提交，本场累计 {confirmed.TeamRuns} 次。");
                 }
                 groupInProgress = false;
                 groupVisited = true;
@@ -404,10 +425,9 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             revisitAbove = true;
             lastScrollUp = null;
         }
-        const string phase = "准备阶段|战斗阶段|战斗进行中|正在进行中|正在战斗|后结束";
         // A partially scrolled card can show its phase above the old y=70 cutoff.
         Rect phaseRegion = new(425, 0, 435, 595);
-        bool currentBattle = Find(phase, phaseRegion) is not null;
+        bool currentBattle = Find(ActivePhase, phaseRegion) is not null;
         if (revisitAbove && lastScrollUp == true && !upperBattle && (currentBattle || battleChest is not null))
             revisitAbove = false;
 
@@ -419,7 +439,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 submittedAt = now;
                 return true;
             }
-            if (!participationClaimed &&
+            if (!confirmed.ParticipationClaimed &&
                 (Find("奖励可领取", new(176, 547, 147, 52)) is not null ||
                 WeekendVision.Share(rgba, new(153, 604, 90, 79), static p => p.Item0 > 185 &&
                     p.Item1 < 85 && p.Item2 < 85, step: 2) >= .022) && tap(new(193, 643), 400))
@@ -428,7 +448,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
                 submittedAt = now;
                 return true;
             }
-            if (!endClaimed && YellowTap(Find("领取(?:家族战|族战)(?:结束|结算)?奖励", new(130, 100, 1000, 565))))
+            if (!confirmed.EndClaimed && YellowTap(Find("领取(?:家族战|族战)(?:结束|结算)?奖励", new(130, 100, 1000, 565))))
             {
                 pendingChest = "结束";
                 submittedAt = now;
@@ -446,14 +466,14 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             Find("累计积分|本场战斗的积分", new(282, 2, 717, 64)) is not null)
         {
             settled = true;
-            if (playAndCollect && !endClaimed && pendingChest is null &&
+            if (playAndCollect && !confirmed.EndClaimed && pendingChest is null &&
                 YellowTap(Find("家族战奖励", new(590, 430, 212, 88))))
             {
                 pendingChest = "结束";
                 submittedAt = now;
                 return true;
             }
-            if (Find("奖励已领取", new(485, 428, 318, 91)) is not null) endClaimed = true;
+            if (Find("奖励已领取", new(485, 428, 318, 91)) is not null) confirmed.ConfirmChest("结束");
         }
 
         var head = Find("终极头目战", new(505, 10, 268, 460));
@@ -462,7 +482,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         // The final card is the end of the battle list, not the settlement screen.
         // The settlement chest lives at the top, including on re-entry at the last scroll position.
         if (headEnded) settled = true;
-        bool headClear = CanFinishSettlement(headEnded, settled, playAndCollect, endClaimed) &&
+        bool headClear = CanFinishSettlement(headEnded, settled, playAndCollect, confirmed.EndClaimed) &&
             !revisitAbove && pendingChest is null && battleChest is null;
         if (ConfirmHeadRewards(headClear, now, ref headClearAt))
             return Finish();
@@ -490,7 +510,7 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
             else if (!upperBattle && lastScrollUp == true) revisitAbove = false;
             return true;
         }
-        if (settled && playAndCollect && !endClaimed && !scoreSummary)
+        if (settled && playAndCollect && !confirmed.EndClaimed && !scoreSummary)
         {
             if (SwipeChangedPage(frame, touch, up: true, toSettlement: true))
                 nextTap = now + Qpc.Milliseconds(500);
@@ -504,6 +524,12 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         bool resolvedCard = report is { } battleReport &&
             (Find("我方胜利|平局", OutcomeRegion(battleReport.Center, left: true)) is not null ||
              Find("敌方胜利|对方胜利|平局", OutcomeRegion(battleReport.Center, left: false)) is not null);
+        // The countdown can belong to the clipped team card itself. Only reveal it
+        // after the upper result is clear. GroupEntry must still verify the yellow button.
+        if (currentBattle && !settled && playAndCollect && !groupVisited && confirmed.TeamRuns < TeamDungeonCount &&
+            resolvedCard && battleChest is null && nextRoomTitle is null && war.ClippedGroupLabel() is { } clipped &&
+            OpenGroupBelow(clipped, words, evidence, bgra))
+            currentBattle = false;
         bool headOnScreen = head is { Center.Y: <= 380 };
         if (!headEnded && !currentBattle && (nextBattle || resolvedCard || settled && !headOnScreen) &&
             SwipeChangedPage(frame, touch, up: false, topSummary: scoreSummary))
@@ -517,12 +543,20 @@ internal sealed class FamilyWarActivity(string assets, OcrQueue ocr, bool playAn
         {
             if (!tap(new(65, 53), 650)) return false;
             CompletionStatus = playAndCollect
-                ? $"家族战已结束，团队战本轮确认 {teamRuns}/{TeamDungeonCount} 个，战场箱子本轮领取 {chestCount} 个，参与箱子{(participationClaimed ? "已领取" : "本轮未确认")}，结束箱子{(endClaimed ? "已领取" : "本轮未确认")}。"
+                ? $"家族战已结束，本场确认提交团队战成绩 {confirmed.TeamRuns} 次，战场箱子累计领取 {confirmed.BattleChests} 个，参与箱子{(confirmed.ParticipationClaimed ? "已领取" : "未确认")}，结束箱子{(confirmed.EndClaimed ? "已领取" : "未确认")}。"
                 : "本场家族战补位监控已结束。";
             returning = true;
             return true;
         }
 
+    }
+
+    internal static bool OpenGroupBelow(ScreenPoint label, OcrQueue.Word[] words, Mat evidence, Mat current)
+    {
+        int top = label.Y - 98;
+        return OcrLabels.FindStable(words, evidence, current, "参战阶段", new(425, top, 155, 46)) is not null &&
+            OcrLabels.FindStable(words, evidence, current, "后结束", new(600, top, 260, 46)) is not null &&
+            OcrLabels.FindStable(words, evidence, current, ActivePhase, new(425, 0, 435, top)) is null;
     }
 
     internal static Rect OutcomeRegion(ScreenPoint report, bool left)

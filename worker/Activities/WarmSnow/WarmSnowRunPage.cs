@@ -90,8 +90,7 @@ internal readonly record struct WarmSnowRunPage(WarmSnowRunStage Stage, ScreenPo
             return new(WarmSnowRunStage.BookSelect, chosen);
         }
 
-        if (M("gear-close") is { } close &&
-            (M("gear-menu") ?? (explore ? reader.Match("warm-snow/gear-menu", threshold: .86) : null)) is { } menu)
+        if (M("gear-close") is { } close && reader.MatchWarmSnowGearMenu(explore) is { } menu)
         {
             if (explore && (M("gear-pick") ?? M("gear-replace")) is { } transfer)
             {
@@ -145,8 +144,8 @@ internal readonly record struct WarmSnowRunPage(WarmSnowRunStage Stage, ScreenPo
             M("clear-confirm-button") is { } settle)
             return new(WarmSnowRunStage.ClearConfirm, settle, Exit: new(889, 226));
 
-        if (explore && M("chapter-title") is not null && M("chapter-enter") is { } enterChapter)
-            return new(WarmSnowRunStage.ChapterConfirm, enterChapter, Exit: new(889, 226));
+        if (explore && WarmSnowSafeRoom.ChapterConfirmation(reader) is { Stage: WarmSnowRunStage.ChapterConfirm } chapter)
+            return chapter;
 
         if (M("boss-confirm-title") is not null && M("boss-confirm-prompt") is not null &&
             M("boss-confirm-enter") is { } enter)

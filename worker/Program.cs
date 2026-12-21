@@ -709,9 +709,11 @@ internal static class Program
         }
         if (familyWar || familyWarFill)
         {
+            var confirmed = new FamilyWarProgress();
             daily.AddLongRunning("家族战", () =>
             {
-                var activity = Activities.FamilyWarActivity.Factory(assets, ocr, familyWar, familyWarFill, Status);
+                confirmed.ResetForDay(Today());
+                var activity = Activities.FamilyWarActivity.Factory(assets, ocr, familyWar, familyWarFill, Status, confirmed);
                 return new(activity, activity, activity.Completion, () => Emit("status", activity.CompletionStatus),
                     RecheckAt: () => FamilyWarSchedule.NextStart(DateTimeOffset.UtcNow));
             }, recheckAt: FamilyWarSchedule.ActiveOrNextStart(DateTimeOffset.UtcNow));

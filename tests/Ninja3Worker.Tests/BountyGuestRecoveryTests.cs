@@ -329,6 +329,59 @@ public sealed class BountyGuestRecoveryTests
         }
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void LoadingNeedsSeparateBlueFootersAboveTheBlackMargin(int players)
+    {
+        using var frame = new Mat(720, 1280, MatType.CV_8UC4, new Scalar(0, 0, 0, 255));
+        Assert.False(BountyTeamRoomPage.ShowsLoadingCards(frame));
+        var blue = new Scalar(3, 131, 215, 255);
+        int first = 650 - 105 * players;
+        for (int i = 0; i < players; ++i)
+            Cv2.Rectangle(frame, new Rect(first + i * 210, 540, 190, 25), blue, -1);
+        Assert.True(BountyTeamRoomPage.ShowsLoadingCards(frame));
+        Cv2.Rectangle(frame, new Rect(100, 540, 1080, 25), blue, -1);
+        Assert.False(BountyTeamRoomPage.ShowsLoadingCards(frame));
+    }
+
+    [LocalReplay]
+    public async Task VerifiedGuestLoadingOutlivesUnknownPagesButCannotRenewItsDeadline()
+    {
+        string assets = Path.Combine(Repository!.FullName, "assets");
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var guest = new DailyBounty(assets, ocr, 'S', null, false, false, invitedMatch: true);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        using var cards = new Mat(720, 1280, MatType.CV_8UC3, Scalar.Black);
+        for (int x = 125; x <= 965; x += 210)
+            Cv2.Rectangle(cards, new Rect(x, 540, 190, 25), new Scalar(215, 131, 3), -1);
+        byte[] loading = SimulationReplay.ToCapture(cards), black = new byte[FrameLoop.BufferSize];
+        long seq = 0, origin = Qpc.Now;
+        Tick(SGuestRoom(), 0);
+        Tick(loading, 1200);
+        Tick(loading, 42_000);
+        Tick(black, 91_199);
+        Assert.False(guest.Completion.IsCompleted);
+        Tick(black, 91_200);
+        Assert.True(guest.Completion.IsFaulted);
+        Assert.Contains("90 秒", guest.Completion.Exception!.GetBaseException().Message);
+        Assert.False(guest.FinishedInvitedRound);
+        Assert.Equal(0, device.DownCount);
+        Assert.Equal(0, ocr.Submissions);
+
+        void Tick(byte[] pixels, int elapsed)
+        {
+            Assert.True(touch.TryStamp(++seq, out var stamp));
+            stamp = stamp with { CapturedAt = origin + Qpc.Milliseconds(elapsed) };
+            guest.Recognize(stamp, pixels);
+            guest.Decide(stamp, touch);
+        }
+    }
+
     private static byte[] SGuestRoom()
     {
         // The local guest recording is A. Replace just the grade with the recorded S glyph.

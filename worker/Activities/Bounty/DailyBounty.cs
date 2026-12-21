@@ -55,7 +55,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     private FrameStamp? request;
     private long generation;
     private long lastKnown;
-    private long? battleLostSince;
+    private long? battleUnknownSince;
     private BountyCaptainDeparture? captainDeparture;
     private long? invitationAcceptedAt;
     private Task<bool>? settlementPress;
@@ -296,21 +296,22 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             completion.TrySetResult();
             return;
         }
-        if (sawBattle && screen.Is(GameScene.Unknown))
+        // Guests have no departure receipt. Only a verified room followed by loading
+        // cards can extend the wait through black frames and the battle intro.
+        if (screen.Is(GameScene.Unknown) && (sawBattle || confirmedRoom && !ownsRoom &&
+            (battleUnknownSince.HasValue || BountyTeamRoomPage.ShowsLoadingCards(rgba))))
         {
-            // Loading and short occlusions are allowed; repeatedly seeing unknown is
-            // not progress and must not keep the temporary battle alive indefinitely.
-            long lostSince = battleLostSince ??= stamp.CapturedAt;
-            if (stamp.CapturedAt - lostSince >= Qpc.Milliseconds(20_000))
+            long since = battleUnknownSince ??= stamp.CapturedAt;
+            if (stamp.CapturedAt - since >= Qpc.Milliseconds(sawBattle ? 20_000 : BountyTeamRoomPage.LoadingTimeoutMs))
             {
                 if (touch.ChangeScene(stamp))
-                    Fail("悬赏开战后连续 20 秒无战斗、结算或可识别页面，未确认结算");
+                    Fail(sawBattle ? "悬赏开战后连续 20 秒无战斗、结算或可识别页面，未确认结算" : "悬赏出发后 90 秒仍未确认开战。");
                 return;
             }
             if (previous == GameScene.Unknown) return;
         }
         else
-            battleLostSince = null;
+            battleUnknownSince = null;
         if (screen.Scene != previous)
         {
             guestHeaderRead = false;
@@ -1313,7 +1314,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
             reviewedReadyGuest = false;
             confirmedRoom = ownsRoom = sawBattle = qualifiedInvitation = reportedGuestRoom = false;
             invitationAcceptedAt = null;
-            battleLostSince = null;
+            battleUnknownSince = null;
             captainDeparture = null;
             roomWait.Reset();
             guestHeaderRead = false;

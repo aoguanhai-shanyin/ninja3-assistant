@@ -167,6 +167,7 @@ internal sealed class GameScreenReader : IDisposable
     // Bounds of all the join-feedback template search areas below, including the started tail.
     private static readonly Rect RegionalFeedbackArea = new(420, 220, 445, 116);
     private readonly Dictionary<string, ScreenTemplate> templates = new(StringComparer.Ordinal);
+    private Action? loadWarmSnowGear;
     private readonly ScreenMatcher matcher = new();
     private readonly BountyBadgeMatcher? reverseBadge;
     internal ScreenMatcher PreparedMatcher => matcher;
@@ -243,6 +244,7 @@ internal sealed class GameScreenReader : IDisposable
             Add("training-title", new(80, 0, 240, 110), .95, 25);
             Add("training-parameters", new(1130, 0, 150, 125), .95, 25);
             Add("startup-home", new(700, 540, 300, 150), .92, 25);
+            if (navigation && !warmSnow) loadWarmSnowGear = AddWarmSnowGear;
             if (warmSnow)
             {
                 Add("warm-snow/home-entry", new(867, 537, 143, 68), .91, 29);
@@ -325,12 +327,7 @@ internal sealed class GameScreenReader : IDisposable
                 Add("warm-snow/book-fly", new(175, 209, 930, 150), .91, 30);
                 Add("warm-snow/book-frenzy", new(175, 209, 930, 150), .91, 30);
                 Add("warm-snow/gear-current-empty", new(402, 132, 145, 64), .92, 24);
-                Add("warm-snow/gear-page", new(106, 184, 99, 63), .90, 30);
-                Add("warm-snow/gear-menu", new(10, 2, 100, 94), .90, 30);
-                Add("warm-snow/gear-close", new(1118, 63, 95, 95), .90, 30);
-                Add("warm-snow/gear-replace", new(1090, 488, 124, 113), .94, 25);
-                Add("warm-snow/gear-pick", new(1089, 484, 127, 122), .90, 30);
-                Add("warm-snow/gear-empty", new(104, 100, 104, 470), .90, 30);
+                AddWarmSnowGear();
                 Add("warm-snow/portal-relic", new(0, 250, 1280, 189), .91, 30);
                 Add("warm-snow/portal-book", new(0, 250, 1280, 190), .91, 30);
                 Add("warm-snow/portal-soul", new(0, 250, 1280, 190), .91, 30);
@@ -812,6 +809,19 @@ internal sealed class GameScreenReader : IDisposable
             // The expanded game popup on some instances draws both buttons at 105%.
             Add("invite-accept", accept, .96, alias: "invite-accept-large", scale: 1.05);
             Add("invite-decline", decline, .96, alias: "invite-decline-large", scale: 1.05);
+        }
+
+        void AddWarmSnowGear()
+        {
+            // A navigation-only reader can have an older, incomplete asset set.
+            if (!warmSnow && new[] { "gear-page", "gear-menu", "gear-close", "gear-replace", "gear-pick", "gear-empty" }
+                .Any(name => !File.Exists(Path.Combine(assets, "warm-snow", name + ".png")))) return;
+            Add("warm-snow/gear-page", new(106, 184, 99, 63), .90, 30);
+            Add("warm-snow/gear-menu", new(10, 2, 100, 94), .90, 30);
+            Add("warm-snow/gear-close", new(1118, 63, 95, 95), .90, 30);
+            Add("warm-snow/gear-replace", new(1090, 488, 124, 113), .94, 25);
+            Add("warm-snow/gear-pick", new(1089, 484, 127, 122), .90, 30);
+            Add("warm-snow/gear-empty", new(104, 100, 104, 470), .90, 30);
         }
 
         void AddHomeCaption(string name, Rect area, double threshold)
@@ -1554,6 +1564,24 @@ internal sealed class GameScreenReader : IDisposable
     {
         PrepareUprightGray(upright);
         return WarmSnowMultiplayer.Read(this, upright, mayChooseBook, readFinalBoss, confirmedFinalBoss);
+    }
+
+    internal bool IsWarmSnowGear()
+    {
+        loadWarmSnowGear?.Invoke();
+        loadWarmSnowGear = null;
+        return MatchOptional("warm-snow/gear-close") is not null && MatchWarmSnowGearMenu() is not null;
+    }
+
+    internal ScreenPoint? MatchWarmSnowGearMenu(bool explore = false)
+    {
+        // The portrait shows through the menu. A weaker menu needs a relic control.
+        // After equipping, the transfer button is gone and the page label is dimmed.
+        const string menu = "warm-snow/gear-menu", page = "warm-snow/gear-page";
+        return Match(menu) ?? (explore || Match(page) is not null || Match("warm-snow/gear-pick") is not null ||
+            Match("warm-snow/gear-replace") is not null ||
+            Match(page, threshold: .86) is not null && Match("warm-snow/gear-empty") is not null
+            ? Match(menu, threshold: .86) : null);
     }
 
     internal WarmSnowRunPage ReadWarmSnowRun(Mat upright, int? relics, int? kills, bool preserveEmptyGear, bool explore = false, bool? difficultyVerified = null)

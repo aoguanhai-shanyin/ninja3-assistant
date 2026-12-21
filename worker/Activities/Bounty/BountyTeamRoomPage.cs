@@ -10,11 +10,35 @@ internal readonly record struct BountyCaptainDeparture(long SubmittedAt, Task<bo
 
     internal bool MayRetry(long now) => Receipt.IsCompleted && (!Pressed || now - SubmittedAt >= Qpc.Milliseconds(3500));
     internal bool Loading(GameScene scene) => scene == GameScene.Unknown && Pressed;
-    internal bool Expired(long now) => now - SubmittedAt >= Qpc.Milliseconds(90_000);
+    internal bool Expired(long now) => now - SubmittedAt >= Qpc.Milliseconds(BountyTeamRoomPage.LoadingTimeoutMs);
 }
 
 internal static class BountyTeamRoomPage
 {
+    internal const int LoadingTimeoutMs = 90_000;
+
+    internal static bool ShowsLoadingCards(Mat rgba)
+    {
+        // Adjacent cards have blue footers on black, with a gap at one of two
+        // positions depending on whether the number of players is odd or even.
+        return Pair(535) || Pair(640);
+
+        bool Pair(int gap) => Black(gap, 557) && Footer(gap - 140) && Footer(gap + 70);
+
+        bool Footer(int x)
+        {
+            var p = rgba.At<Vec4b>(557, x);
+            return p.Item0 < 70 && p.Item1 is >= 100 and <= 170 && p.Item2 > p.Item1 + 45 &&
+                p.Item2 > 170 && Black(x, 580);
+        }
+
+        bool Black(int x, int y)
+        {
+            var p = rgba.At<Vec4b>(y, x);
+            return p.Item0 < 24 && p.Item1 < 24 && p.Item2 < 24;
+        }
+    }
+
     public static bool HasReadyGuest(Mat rgba, bool rosterOpen = false) =>
         ReadyBadge(rgba, 603) || !rosterOpen && ReadyBadge(rgba, 856);
 

@@ -519,6 +519,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             "家族深渊挑战" or "家族深渊领奖" => TaskMenuDestination.FamilyAbyss,
             "家族战" => TaskMenuDestination.FamilyWar,
             "家族首领" => TaskMenuDestination.FamilyBoss,
+            "雪落忍界单人日常" or "雪落忍界单人探索" => TaskMenuDestination.WarmSnowSolo,
             "邮件奖励" => TaskMenuDestination.Mailbox,
             "周末活动" or "讨伐鬼族" => TaskMenuDestination.WeekendActivity,
             "创意工坊周任务" => TaskMenuDestination.CreativeWorkshop,
@@ -604,10 +605,12 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         // A multiplayer race plus the return home can take five minutes. Reserve
         // the queue only. The war keeps its actual opening time and other timers
         // remain eligible. Preparation must still yield to the parked weekend.
+        // Hold through retry selection too, or a parked race can outrank the retry.
         bool HoldsForWar(Work item) => item.Multiplayer &&
             (item == current ? active : item.Parked)?.Policy is not IWeekendRotation { MayQueueMultiplayer: false } &&
-            entries.Any(war => war.Label == "家族战" && war.Done && war.DeferredDay != day &&
-                war.RecheckAt is { } opening && opening > wall && opening - wall <= TimeSpan.FromMinutes(6));
+            entries.Any(war => war.Label == "家族战" && war.DeferredDay != day && war.RecheckAt is { } opening &&
+                (opening > wall ? war.Done && opening - wall <= TimeSpan.FromMinutes(6)
+                    : war.RetryAt != 0 && opening == FamilyWarSchedule.ActiveOrNextStart(wall)));
         bool Ready(Work item) => item.IdleRecruitAt is null && Eligible(item) && !YieldsToWeekend(item) && !HoldsForWar(item) &&
             // Unlimited rotations still wait for ordinary daily work. Waiting for preparation
             // as well would make the two activities block one another.

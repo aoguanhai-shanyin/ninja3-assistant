@@ -346,7 +346,52 @@ public sealed class FamilyWarTests
     ];
 
     [EndRewardsReplay]
-    public async Task BothMatchAndFinalBattleRewardsAreConfirmedOnceBeforeReturningHome()
+    public Task BothMatchAndFinalBattleRewardsAreConfirmedOnceBeforeReturningHome() =>
+        ReplayEndRewards(new FamilyWarProgress());
+
+    [EndRewardsReplay]
+    public async Task ANewReaderFinishesWithConfirmedResultsFromBeforeTheRetry()
+    {
+        var progress = new FamilyWarProgress();
+        var day = new DateOnly(2026, 12, 20);
+        progress.ResetForDay(day);
+        progress.ConfirmTeamResult();
+        progress.ConfirmChest("参与");
+        for (int i = 0; i < 7; i++) progress.ConfirmChest("战场");
+        progress.ConfirmChest(null);
+        progress.ResetForDay(day);
+        string result = await ReplayEndRewards(progress);
+        Assert.Contains("提交团队战成绩 1 次", result);
+        Assert.Contains("战场箱子累计领取 8 个", result);
+        Assert.Contains("参与箱子已领取", result);
+    }
+
+    [Fact]
+    public void OnlyConfirmedWarResultsSurviveSameDayRetries()
+    {
+        var progress = new FamilyWarProgress();
+        var day = new DateOnly(2026, 12, 19);
+        progress.ResetForDay(day);
+        progress.ConfirmTeamResult();
+        progress.ConfirmChest("参与");
+        progress.ConfirmChest("战场");
+        progress.ConfirmChest(null);
+        progress.ResetForDay(day);
+        Assert.Equal(1, progress.TeamRuns);
+        Assert.Equal(1, progress.BattleChests);
+        Assert.True(progress.ParticipationClaimed);
+        Assert.False(progress.EndClaimed);
+        progress.ConfirmChest("结束");
+        progress.ResetForDay(day);
+        Assert.True(progress.EndClaimed);
+        progress.ResetForDay(day.AddDays(1));
+        Assert.Equal(0, progress.TeamRuns);
+        Assert.Equal(0, progress.BattleChests);
+        Assert.False(progress.ParticipationClaimed);
+        Assert.False(progress.EndClaimed);
+    }
+
+    private static async Task<string> ReplayEndRewards(FamilyWarProgress progress)
     {
         string root = Repository()!, assets = Path.Combine(root, "assets");
         var frames = EndRewards.Select(step =>
@@ -357,7 +402,8 @@ public sealed class FamilyWarTests
         var device = new ReplayDevice(EndRewards, frames);
         var notes = new List<string>();
         await using var ocr = new OcrQueue(assets);
-        using var war = new FamilyWarActivity(assets, ocr, true, true, notes.Add);
+        int before = progress.BattleChests;
+        using var war = new FamilyWarActivity(assets, ocr, true, true, notes.Add, progress);
         using var touch = new TouchLoop(device);
         await touch.Initialized;
         long seq = 0;
@@ -379,8 +425,10 @@ public sealed class FamilyWarTests
         Assert.True(war.Completion.IsCompletedSuccessfully);
         Assert.Single(notes, text => text.Contains("已确认领取结束箱子"));
         Assert.Single(notes, text => text.Contains("已确认领取战场箱子"));
-        Assert.Contains("战场箱子本轮领取 1 个", war.CompletionStatus);
+        Assert.Equal(before + 1, progress.BattleChests);
+        Assert.Contains($"战场箱子累计领取 {before + 1} 个", war.CompletionStatus);
         Assert.Contains("结束箱子已领取", war.CompletionStatus);
+        return war.CompletionStatus;
     }
 
     private sealed class EndRewardsReplayAttribute : FactAttribute
@@ -543,8 +591,9 @@ public sealed class FamilyWarTests
         Assert.Equal(2, paid);
         Assert.True(nextPatrol > now.AddMinutes(115) && nextPatrol < now.AddMinutes(125));
         Assert.Single(notes, message => message.Contains("家族战已交接"));
-        Assert.Single(notes, message => message.Contains("成绩提交，本轮 1/6"));
-        Assert.Single(notes, message => message.Contains("成绩提交，本轮 2/6"));
+        Assert.Single(notes, message => message.Contains("成绩提交，本场累计 1 次"));
+        Assert.Single(notes, message => message.Contains("成绩提交，本场累计 2 次"));
+        Assert.Equal(2, notes.Count(message => message.Contains("成绩提交，本场累计")));
         Assert.False(war!.Parked);
         Assert.False(war.Completion.IsCompleted);
 

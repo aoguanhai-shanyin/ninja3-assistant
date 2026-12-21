@@ -76,12 +76,18 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             bareBook && relics == 3, preferCombat: lastBattle != 0 || portalIssued, explore: exploreAfterDaily,
             skipRoomRelic: exploreAfterDaily && (inspectedRelic || relicProbes >= 3), skipBlankPortal: blankPortalTries >= 2,
             difficultyVerified: difficultyVerified);
+        bool pendingDaily = !exploreAfterDaily && !readTasks && !solved && WarmSnowSafeRoom.HasPendingDaily(relics, kills);
         if (run.Stage == WarmSnowRunStage.SafeRoom)
-            run = WarmSnowSafeRoom.Resolve(reader, rgba, run, exploreAfterDaily);
+            run = WarmSnowSafeRoom.Resolve(reader, rgba, run, exploreAfterDaily, pendingDaily);
+        else if (pendingDaily && run.Stage == WarmSnowRunStage.Unknown && page.Panel == WarmSnowPanel.Unknown && controls is null)
+            run = WarmSnowSafeRoom.ChapterConfirmation(reader);
         // A resumed daily can have only an unlabelled door at the screen edge.
         // Prefer all regular room targets and require the actual daily readback.
-        if (!exploreAfterDaily && !readTasks && relicTaskClaimed && !killTaskClaimed && kills is >= 0 and < 3 &&
-            run is { Stage: WarmSnowRunStage.SafeRoom, Exit: not null } && blankPortalTries < 2 &&
+        // A confirmed approach can expose the door without hiding the statue.
+        bool byStatue = pendingDaily && approachedRestStatue;
+        if (!exploreAfterDaily && !readTasks && blankPortalTries < 2 && run.Exit is not null &&
+            (run.Stage == WarmSnowRunStage.SafeRoom || byStatue && run.Stage == WarmSnowRunStage.RestStatueApproach) &&
+            (byStatue || safeRoom.CanUseDailyPortal(relics, kills, relicTaskClaimed, killTaskClaimed)) &&
             WarmSnowUnlabelledPortal.Read(rgba) is { } door)
             run = new(WarmSnowRunStage.Portal, door, run.Exit, Unlabelled: true);
     }
@@ -364,8 +370,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             Tap(run.Point, run.Stage == WarmSnowRunStage.ClearConfirm ? 2800 : 1400);
             return;
         }
-        // A relic can become claimable before our estimated progress reaches three.
-        // Recheck the daily rows once, without authorizing an unclaimed run to use the door.
+        // Check both rows once before taking an unlabelled exit with relics outstanding.
         if (!readTasks && !leaving && !handoff.Requested && !handoff.Returning && deferred is null &&
             !checkReachedSafeRoom && (exploreAfterDaily || !relicTaskClaimed && blankPortalTries < 2) &&
             safeRoom.TryRecheck(run, now - lastTransition, exploreAfterDaily ? null : rgba))
@@ -437,6 +442,7 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
             if (run.Stage == WarmSnowRunStage.RelicLoot) relicProbes++;
             if (run.Stage == WarmSnowRunStage.Chest)
             {
+                approachedRestStatue = false;
                 inspectedRelic = false;
                 relicProbes = blankPortalTries = 0;
             }
