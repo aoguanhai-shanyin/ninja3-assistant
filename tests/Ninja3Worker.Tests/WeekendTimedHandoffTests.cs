@@ -24,6 +24,57 @@ public sealed class WeekendTimedHandoffTests
     private static readonly DateTimeOffset Start = new(2026, 12, 19, 12, 0, 0, TimeSpan.FromHours(8));
     private static readonly ScreenPoint Match = new(990, 675);
 
+    private const string Maintenance = "tests/fixtures/evidence/2026-12-17/maintenance/102629875-index1.png";
+
+    [LocalReplay(Home, Maintenance)]
+    public async Task WeekendRotationChecksMaintenanceWhileUsingCombatRateInMenus()
+    {
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var navigation = new TaskMenuNavigation(Assets, ocr);
+        using var daily = new DailySequence(_ => { }, clock: () => Start, navigation: navigation);
+        var rotation = new WeekendRotation(Assets, ocr, WeekendRotation.ParseOptions("oni=daily"),
+            (_, _) => throw new InvalidOperationException(), _ => { }, () => Start);
+        daily.AddLongRunning("周末活动", () => new(rotation, rotation, rotation.Completion, rotation.Save));
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        var home = Capture(Home);
+        for (int i = 0; i < 50 && daily.CaptureMode != CaptureContext.Combat; i++)
+        {
+            var frame = new FrameStamp(++sequence, 1, Qpc.Now);
+            daily.Recognize(frame, home);
+            daily.Decide(frame, touch);
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(CaptureContext.Combat, daily.CaptureMode);
+        var notice = Capture(Maintenance);
+        Assert.True(MaintenanceNotice.HasBanner(notice));
+        daily.Recognize(new(++sequence, 1, Qpc.Now), notice);
+        Assert.Equal(CaptureContext.Responsive, daily.CaptureMode);
+    }
+
+    [LocalReplay]
+    public async Task EveryWeekendActivityUsesTheConfiguredCombatRateBeforeEnteringBattle()
+    {
+        var rates = new CaptureRates(3, 17, 41);
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var rotation = new WeekendRotation(Assets, ocr, WeekendRotation.ParseOptions("oni=daily"),
+            (_, _) => throw new InvalidOperationException(), _ => { });
+        using var oni = new WeekendOni(Assets, ocr, 2, _ => { });
+        using var brawl = new WeekendBrawl(Assets, ocr, "daily", new(), _ => { }, () => { });
+        using var model = await WeekendModel.Open(Path.Combine(Assets, "weekend-matcher"), offlineCpu: true);
+        using var multiplayer = new WeekendRace(Assets, ocr, model, "multiplayer", "unlimited");
+        using var sameScreen = new WeekendRace(Assets, ocr, model, "samescreen", "daily");
+
+        foreach (var policy in new IFramePolicy[] { rotation, oni, brawl, multiplayer, sameScreen })
+        {
+            Assert.Equal(41, rates.For(policy.CaptureMode));
+            Assert.True(policy.CanCheckMaintenance);
+        }
+    }
+
     [Fact]
     public void StartMarkerCannotOpenMatchingOnAFlatLoadingFrame()
     {
@@ -217,6 +268,7 @@ public sealed class WeekendTimedHandoffTests
         now = Start.AddMinutes(1);
         var running = Capture(Running);
         for (int i = 0; i < 3; i++) await Pump(running);
+        Assert.False(rotation.CanCheckMaintenance);
         await Press(Summary, new(640, 667));
         Assert.Equal(["village", "pet"], events.ToArray());
         Assert.Equal(0, matches.Completed);

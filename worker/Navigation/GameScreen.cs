@@ -237,6 +237,10 @@ internal sealed class GameScreenReader : IDisposable
                     Add("intelligence/navigation-home", new(730, 570, 270, 135), .94, 28);
                     Add("intelligence/navigation-home-summon", new(180, 600, 590, 120), .94, 28);
                     Add("invite-family-boss-title", new(495, 182, 307, 64), .94, 25);
+                    // The sender shifts horizontally with the popup. Exclude the player name below it.
+                    Rect sender = new(80, 197, 185, 49);
+                    Add("invite-family-label", sender, .94, 25);
+                    Add("invite-label", sender, .94, 25);
                     AddInvitationButtons();
                     return;
                 }
@@ -911,11 +915,11 @@ internal sealed class GameScreenReader : IDisposable
             if (!checkRefreshOnCard && (rank as BountyBadgeMatcher ?? reverseBadge)?.AlignedSFromCapture(capture, first) == true)
             {
                 PrepareTop(808, 348);
-                if (!MayHaveBoardNotice(gray) && HasBoardTitle(reverse))
+                if (!MayHaveBoardNotice(gray) && (RecheckBoardTitle(reverse) || HasBoardTitle(reverse)))
                 {
                     var board = ReadBoardFilters(frame, capture, rgba: true, bottomUp: true);
                     if (board.ShowsOnlyS(reverse) &&
-                        Match(reverse ? "join" : "bounty-daily/join-daily", JoinStrip(first, reverse)) is { } join)
+                        Match(reverse ? "join" : "bounty-daily/join-daily", JoinStrip(first, reverse), skipPreview: true) is { } join)
                         return board with { JoinS = join };
                 }
             }
@@ -971,6 +975,18 @@ internal sealed class GameScreenReader : IDisposable
 
     private static Rect JoinStrip(ScreenPoint badge, bool reverse) => reverse ?
         new(badge.X + 254, badge.Y + 82, 94, 80) : new(badge.X + 273, badge.Y + 102, 58, 40);
+
+    private bool RecheckBoardTitle(bool reverse)
+    {
+        string name = reverse ? "board-title" : "bounty-daily/order-title";
+        var title = templates[name];
+        if (title.LastReader != matcher || title.LastResult is not { } point) return false;
+
+        // Only reuse the location. Match the title at full precision on the new card frame.
+        int width = title.Image.Width, height = title.Image.Height;
+        Rect bounds = new(point.X - width / 2, point.Y - height / 2, width, height);
+        return (bounds & title.Search) == bounds && Match(name, bounds, skipPreview: true) is not null;
+    }
 
     private bool HasBoardTitle(bool reverse) => reverse ? Match("board-title") is not null :
         BountyMatches("order-title") || BountyMatches("order-locked-title");
@@ -1672,6 +1688,7 @@ internal sealed class GameScreenReader : IDisposable
         Match("hayabusa-defeat") is not null;
     public ScreenPoint? AcceptTeamInvitation() => Match("invite-accept") ?? Match("invite-accept-large");
     public bool IsFriendInvitation() => Match("invite-label") is not null;
+    internal bool IsFamilyBossMemberInvitation() => Match("invite-family-label") is not null && !IsFriendInvitation();
 
     public ScreenPoint? OpenReverseBounty() => Match("menu-title") is not null ? Match("menu-reverse") : null;
 
@@ -1733,8 +1750,12 @@ internal sealed class GameScreenReader : IDisposable
             ? new(frame, GameScene.FamilyBossBoard, Back: new(65, 40)) : null;
     }
     internal bool FamilyBossWeekDone() => Match("family-boss/weekly-complete") is not null;
-    internal bool ReadFamilyBossWaitingRoom() =>
-        Match("family-boss/room-title") is not null && Match("family-boss/room-wait") is not null;
+    internal GameScreen? ReadFamilyBossRoom(FrameStamp frame, bool guest)
+    {
+        if (Match("family-boss/room-title") is null) return null;
+        if (Match("family-boss/room-wait") is not null) return new(frame, GameScene.TeamRoom);
+        return guest ? ReadTeamRoomFooter(frame) : null;
+    }
     internal ScreenPoint? FamilyBossCourtyardEntry() =>
         IsFamilyHall() ? Match("family-boss/courtyard-entry") ?? Match("family-boss/courtyard-entry-warm") : null;
 
@@ -1965,18 +1986,19 @@ internal sealed class GameScreenReader : IDisposable
     internal ScreenPoint? MatchWhenDimmed(string name) =>
         templates.ContainsKey(name) ? Match(name, dimmed: true) : null;
 
-    internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false)
+    internal ScreenPoint? Match(string name, Rect? searchArea = null, double? threshold = null, bool dimmed = false,
+        bool skipPreview = false)
     {
         // Only the live recognition thread records the tail of template queries.
         var trace = RunDiagnostics.FrameMatches;
-        if (trace is null) return MatchCore(name, searchArea, threshold, dimmed);
+        if (trace is null) return MatchCore(name, searchArea, threshold, dimmed, skipPreview);
         matcher.ClearScore();
-        var point = MatchCore(name, searchArea, threshold, dimmed);
+        var point = MatchCore(name, searchArea, threshold, dimmed, skipPreview);
         trace.Record(name, threshold ?? templates[name].Threshold, matcher.LastScore, point);
         return point;
     }
 
-    private ScreenPoint? MatchCore(string name, Rect? searchArea, double? threshold, bool dimmed)
+    private ScreenPoint? MatchCore(string name, Rect? searchArea, double? threshold, bool dimmed, bool skipPreview)
     {
         ScreenTemplate template = templates[name];
         Rect area = searchArea ?? template.Search;
@@ -2002,7 +2024,7 @@ internal sealed class GameScreenReader : IDisposable
             }
             return null;
         }
-        return matcher.Match(template, area, threshold, dimmed);
+        return matcher.Match(template, area, threshold, dimmed, skipPreview);
     }
 
     private ScreenPoint? FindHomeFriends() => FindHomeCaption(FriendsCaption, 27, "daily-cleanup/friend-home");

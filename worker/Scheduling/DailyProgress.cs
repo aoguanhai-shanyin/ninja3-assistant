@@ -5,7 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Ninja3Worker;
 
-internal enum PeriodicCheck { Patrol, Village }
+internal enum PeriodicCheck { Patrol, Village, FamilyBoss }
 
 internal sealed class DailyProgress
 {
@@ -99,11 +99,19 @@ internal sealed class DailyProgress
     {
         PeriodicCheck.Patrol => "patrol.json",
         PeriodicCheck.Village => "village.json",
+        PeriodicCheck.FamilyBoss => "family-boss.json",
         _ => throw new ArgumentOutOfRangeException(nameof(check))
     };
 
-    public DateTimeOffset? ReadRecheck(PeriodicCheck check, DateTimeOffset now) =>
-        ReadDeadline(DeadlineFile(check), now.AddDays(1));
+    public DateTimeOffset? ReadRecheck(PeriodicCheck check, DateTimeOffset now)
+    {
+        if (check != PeriodicCheck.FamilyBoss) return ReadDeadline(DeadlineFile(check), now.AddDays(1));
+        // A family room waits 15 minutes, or until the weekly reset after an explicit limit.
+        var due = ReadDeadline(DeadlineFile(check), now.AddDays(7));
+        // Expired room retries start as ordinary extras, without displacing a high-priority bounty.
+        if (due <= now) return null;
+        return due > now + FamilyBoss.RetryInterval && due != FamilyBoss.NextWeek(now) ? null : due;
+    }
 
     public void ConfirmRecheck(PeriodicCheck check, DateOnly day, DateTimeOffset? recheckAt)
     {

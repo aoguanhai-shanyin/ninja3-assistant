@@ -91,6 +91,27 @@ public sealed class BountyOrderSpeedReplayTests
         }
     }
 
+    [LocalReplay(true, Card)]
+    public async Task BothSBoardsUseTheConfiguredWatchRateForRefresh()
+    {
+        var rates = new CaptureRates(3, 17, 41);
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var badge = new BountyBadgeMatcher(Assets);
+        using var daily = new DailyBounty(Assets, ocr, 'S', badge, activeInvite: true, passiveInvite: false);
+        using var board = SimulatedReverse();
+        var rank = await RankModel.Open(Path.Combine(InstalledAssets, "rank-s-board.onnx"),
+            useGpu: false, requireGpu: false, batchSize: 6);
+        var vision = await HayabusaVisionSession.LoadAsync(InstalledAssets, offlineCpu: true);
+        using var reverse = new ReverseBounty(Assets, rank, vision, 30, () => { }, ocr);
+
+        Assert.Equal(3, rates.For(daily.CaptureMode));
+        Assert.Equal(3, rates.For(reverse.CaptureMode));
+        daily.Recognize(new(1, 1, Qpc.Now), Capture(new(Card)));
+        reverse.Recognize(new(1, 1, Qpc.Now), SimulationReplay.ToCapture(board));
+        Assert.Equal(17, rates.For(daily.CaptureMode));
+        Assert.Equal(17, rates.For(reverse.CaptureMode));
+    }
+
     [LocalReplay(Card)]
     public void SimulatedReverseOnlyShortcutsTheTwoAlignedPositionsWithARealButton()
     {
@@ -153,6 +174,26 @@ public sealed class BountyOrderSpeedReplayTests
                 }
             probe.Check(image, distance == 29 ? null : new(401, 307), scans: distance == 24 ? 0 : 1);
         }
+    }
+
+    [LocalReplay(Card)]
+    public void FirstCardRevalidatesTheTitleAndJoinWhenTheBoardChanges()
+    {
+        using var probe = new ReverseProbe();
+        using var image = SimulatedReverse();
+        Assert.Equal(new ScreenPoint(401, 307), probe.Read(image)?.JoinS);
+        // Keep the badge, filters and button identical. A previous title is not evidence for this frame.
+        Cv2.Rectangle(image, new Rect(80, 0, 340, 120), Scalar.Black, -1);
+        Assert.Null(probe.Read(image));
+        Patch(image, "board-title", 110, 15);
+        Assert.Equal(new ScreenPoint(401, 307), probe.Read(image)?.JoinS);
+        Cv2.Rectangle(image, new Rect(80, 0, 340, 120), Scalar.Black, -1);
+        Patch(image, "board-title", 120, 15);
+        Assert.Equal(new ScreenPoint(401, 307), probe.Read(image)?.JoinS);
+        Cv2.Rectangle(image, new Rect(335, 255, 120, 100), Scalar.White, -1);
+        Assert.Null(probe.Read(image)?.JoinS);
+        Patch(image, "join", 349, 272);
+        Assert.Equal(new ScreenPoint(382, 307), probe.Read(image)?.JoinS);
     }
 
     [LocalReplay(Card)]
@@ -316,6 +357,7 @@ public sealed class BountyOrderSpeedReplayTests
 
     private static readonly string? Root = FindRepository();
     private static string Assets => Path.Combine(Root!, "assets");
+    private static string InstalledAssets => Path.Combine(Root!, "dist/Ninja3Assistant/worker/assets");
 
     private static string? FindRepository()
     {
@@ -326,6 +368,12 @@ public sealed class BountyOrderSpeedReplayTests
 
     private sealed class LocalReplayAttribute : FactAttribute
     {
+        public LocalReplayAttribute(bool withReverseModel, params string[] names) : this(names)
+        {
+            if (withReverseModel && Root is not null && !File.Exists(Path.Combine(InstalledAssets, "rank-s-board.onnx")))
+                Skip = "需要本地发布包的逆袭 S 模型。";
+        }
+
         public LocalReplayAttribute(params string[] names)
         {
             bool full = names.Length == 0;

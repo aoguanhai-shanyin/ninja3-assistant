@@ -1060,12 +1060,12 @@ internal static class Program
         }
         if (tasks.Contains("family_boss", StringComparer.Ordinal))
         {
-            daily.AddLongRunning("家族首领", () =>
+            daily.AddPeriodic(progress, PeriodicCheck.FamilyBoss, () =>
             {
                 var boss = Activities.FamilyBoss.For("family-boss")(assets, ocr, false, Status);
                 return new(boss, boss, boss.Completion, () => { },
                     RecheckAt: () => boss.WeeklyRecheckAt ?? DateTimeOffset.UtcNow + FamilyBoss.RetryInterval);
-            }, extras: true);
+            });
         }
         if (reverseBounty)
         {

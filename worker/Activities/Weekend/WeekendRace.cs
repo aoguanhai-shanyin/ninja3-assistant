@@ -141,10 +141,9 @@ internal sealed class WeekendRace(string assets, OcrQueue ocr, WeekendModel mode
     private long crossingUntil;
 
     public Task Completion => completion.Task;
-    public CaptureContext CaptureMode => trialOpening && openingBurst.Active(Qpc.Now)
-        ? CaptureContext.Responsive
-        : screen.Phase is WeekendPhase.Ready or WeekendPhase.Race or WeekendPhase.Relay or WeekendPhase.Respawn
-            ? CaptureContext.Combat : CaptureContext.Work;
+    public CaptureContext CaptureMode => CaptureContext.Combat;
+    public bool CanCheckMaintenance => screen.Phase is not (WeekendPhase.Ready or WeekendPhase.Race or
+        WeekendPhase.Relay or WeekendPhase.Respawn);
     public static bool IsOpen(DateTimeOffset utc) => utc.UtcDateTime.AddHours(8).Hour is >= 9 and < 23;
     private DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
     public bool IsExtra => mode != "daily" && dailyClaimed == DailyProgress.GameDay(Now);

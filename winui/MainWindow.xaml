@@ -291,7 +291,8 @@
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                             <ContentControl x:Name="FamilyTaskOptions" HorizontalContentAlignment="Stretch">
                             <StackPanel Spacing="12">
-                            <ToggleSwitch x:Name="FamilyBossHelpSwitch" Header="接受族员的家族首领邀请"
+                            <ToggleSwitch x:Name="FamilyBossHelpSwitch" Header="接受家族首领邀请"
+                                          ToolTipService.ToolTip="仅接受族员的邀请。关闭后仍可自行创建家族首领队伍。"
                                           OffContent="关闭" OnContent="开启" />
                             <SelectorBar x:Name="FamilyTabs" AutomationProperties.Name="家族">
                                 <SelectorBarItem x:Name="AbyssTab" Text="深渊备战" />
@@ -545,13 +546,25 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
-        <ContentDialog x:Name="QuickConfigDialog" Grid.ColumnSpan="2" Title="通用设置"
+        <ContentDialog x:Name="QuickConfigDialog" Grid.ColumnSpan="2"
                        PrimaryButtonText="保存" CloseButtonText="关闭" DefaultButton="Primary"
                        Background="{StaticResource AssistantSidebarBrush}" Foreground="{StaticResource AssistantTextBrush}"
                        BorderBrush="{StaticResource AssistantStrokeBrush}" BorderThickness="1" CornerRadius="12"
                        AutomationProperties.AutomationId="QuickConfigDialog" PrimaryButtonClick="SaveQuickConfig_Click">
+            <ContentDialog.Title>
+                <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBlock Text="通用设置" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <TextBlock x:Name="QuickConfigInstance" Foreground="{StaticResource AssistantAccentBrush}" FontSize="14"
+                                   MaxWidth="190" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock x:Name="QuickConfigError" Visibility="Collapsed" MaxWidth="350" Foreground="#FFBDB0" TextWrapping="Wrap" FontSize="12"
+                               AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </ContentDialog.Title>
             <ContentDialog.Resources>
-                <x:Double x:Key="ContentDialogMaxWidth">660</x:Double>
+                <x:Double x:Key="ContentDialogMaxWidth">508</x:Double>
+                <x:Double x:Key="QuickValueWidth">160</x:Double>
                 <SolidColorBrush x:Key="ContentDialogBackground" Color="#131B26" />
                 <SolidColorBrush x:Key="ContentDialogTopOverlay" Color="#131B26" />
                 <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="#344255" />
@@ -561,48 +574,73 @@
                 <SolidColorBrush x:Key="AccentButtonForeground" Color="#152428" />
             </ContentDialog.Resources>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
-                <StackPanel Spacing="12">
-                    <TextBlock x:Name="QuickConfigInstance" Foreground="{StaticResource AssistantAccentBrush}" TextWrapping="Wrap" />
-                    <Grid x:Name="QuickConfigColumns" ColumnSpacing="12" RowSpacing="12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition x:Name="QuickConfigFirstColumn" Width="*" />
-                            <ColumnDefinition x:Name="QuickConfigSecondColumn" Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                        <StackPanel Spacing="12">
-                        <Border Background="{StaticResource AssistantSurfaceBrush}" BorderBrush="{StaticResource AssistantStrokeBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="抢队设置" FontWeight="SemiBold" />
-                                <NumberBox x:Name="JoinIntervalBox" Header="抢队连点间隔（毫秒）" Minimum="20" Maximum="1000" Value="30"
-                                           SpinButtonPlacementMode="Compact" AutomationProperties.AutomationId="JoinIntervalBox" />
-                                <TextBlock Text="适用于 S 级悬赏、逆袭悬赏和地区首领抢队。" TextWrapping="Wrap" Foreground="{StaticResource AssistantSecondaryBrush}" FontSize="12" />
-                            </StackPanel>
-                        </Border>
-                            <Border Background="{StaticResource AssistantSurfaceBrush}" BorderBrush="{StaticResource AssistantStrokeBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="小队" FontWeight="SemiBold" />
-                                    <ComboBox x:Name="BountySquadBox" Header="悬赏小队" MinWidth="180" SelectedIndex="0"
-                                              AutomationProperties.Name="悬赏小队" AutomationProperties.AutomationId="BountySquadBox" />
-                                    <TextBlock Text="沿用当前小队，或按游戏方案列表顺序选择已建小队。同一轮连续悬赏不会重复切换。"
-                                               TextWrapping="Wrap" Foreground="{StaticResource AssistantSecondaryBrush}" FontSize="12" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                        <Border x:Name="QuickFpsCard" Grid.Column="1" Background="{StaticResource AssistantSurfaceBrush}" BorderBrush="{StaticResource AssistantStrokeBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="采集帧率" FontWeight="SemiBold" />
-                                <NumberBox x:Name="WorkFpsBox" Header="默认工作帧率（FPS）" Minimum="1" Maximum="60" Value="1"
-                                           SpinButtonPlacementMode="Compact" AutomationProperties.AutomationId="WorkFpsBox" />
-                                <NumberBox x:Name="RegionalWatchFpsBox" Header="地区挂机帧率（FPS）" Minimum="1" Maximum="60" Value="20"
-                                           SpinButtonPlacementMode="Compact" AutomationProperties.AutomationId="RegionalWatchFpsBox" />
-                                <NumberBox x:Name="CombatFpsBox" Header="战斗帧率（FPS）" Minimum="1" Maximum="60" Value="60"
-                                           SpinButtonPlacementMode="Compact" AutomationProperties.AutomationId="CombatFpsBox" />
-                            </StackPanel>
-                        </Border>
+                <StackPanel Spacing="10">
+                    <Grid>
+                        <TextBlock Text="采集帧率" FontWeight="SemiBold" />
+                        <TextBlock Text="1–60 FPS" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                   Foreground="{StaticResource AssistantMutedBrush}" FontSize="12" />
                     </Grid>
+                    <Border Background="{StaticResource AssistantSurfaceBrush}" BorderBrush="{StaticResource AssistantStrokeBrush}"
+                            BorderThickness="1" CornerRadius="8">
+                        <StackPanel>
+                            <Grid ColumnSpacing="16" Padding="14,10" GotFocus="QuickConfigRow_GotFocus">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="工作帧率" TextWrapping="Wrap" />
+                                    <TextBlock Text="日常任务、菜单和领奖" Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
+                                </StackPanel>
+                                <NumberBox x:Name="WorkFpsBox" Grid.Column="1" Width="{StaticResource QuickValueWidth}" SpinButtonPlacementMode="Inline"
+                                           Minimum="1" Maximum="60" Value="1" AutomationProperties.Name="工作帧率（FPS）"
+                                           AutomationProperties.AutomationId="WorkFpsBox" />
+                            </Grid>
+                            <Grid ColumnSpacing="16" Padding="14,10" GotFocus="QuickConfigRow_GotFocus" BorderThickness="0,1,0,0" BorderBrush="{StaticResource AssistantStrokeBrush}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="挂机帧率" TextWrapping="Wrap" />
+                                    <TextBlock Text="抢 S、逆袭 S、地区首领监听" Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
+                                </StackPanel>
+                                <NumberBox x:Name="RegionalWatchFpsBox" Grid.Column="1" Width="{StaticResource QuickValueWidth}" SpinButtonPlacementMode="Inline"
+                                           Minimum="1" Maximum="60" Value="20" AutomationProperties.Name="挂机帧率（FPS）"
+                                           AutomationProperties.AutomationId="RegionalWatchFpsBox" />
+                            </Grid>
+                            <Grid ColumnSpacing="16" Padding="14,10" GotFocus="QuickConfigRow_GotFocus" BorderThickness="0,1,0,0" BorderBrush="{StaticResource AssistantStrokeBrush}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="战斗帧率" TextWrapping="Wrap" />
+                                    <TextBlock Text="战斗和周末活动全程" Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
+                                </StackPanel>
+                                <NumberBox x:Name="CombatFpsBox" Grid.Column="1" Width="{StaticResource QuickValueWidth}" SpinButtonPlacementMode="Inline"
+                                           Minimum="1" Maximum="60" Value="60" AutomationProperties.Name="战斗帧率（FPS）"
+                                           AutomationProperties.AutomationId="CombatFpsBox" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="组队" FontWeight="SemiBold" Margin="0,4,0,0" />
+                    <Border Background="{StaticResource AssistantSurfaceBrush}" BorderBrush="{StaticResource AssistantStrokeBrush}"
+                            BorderThickness="1" CornerRadius="8">
+                        <StackPanel>
+                            <Grid ColumnSpacing="16" Padding="14,10" GotFocus="QuickConfigRow_GotFocus">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="抢队连点间隔" TextWrapping="Wrap" />
+                                    <TextBlock Text="可设为 20–1000 毫秒" Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
+                                </StackPanel>
+                                <NumberBox x:Name="JoinIntervalBox" Grid.Column="1" Width="{StaticResource QuickValueWidth}" SpinButtonPlacementMode="Inline"
+                                           Minimum="20" Maximum="1000" Value="30" AutomationProperties.Name="抢队连点间隔（毫秒）"
+                                           AutomationProperties.AutomationId="JoinIntervalBox" />
+                            </Grid>
+                            <Grid ColumnSpacing="16" Padding="14,10" GotFocus="QuickConfigRow_GotFocus" BorderThickness="0,1,0,0" BorderBrush="{StaticResource AssistantStrokeBrush}">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="悬赏小队" TextWrapping="Wrap" />
+                                    <TextBlock Text="同一轮连续悬赏只切换一次" Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
+                                </StackPanel>
+                                <ComboBox x:Name="BountySquadBox" Grid.Column="1" Width="{StaticResource QuickValueWidth}" SelectedIndex="0"
+                                          AutomationProperties.Name="悬赏小队" AutomationProperties.AutomationId="BountySquadBox" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                     <TextBlock x:Name="QuickConfigHint" Foreground="{StaticResource AssistantSecondaryBrush}" TextWrapping="Wrap" FontSize="12" />
-                    <TextBlock x:Name="QuickConfigError" Foreground="#FFBDB0" TextWrapping="Wrap" FontSize="12"
-                               AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
             </ScrollViewer>
         </ContentDialog>

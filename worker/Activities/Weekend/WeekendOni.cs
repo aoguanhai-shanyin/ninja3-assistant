@@ -45,7 +45,8 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
     private string? deferReason, lastStatus;
 
     public Task Completion => completion.Task;
-    public CaptureContext CaptureMode => battleArmed && enteredBattle ? CaptureContext.Combat : CaptureContext.Work;
+    public CaptureContext CaptureMode => CaptureContext.Combat;
+    public bool CanCheckMaintenance => !battleArmed || !enteredBattle;
     public static bool IsOpen(DateTimeOffset time)
     {
         var local = time.ToOffset(TimeSpan.FromHours(8));

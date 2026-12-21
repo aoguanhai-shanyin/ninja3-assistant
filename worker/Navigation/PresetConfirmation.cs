@@ -38,6 +38,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private ScreenPoint? promotionClose;
     private (Modal Dialog, Task<bool> Pressed, bool SwitchedPreset)? pendingPress;
     private bool acceptingFamilyBoss;
+    private bool acceptedFamilyBoss;
     private bool waitingForGame;
     private bool waitingForUpdate;
     private long nextMenuCheck;
@@ -77,10 +78,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             {
                 Cv2.Flip(raw, rgba, FlipMode.X);
                 if ((declineButton = controls.ReadFamilyBossDecline(rgba)).HasValue)
-                {
                     current = Modal.FamilyBossInvite;
-                    Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
-                }
             }
             if (current == Modal.None && handleChannelPromotion &&
                 (promotionClose = LoginPage.ChannelPromotionClose(raw)).HasValue)
@@ -149,7 +147,9 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                     current = Modal.LoginTransition;
             }
         }
-        if (current == Modal.None)
+        // The first room frame can precede consumption of the touch receipt. Do not
+        // let the interrupted policy claim it or lose its eligibility for handoff.
+        if (current == Modal.None && !acceptingFamilyBoss)
             downstream?.Recognize(stamp, pixels);
     }
 
@@ -208,6 +208,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 {
                     if (acceptingFamilyBoss && downstream is DailySequence dailyFamily)
                     {
+                        acceptedFamilyBoss = sameDialog;
                         dailyFamily.AcceptFamilyBossInvitation();
                         status?.Invoke("已同意族员的家族首领邀请，等待进入队伍。");
                     }
@@ -234,6 +235,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         }
         if (current == Modal.None)
         {
+            if (acceptingFamilyBoss) return;
             if (owned != Modal.None)
             {
                 owned = Modal.None;
@@ -260,6 +262,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         if (owned != current)
         {
             owned = current;
+            acceptedFamilyBoss = false;
             // A one-shot network check owns one deadline, even if the prompt flickers.
             if (!networkOnly || startedAt == 0)
             {
@@ -339,27 +342,14 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         }
         if (current is Modal.Login or Modal.FamilyBossInvite)
         {
+            // Entry may take longer than the tap cooldown. Never reverse a confirmed acceptance.
+            if (current == Modal.FamilyBossInvite && acceptedFamilyBoss) return;
             ScreenPoint? familyButton = declineButton;
-            if (current == Modal.FamilyBossInvite && downstream is DailySequence { CanAcceptFamilyBossInvitation: true })
+            if (current == Modal.FamilyBossInvite && downstream is DailySequence { CanAcceptFamilyBossInvitation: true } &&
+                controls?.IsFamilyBossMemberInvitation() == true)
             {
-                if (ocr.TakeConfirmed(stamp, item => request == item.Frame && item.Region == "family-boss-invitation") is { } invite)
-                {
-                    if (OcrLabels.FindStable(invite.Words, evidence, bgra, "来自族员", new(126, 194, 147, 55)) is not null)
-                    {
-                        familyButton = controls?.AcceptTeamInvitation();
-                        acceptingFamilyBoss = familyButton is not null;
-                    }
-                }
-                else if (now - startedAt < Qpc.Milliseconds(1200))
-                {
-                    if (request is null)
-                    {
-                        bgra.CopyTo(evidence);
-                        ocr.Submit(stamp, "family-boss-invitation", bgra);
-                        request = stamp;
-                    }
-                    return;
-                }
+                familyButton = controls.AcceptTeamInvitation();
+                acceptingFamilyBoss = familyButton is not null;
             }
             var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             bool submitted = current == Modal.Login

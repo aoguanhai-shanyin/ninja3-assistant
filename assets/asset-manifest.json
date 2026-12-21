@@ -2148,6 +2148,12 @@
       "source": "data/evidence/2026-11-23/instance-login/family-frames/180213.png crop (525, 193, 772, 225)"
     },
     {
+      "path": "invite-family-label.png",
+      "bytes": 1776,
+      "sha256": "23cf233b826902c8ce4e5dc52a2246f1feccada6b1971752bd40bfb38b03805b",
+      "source": "tests/fixtures/evidence/2026-12-18/family-abyss-152/204425-014.png crop (139, 210, 239, 240) grayscale"
+    },
+    {
       "path": "invite-label.png",
       "bytes": 3607,
       "sha256": "ed4cdd9dc117af5964e55ac567b8bee0ebbf2ae78ffed3ac41a3f7b4cdaf1b9e"

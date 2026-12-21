@@ -10,6 +10,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Ninja3.MuMu;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -23,6 +24,7 @@ public sealed partial class MainWindow : Window
     private const int DailyTasksVersion = 4;
     private const string WarmSnowTask = "warm_snow";
     private const string WarmSnowMultiTask = "warm_snow_multi";
+    private const bool DefaultFamilyBossHelp = true;
     private const int DefaultWorkFps = 1, DefaultRegionalWatchFps = 20, DefaultCombatFps = 60;
     private static string WorkerExecutable => Path.Combine(AppContext.BaseDirectory, "worker", "Ninja3Worker.exe");
     private readonly string _settingsPath = Path.Combine(
@@ -83,7 +85,7 @@ public sealed partial class MainWindow : Window
         public bool FamilyAbyssEnabled { get; set; }
         public bool FamilyWarEnabled { get; set; }
         public bool FamilyWarAutoFill { get; set; }
-        public bool FamilyBossHelp { get; set; }
+        public bool FamilyBossHelp { get; set; } = DefaultFamilyBossHelp;
         public int AbyssSquad { get; set; }
         public int AbyssFirstRelay { get; set; }
         public int AbyssSecondRelay { get; set; }
@@ -233,12 +235,16 @@ public sealed partial class MainWindow : Window
         }
         _defaults = settings with
         {
-            InstanceProfiles = null, AbyssPaidRelayDate = null,
+            InstanceProfiles = null, AbyssPaidRelayDate = null, FamilyBossHelp = DefaultFamilyBossHelp,
             WorkFps = DefaultWorkFps, RegionalWatchFps = DefaultRegionalWatchFps, CombatFps = DefaultCombatFps
         };
         if (settings.InstanceProfiles is not null)
             foreach (var (key, profile) in settings.InstanceProfiles)
                 _profiles[key] = profile;
+        // A root-only legacy opt-out belongs to the saved instance, not to new ones.
+        if (settings is { FamilyBossHelp: false, Index: int index, Folder: { Length: > 0 } folder })
+            _profiles.TryAdd(Path.TrimEndingDirectorySeparator(folder) + "|" + index,
+                _defaults with { FamilyBossHelp = false });
         FolderBox.Text = settings.Folder;
         LoadCloseBehaviorSettings(settings);
         ApplyOptions(settings);
@@ -787,13 +793,8 @@ public sealed partial class MainWindow : Window
         if (_quickConfigKey is not null || _exiting || _scanning || _changingGameWindow ||
             _selectedInstance is not { } instance || TaskPage.XamlRoot is not { } root) return;
         _quickConfigKey = instance.Key;
-        QuickConfigInstance.Text = $"{instance.InstanceName}（#{instance.Index}）";
-        QuickConfigError.Text = "";
-        bool stack = root.Size.Width < 590;
-        QuickConfigSecondColumn.Width = new GridLength(stack ? 0 : 1, GridUnitType.Star);
-        QuickConfigColumns.ColumnSpacing = stack ? 0 : 12;
-        Grid.SetColumn(QuickFpsCard, stack ? 0 : 1);
-        Grid.SetRow(QuickFpsCard, stack ? 1 : 0);
+        QuickConfigInstance.Text = $"{instance.InstanceName}  ·  #{instance.Index}";
+        QuickConfigError.Visibility = Visibility.Collapsed;
         QuickConfigDialog.XamlRoot = root;
         UpdateControls();
         try { await QuickConfigDialog.ShowAsync(); }
@@ -813,38 +814,66 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ShowQuickConfigError(string message)
+    {
+        QuickConfigError.Text = message;
+        QuickConfigError.Visibility = Visibility.Visible;
+    }
+
+    private void QuickConfigRow_GotFocus(object sender, RoutedEventArgs e) =>
+        ((Grid)sender).StartBringIntoView();
+
+    // The dialog can invoke Save before NumberBox processes LostFocus. Read the
+    // visible editor once so keyboard and pointer saves persist the same input.
+    private bool TryReadQuickValue(NumberBox box, out int value)
+    {
+        static TextBox? Editor(DependencyObject element)
+        {
+            if (element is TextBox input) return input;
+            int count = VisualTreeHelper.GetChildrenCount(element);
+            for (int i = 0; i < count; ++i)
+                if (Editor(VisualTreeHelper.GetChild(element, i)) is { } editor) return editor;
+            return null;
+        }
+
+        if (int.TryParse(Editor(box)?.Text ?? box.Text, out value) &&
+            value >= box.Minimum && value <= box.Maximum) return true;
+        ShowQuickConfigError($"{AutomationProperties.GetName(box)}请输入 {box.Minimum}–{box.Maximum} 之间的整数。");
+        box.Focus(FocusState.Programmatic);
+        return false;
+    }
+
     private void SaveQuickConfig_Click(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         args.Cancel = true;
         if (_selectedInstance is not { } instance || instance.Key != _quickConfigKey ||
             instance.Session.Running || _scanning || _changingGameWindow || _exiting)
         {
-            QuickConfigError.Text = "当前实例无法修改。请确认所选实例的任务已停止。";
+            ShowQuickConfigError("当前实例无法修改。请确认所选实例的任务已停止。");
             return;
         }
-        if (!ValidJoinInterval() || !ValidCaptureFps(WorkFpsBox.Value) ||
-            !ValidCaptureFps(RegionalWatchFpsBox.Value) || !ValidCaptureFps(CombatFpsBox.Value))
-        {
-            QuickConfigError.Text = "连点间隔请输入 20–1000 毫秒，帧率请输入 1–60 FPS，均为整数。";
+        if (!TryReadQuickValue(JoinIntervalBox, out int interval) ||
+            !TryReadQuickValue(WorkFpsBox, out int work) ||
+            !TryReadQuickValue(RegionalWatchFpsBox, out int idle) ||
+            !TryReadQuickValue(CombatFpsBox, out int combat))
             return;
-        }
         bool hadProfile = _profiles.TryGetValue(instance.Key, out var previous);
         Settings settings = (previous ?? _defaults) with
         {
             Folder = instance.Folder,
             Index = instance.Index,
             InstanceName = instance.InstanceName,
-            JoinIntervalMs = (int)JoinIntervalBox.Value,
-            WorkFps = (int)WorkFpsBox.Value,
-            RegionalWatchFps = (int)RegionalWatchFpsBox.Value,
-            CombatFps = (int)CombatFpsBox.Value,
+            JoinIntervalMs = interval,
+            WorkFps = work,
+            RegionalWatchFps = idle,
+            CombatFps = combat,
             BountySquad = Math.Max(0, BountySquadBox.SelectedIndex)
         };
         if (!PersistSettings(settings))
         {
             if (hadProfile) _profiles[instance.Key] = previous!;
             else _profiles.Remove(instance.Key);
-            QuickConfigError.Text = "保存失败，原配置保留。请检查设置文件权限后重试。";
+            ShowQuickConfigError("保存失败，原配置保留。请检查设置文件权限后重试。");
             return;
         }
         args.Cancel = false;
@@ -1246,7 +1275,7 @@ public sealed partial class MainWindow : Window
         }
         string context = stats.Context switch
         {
-            "combat" => "战斗", "regionalWatch" => "地区监听", "responsive" => "即时响应", _ => "日常"
+            "combat" => "战斗", "regionalWatch" => "挂机", "responsive" => "即时响应", _ => "日常"
         };
         string title = session.Running ? session.Paused ? "已暂停" : context : "上次运行";
         PerformanceHeading.Text = $"性能监控   ·   {title}   ·   画面到输入 P95  {Delay(stats.Input95)}";

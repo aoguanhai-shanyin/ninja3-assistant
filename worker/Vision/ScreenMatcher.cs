@@ -55,7 +55,8 @@ internal sealed class ScreenMatcher : IDisposable
         return Gray;
     }
 
-    internal ScreenPoint? Match(ScreenTemplate template, Rect area, double? threshold = null, bool dimmed = false)
+    internal ScreenPoint? Match(ScreenTemplate template, Rect area, double? threshold = null, bool dimmed = false,
+        bool skipPreview = false)
     {
         ClearScore();
         if (area.X < 0 || area.Y < 0 || area.Width < 0 || area.Height < 0 ||
@@ -75,7 +76,8 @@ internal sealed class ScreenMatcher : IDisposable
         var key = ScreenMatchHistory.Key.For(Gray, template, area, minimum, dimmed);
         if (!history.TryRead(Gray, key, out var result))
         {
-            bool possible = MayMatch(template, area, minimum, dimmed);
+            // A strong independent cue can make a preview more expensive than the full check.
+            bool possible = skipPreview || MayMatch(template, area, minimum, dimmed);
             result = possible ? MatchOriginal(Gray, template, area, minimum, dimmed) : null;
             if (possible) history.Remember(Gray, key, result);
         }

@@ -48,7 +48,7 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
 
     public CaptureContext CaptureMode => screen.Scene switch
     {
-        GameScene.BountyBoard => CaptureContext.Responsive,
+        GameScene.BountyBoard => CaptureContext.RegionalWatch,
         GameScene.TeamRoom or GameScene.Unknown when joined && !fought &&
             Qpc.Now - joinedAt < Qpc.Milliseconds(8500) &&
             (!screen.Is(GameScene.TeamRoom) || screen.Ready is not null) => CaptureContext.Responsive,

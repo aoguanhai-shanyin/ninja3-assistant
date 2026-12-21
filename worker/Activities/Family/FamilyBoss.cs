@@ -18,6 +18,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private FrameStamp? request;
     private long generation, nextTap, lastKnown, battleLoadingUntil;
+    private long? guestHomeSince;
     private bool createSent, roomKnown, fought, leaving, settled, won;
     private BountyRecruitTab? seenRosterTab;
     private bool rosterTop;
@@ -111,7 +112,7 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             Tap(courtyard.Is(GameScene.Guide) ? courtyard.Entry : courtyard.Back);
             return;
         }
-        if (!fought && navigation.ReadFamilyBossWaitingRoom())
+        if (!fought && navigation.ReadFamilyBossRoom(frame, guest) is { } room)
         {
             roomKnown = true;
             lastKnown = now;
@@ -122,6 +123,13 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                 request = null;
                 leaving = true;
                 Tap(new(66, 45));
+                return;
+            }
+            if (guest)
+            {
+                request = null;
+                if (room.Ready is { } ready && ButtonEnabled(new(ready.X - 34, ready.Y - 16, 68, 32)))
+                    StartOrReady(ready);
                 return;
             }
             if (!CanRecruit())
@@ -213,19 +221,8 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
                 }
                 var action = Find(guest ? "^准备$" : "^出发$|^开始挑战$|^开始战斗$", new(953, 605, 311, 100));
                 bool waiting = Find("未就绪|至少需要", new(953, 605, 311, 105)) is not null;
-                if (action is { } ready && !waiting &&
-                    (FamilyWarScreen.Yellow(rgba, ready.Bounds.Right + 26, ready.Center.Y) ||
-                     WeekendVision.Share(rgba, ready.Bounds, static p => p.Item1 > 140 && p.Item1 > p.Item0 + 20 && p.Item1 > p.Item2 + 22) > .25))
-                {
-                    bool submitted = !guest ? Tap(ready.Center, 1000) :
-                        roomWait.TryReady(new(frame, GameScene.TeamRoom), touch, ready.Center, now);
-                    if (submitted && battleLoadingUntil == 0)
-                    {
-                        battleLoadingUntil = now + Qpc.Milliseconds(95_000);
-                        status(guest ? "家族首领 · 已提交准备，等待队伍载入战斗。" : "家族首领 · 已提交出发，等待载入战斗。");
-                    }
-                    return submitted;
-                }
+                if (action is { } ready && !waiting && ButtonEnabled(ready.Bounds))
+                    return StartOrReady(ready.Center);
                 if (waiting && CanRecruit() && Find("点击邀请族员", new(267, 365, 990, 38)) is { } empty)
                     return Tap(new(empty.Center.X, 338));
                 return true;
@@ -300,10 +297,33 @@ internal sealed class FamilyBoss(string assets, OcrQueue ocr, bool guest, Action
             return true;
         }
 
+        bool ButtonEnabled(Rect bounds) =>
+            FamilyWarScreen.Yellow(rgba, bounds.Right + 26, bounds.Y + bounds.Height / 2) ||
+            WeekendVision.Share(rgba, bounds, static p => p.Item1 > 140 && p.Item1 > p.Item0 + 20 && p.Item1 > p.Item2 + 22) > .25;
+
+        bool StartOrReady(ScreenPoint point)
+        {
+            bool submitted = guest ? roomWait.TryReady(new(frame, GameScene.TeamRoom), touch, point, now)
+                : Tap(point, 1000);
+            if (submitted && battleLoadingUntil == 0)
+            {
+                battleLoadingUntil = now + Qpc.Milliseconds(95_000);
+                status(guest ? "家族首领 · 已提交准备，等待队伍载入战斗。" : "家族首领 · 已提交出发，等待载入战斗。");
+            }
+            return submitted;
+        }
+
         bool Home()
         {
             if (!leaving && !guest)
                 return Tap(new GameScreen(frame, GameScene.Home).Find(GameControl.OpenFamilyHall), 970);
+            if (guest && !roomKnown && !leaving)
+            {
+                // The invite can close several frames before the server puts us in the room.
+                guestHomeSince ??= now;
+                if (now - guestHomeSince.Value < Qpc.Milliseconds(5000)) return true;
+                status("家族首领邀请未确认入队，继续原任务。");
+            }
             if (handoff.ConfirmHome()) return true;
             if (!guest && WeeklyRecheckAt is null)
                 status(roomKnown && !settled ? "家族首领本轮未凑齐队伍，15 分钟后复查。" :

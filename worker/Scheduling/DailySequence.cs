@@ -178,7 +178,15 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
 
     internal void AddPeriodic(DailyProgress progress, PeriodicCheck check, Func<Entry> start)
     {
-        string label = check == PeriodicCheck.Village ? "忍村试炼" : "通灵兽巡逻";
+        string label = check switch
+        {
+            PeriodicCheck.Village => "忍村试炼",
+            PeriodicCheck.Patrol => "通灵兽巡逻",
+            PeriodicCheck.FamilyBoss => "家族首领",
+            _ => throw new ArgumentOutOfRangeException(nameof(check))
+        };
+        // Waiting for a self-hosted room must not raise its normal scheduling priority.
+        bool familyBoss = check == PeriodicCheck.FamilyBoss;
         DateTimeOffset Now() => clock?.Invoke() ?? DateTimeOffset.UtcNow;
         var due = progress.ReadRecheck(check, Now());
         if (due > Now())
@@ -186,7 +194,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         Add(label, () =>
         {
             var started = DailyProgress.GameDay(Now());
-            var entry = check == PeriodicCheck.Village ? ValidateLongActivity(start()) : start();
+            var entry = check == PeriodicCheck.Patrol ? start() : ValidateLongActivity(start());
             // Finish calls this on the background thread only after the task and its save both succeed.
             return entry with
             {
@@ -197,7 +205,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
                     return next;
                 }
             };
-        }, recheckAt: due, periodic: true);
+        }, extras: familyBoss, recheckAt: due, periodic: !familyBoss);
     }
 
     internal static Entry ValidateLongActivity(Entry entry)
@@ -234,7 +242,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
         }
         try
         {
-            if (running && entry.Policy.CaptureMode != CaptureContext.Combat &&
+            if (running && entry.Policy.CanCheckMaintenance &&
                 navigation?.Maintenance is { } notice && entries.Contains(current!))
             {
                 maintenance = notice.Read(stamp, pixels);

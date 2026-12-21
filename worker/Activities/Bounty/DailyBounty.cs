@@ -136,11 +136,15 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
     public Task Completion => completion.Task;
     private bool PublicOrderGuest => Order && !ownedOrdersOnly && !invitedMatch && !qualifiedInvitation &&
         !ownsRoom && !socialOnly && joinedAt != 0 && !done && !returning && !sawBattle;
-    public CaptureContext CaptureMode => screen.Is(GameScene.Battle) ? CaptureContext.Combat :
-        (ownedOrdersOnly ? recruitment.Active : Order && !socialOnly && screen.Is(GameScene.BountyOrders) ||
-            PublicOrderGuest && !publicRoomPrepared && screen.Scene is GameScene.TeamRoom or GameScene.Unknown &&
-            Qpc.Now - joinedAt < Qpc.Milliseconds(8500))
-            ? CaptureContext.Responsive : CaptureContext.Work;
+    public CaptureContext CaptureMode => screen.Scene switch
+    {
+        GameScene.Battle => CaptureContext.Combat,
+        GameScene.BountyOrders when Order && !ownedOrdersOnly && !socialOnly => CaptureContext.RegionalWatch,
+        _ when ownedOrdersOnly && recruitment.Active => CaptureContext.Responsive,
+        GameScene.TeamRoom or GameScene.Unknown when PublicOrderGuest && !publicRoomPrepared &&
+            Qpc.Now - joinedAt < Qpc.Milliseconds(8500) => CaptureContext.Responsive,
+        _ => CaptureContext.Work
+    };
     public int CaptureRate => CaptureMode == CaptureContext.Work ? FrameLoop.MenuRate : FrameLoop.FullRate;
     internal GameScene Scene => screen.Scene;
     public bool HasExpandedInvitation => screen.Is(GameScene.TeamInvitation);

@@ -145,7 +145,7 @@ internal static class IncidentReplay
             if (profile == "family")
             {
                 scene = reader.ReadFamilyBossPage(stamp, rgba) ?? scene;
-                if (reader.ReadFamilyBossWaitingRoom()) return new("FamilyBossRoom", null);
+                if (reader.ReadFamilyBossRoom(stamp, guest: true) is not null) return new("FamilyBossRoom", null);
             }
             if (profile == "regional")
             {

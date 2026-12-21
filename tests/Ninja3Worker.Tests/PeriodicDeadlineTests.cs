@@ -82,6 +82,101 @@ public sealed class PeriodicDeadlineTests
         finally { folder.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FamilyRoomRestartWaitsForRetryOrWeeklyResetButStillAcceptsGuests(bool weekly)
+    {
+        var folder = Directory.CreateTempSubdirectory("Ninja3-FamilyTimer-");
+        try
+        {
+            var now = Start;
+            var due = weekly ? FamilyBoss.NextWeek(now) : now + FamilyBoss.RetryInterval;
+            DailyProgress Open(int index = 0) => new(folder.FullName, index, folder.FullName);
+            var first = new LongActivity([]);
+            var second = new LongActivity([]);
+            using var touch = new TouchLoop(new MockTouch());
+            await touch.Initialized;
+            long seq = 0;
+            using (var daily = new DailySequence(_ => { }, clock: () => now, stayOnline: true))
+            {
+                daily.AddPeriodic(Open(), PeriodicCheck.FamilyBoss, () =>
+                    new(first, first, Task.CompletedTask, () => { }, () => due));
+                await Until(daily, () => Volatile.Read(ref first.DisposeCount) == 1);
+            }
+            Assert.Null(Open(1).ReadRecheck(PeriodicCheck.FamilyBoss, now));
+            Assert.Equal(due, Open().ReadRecheck(PeriodicCheck.FamilyBoss, now));
+            now = now.AddMinutes(5);
+            int starts = 0;
+            var guest = new LongActivity([]);
+            using var restarted = new DailySequence(_ => { }, clock: () => now, stayOnline: true,
+                resumeFamilyBossInvitation: () => new(guest, guest, Task.CompletedTask, () => { }));
+            restarted.AddPeriodic(Open(), PeriodicCheck.FamilyBoss, () =>
+            {
+                Interlocked.Increment(ref starts);
+                return new(second, second, Task.CompletedTask, () => { }, () => due + FamilyBoss.RetryInterval);
+            });
+            await Until(restarted, () => restarted.CanAcceptFamilyBossInvitation);
+            restarted.AcceptFamilyBossInvitation();
+            await Until(restarted, () => Volatile.Read(ref guest.DisposeCount) == 1);
+            Assert.Equal(due, Open().ReadRecheck(PeriodicCheck.FamilyBoss, now));
+            now = due.AddTicks(-1);
+            for (int i = 0; i < 8; ++i) { Step(restarted); await Task.Delay(2); }
+            Assert.Equal(0, Volatile.Read(ref starts));
+            now = due;
+            await Until(restarted, () => Volatile.Read(ref second.DisposeCount) == 1);
+            Assert.Equal(1, Volatile.Read(ref starts));
+            Assert.Equal(due + FamilyBoss.RetryInterval, Open().ReadRecheck(PeriodicCheck.FamilyBoss, now));
+
+            void Step(DailySequence daily)
+            {
+                Assert.True(touch.TryStamp(++seq, out var stamp));
+                daily.Recognize(stamp, []);
+                daily.Decide(stamp, touch);
+            }
+
+            async Task Until(DailySequence daily, Func<bool> finished)
+            {
+                long end = Qpc.Now + Qpc.Milliseconds(4000);
+                while (!finished() && Qpc.Now < end) { Step(daily); await Task.Delay(2); }
+                Assert.True(finished());
+            }
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task StaleFamilyRetryOnRestartKeepsNormalPriorityBehindBounty()
+    {
+        var folder = Directory.CreateTempSubdirectory("Ninja3-StaleFamilyTimer-");
+        try
+        {
+            var progress = new DailyProgress(folder.FullName, 0, folder.FullName);
+            var previous = Start.AddDays(-1);
+            progress.ConfirmRecheck(PeriodicCheck.FamilyBoss, DailyProgress.GameDay(previous), previous);
+            var order = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            using var daily = new DailySequence(_ => { }, clock: () => Start, stayOnline: true);
+            var boss = new LongActivity([]);
+            var bounty = new LongActivity([]);
+            daily.AddPeriodic(progress, PeriodicCheck.FamilyBoss, () =>
+                new(boss, boss, Task.CompletedTask, () => order.Enqueue("boss"), () => Start + FamilyBoss.RetryInterval));
+            daily.Add("S级悬赏", () => new(bounty, bounty, Task.CompletedTask, () => order.Enqueue("S")), highPriority: true);
+            using var touch = new TouchLoop(new MockTouch());
+            await touch.Initialized;
+            long end = Qpc.Now + Qpc.Milliseconds(4000);
+            long seq = 0;
+            while (order.Count < 2 && Qpc.Now < end)
+            {
+                Assert.True(touch.TryStamp(++seq, out var stamp));
+                daily.Recognize(stamp, []);
+                daily.Decide(stamp, touch);
+                await Task.Delay(2);
+            }
+            Assert.Equal(["S", "boss"], order.ToArray());
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public void ExhaustionWaitsForResetAndAnActivePatrolSurvivesIt()
     {
@@ -115,6 +210,8 @@ public sealed class PeriodicDeadlineTests
             Assert.Null(progress.ReadRecheck(PeriodicCheck.Patrol, Start));
             File.WriteAllText(Assert.Single(folder.GetFiles()).FullName, "{");
             Assert.Null(progress.ReadRecheck(PeriodicCheck.Patrol, Start));
+            progress.ConfirmRecheck(PeriodicCheck.FamilyBoss, DailyProgress.GameDay(Start), Start.AddDays(2));
+            Assert.Null(progress.ReadRecheck(PeriodicCheck.FamilyBoss, Start));
         }
         finally { folder.Delete(true); }
     }

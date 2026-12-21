@@ -28,7 +28,8 @@ internal sealed class WeekendRotation(string assets, OcrQueue ocr, IReadOnlyDict
     private bool leaving;
 
     public Task Completion => completion.Task;
-    public CaptureContext CaptureMode => activity?.Policy.CaptureMode ?? CaptureContext.Work;
+    public CaptureContext CaptureMode => CaptureContext.Combat;
+    public bool CanCheckMaintenance => activity?.Policy.CanCheckMaintenance ?? true;
     public DateTimeOffset? RecheckAt { get; private set; }
     public bool MayQueueMultiplayer { get; private set; } = options.ContainsKey("multiplayer");
     private IActivityCheckpoint? Checkpoint => activity?.Policy as IActivityCheckpoint;

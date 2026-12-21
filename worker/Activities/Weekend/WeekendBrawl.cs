@@ -60,9 +60,8 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
     }
 
     public Task Completion => completion.Task;
-    public CaptureContext CaptureMode => page == Page.Battle ? CaptureContext.Combat :
-        queued || page is Page.Hall or Page.Intro or Page.Lobby or Page.MatchConfirm or Page.BattleEnd or Page.Result
-            ? CaptureContext.RegionalWatch : CaptureContext.Work;
+    public CaptureContext CaptureMode => CaptureContext.Combat;
+    public bool CanCheckMaintenance => page != Page.Battle;
 
     public static bool IsOpen(DateTimeOffset wall) => wall.ToOffset(TimeSpan.FromHours(8)).DayOfWeek is
         DayOfWeek.Saturday or DayOfWeek.Sunday && WeekendRace.IsOpen(wall);

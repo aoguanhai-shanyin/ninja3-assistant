@@ -5,6 +5,7 @@ namespace Ninja3Worker;
 internal readonly record struct FrameStamp(long Sequence, long Generation, long CapturedAt);
 internal sealed class FrameCaptureUnavailableException(string message) : Exception(message);
 
+// Keep the regionalWatch wire name for the shared standby rate used by region chat and S boards.
 internal enum CaptureContext { Work, RegionalWatch, Combat, Responsive }
 
 internal readonly record struct CaptureRates(int Work, int RegionalWatch, int Combat)
@@ -31,6 +32,8 @@ internal interface IFramePolicy
 {
     int CaptureRate => FrameLoop.FullRate;
     CaptureContext CaptureMode => CaptureContext.Work;
+    // Weekend menus use the combat rate but can still show a maintenance banner.
+    bool CanCheckMaintenance => CaptureMode != CaptureContext.Combat;
     bool CanReceiveBountyInvite => false;
     void Recognize(FrameStamp stamp, ReadOnlySpan<byte> pixels);
     void Decide(FrameStamp stamp, TouchLoop touch);

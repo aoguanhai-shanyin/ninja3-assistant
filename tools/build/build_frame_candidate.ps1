@@ -126,7 +126,7 @@ try {
         'regional-boss/join-button.png', 'regional-boss/join-room-failed.png', 'regional-boss/leader-stage.png',
         'join.png', 'join-bottom.png', 'join-disbanded.png', 'join-closed.png', 'battle-word.png',
         'menu-title.png', 'menu-reverse.png', 'startup-retry.png', 'result-boss.png',
-        'invite-accept.png', 'invite-decline.png', 'invite-label.png', 'invite-family-boss-title.png',
+        'invite-accept.png', 'invite-decline.png', 'invite-label.png', 'invite-family-boss-title.png', 'invite-family-label.png',
         'bounty-daily/hub-title.png', 'bounty-daily/daily-title.png',
         'bounty-daily/tasks-title.png', 'bounty-daily/tasks-close.png',
         'bounty-daily/grade-title.png', 'bounty-daily/free-title.png', 'bounty-daily/free-claim.png',
