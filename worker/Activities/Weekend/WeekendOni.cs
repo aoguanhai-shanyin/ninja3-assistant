@@ -4,17 +4,17 @@ namespace Ninja3Worker;
 
 internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bountySquad, Action<string> status,
     Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false,
-    BountySquadMemory? squadMemory = null, WeekendActivityModels? models = null, bool ownsModels = false) : IActivity, IDeferredActivityHandoff
+    BountySquadMemory? squadMemory = null) : IActivity, IDeferredActivityHandoff
 {
     public static IActivity Create(string assets, OcrQueue ocr, int bountySquad, Action<string> status,
         Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false,
-        BountySquadMemory? squadMemory = null, WeekendActivityModels? models = null, bool ownsModels = false) =>
-        new WeekendOni(assets, ocr, bountySquad, status, victory, clock, regionRecruit, squadMemory, models, ownsModels);
+        BountySquadMemory? squadMemory = null) =>
+        new WeekendOni(assets, ocr, bountySquad, status, victory, clock, regionRecruit, squadMemory);
 
     private const string Name = "讨[伐代]鬼族";
     private static readonly Rect Title = new(0, 0, 540, 105);
     private readonly GameScreenReader navigation = new(assets, navigation: true, freeAttempts: true, dailyBounty: true,
-        weekendOni: true, weekendModels: models);
+        weekendOni: true);
     private readonly BountySquadSelection squad = new(bountySquad, ocr, status, squadMemory, activity: "讨伐鬼族");
     private readonly WeekendOniBattle battle = new(assets);
     private readonly Mat rgba = new(), bgra = new(), evidence = new();
@@ -57,7 +57,6 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
         GameScreenReader.CopyUpright(pixels, rgba);
-        navigation.SetWeekendFrame(frame);
         if (squad.Active) squad.Observe(frame, rgba);
     }
 
@@ -274,7 +273,6 @@ internal sealed partial class WeekendOni(string assets, OcrQueue ocr, int bounty
     public void Dispose()
     {
         navigation.Dispose();
-        if (ownsModels) models?.Dispose();
         squad.Dispose();
         battle.Dispose();
         guestRoomHeader.Dispose();

@@ -97,6 +97,11 @@ internal sealed class WarmSnowDaily(string assets, Action<string> status, bool e
     internal void Decide(FrameStamp frame, TouchLoop touch, long now)
     {
         if (completion.Task.IsCompleted || Parked) return;
+        if (page.Panel == WarmSnowPanel.Maintenance)
+        {
+            completion.TrySetException(new ActivityMaintenanceException());
+            return;
+        }
         if (started == 0) lastTransition = started = now;
         if (generation != frame.Generation)
         {

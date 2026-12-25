@@ -9,11 +9,10 @@ from ninja3_assistant.paths import project_root, published_worker
 from tools.testing.worker_replay import select_runner
 
 
-def bounty_s_115602(assets):
+def bounty_s_115602():
     manifest = json.loads((Path(__file__).parent/'fixtures/bounty_s_115602.json').read_text(encoding='utf-8'))
     directory = project_root()/'tests/fixtures'/manifest['directory']
-    command = ['verify-daily-bounty', '--rapid', '--rank-board-model', assets/'rank-s-board.onnx',
-               '--expected-taps', json.dumps(manifest['expectedTaps'])]
+    command = ['verify-daily-bounty', '--rapid', '--expected-taps', json.dumps(manifest['expectedTaps'])]
     errors = []
     for role, frame in manifest['frames'].items():
         path = directory/frame['file']
@@ -30,7 +29,7 @@ def bounty_s_115602(assets):
     return command
 
 
-def cases(assets):
+def cases():
     fixtures = project_root() / 'tests/fixtures'
     daily = fixtures/'evidence/2026-11-16/daily-exploration'
     runs = fixtures/'runtime/daily-cleanup/runs'
@@ -58,7 +57,7 @@ def cases(assets):
     yield 'house', ['verify-house', '--before', daily/'095937-house-loaded.png', '--prompt', daily/'100018-house-reward-done.png',
                     '--after', daily/'100048-house-resumed.png']
     yield 'bounty_s', ['verify-daily-bounty', '--hub', events/'0002-bounty_hub-tap.png', '--tasks', events/'0004-bounty_tasks-tap.png',
-                       '--board', events/'0017-bounty_order-tap.png', '--rank-board-model', assets/'rank-s-board.onnx']
+                       '--board', events/'0017-bounty_order-tap.png']
     yield 'friend_rice', ['verify-friend-rice', '--inbox', friends/'0002-friend-rice-inbox-tap.png',
                           '--friends', friends/'0004-friend-list-tap.png']
     trial = fixtures/'evidence/2026-11-23/village-trial'
@@ -88,7 +87,7 @@ def main():
     args = parser.parse_args()
     worker = args.worker.resolve()
     assets = (args.assets or worker.parent/'assets').resolve()
-    checklist = dict(cases(assets))
+    checklist = dict(cases())
     selected = args.tasks or checklist
     if missing := set(selected) - checklist.keys() - {'bounty_s_115602'}:
         parser.error(f'unknown tasks: {sorted(missing)}')
@@ -96,7 +95,7 @@ def main():
     passed = True
     for task in selected:
         try:
-            options = bounty_s_115602(assets) if task == 'bounty_s_115602' else checklist[task]
+            options = bounty_s_115602() if task == 'bounty_s_115602' else checklist[task]
         except ValueError as error:
             print(json.dumps({'task': task, 'passed': False, 'result': str(error)}, ensure_ascii=False), flush=True)
             passed = False

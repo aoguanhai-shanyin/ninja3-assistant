@@ -8,6 +8,7 @@ internal interface IFamilyAbyssActivity : IActivity;
 internal interface IFamilyBossActivity : IActivity { DateTimeOffset? WeeklyRecheckAt { get; } }
 internal interface IAbyssPreparation : IActivity { bool NeedsRetry { get; } }
 internal interface IVillageActivity : IActivityStatus { DateTimeOffset? RecheckAt { get; } }
+internal interface IHouseActivity : IActivity<DateTimeOffset> { string? RetryReason { get; } }
 internal interface IPetActivity : IActivityStatus
 {
     DateTimeOffset? RecheckAt { get; }

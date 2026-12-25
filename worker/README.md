@@ -14,6 +14,8 @@ Worker 从 MuMu 的已安装应用中识别 `com.pandadastudio.ninjamustdie3` �
 
 正式运行（`--mode run`）可通过 `--work-fps`、`--regional-watch-fps`、`--combat-fps` 指定采集帧率。三者默认分别为 1、20、60，范围为 1–60 的整数。运行指标中的 `targetCaptureHz` 是当前目标，`captureHz` 是统计窗口内实测采集频率。独立调试和离线回放保留各自的采集节奏。
 
+断线重连默认开启。确认网络提示和按钮后自动重试，连续失败时重试间隔从 6 秒逐步增加到 60 秒。在「通用设置」取消勾选「断线重连」，或在 `--mode run` 中传入 `--no-auto-reconnect`，脚本会保留网络弹窗并等待手动处理。单次诊断 `--mode confirm-network` 仍需单独执行。
+
 本地素材齐备时，`python -m tools.testing.verify_daily_worker --tasks monthly` 用匹配所选 Worker 的测试程序和模拟触控回放月签案例。省略 `--tasks` 会运行该工具已登记的日常案例。其他模块的回放命令和实测参数见[按活动调试](../docs/ACTIVITY_DEBUGGING.md)。从开发到验证、打包的步骤见[开发指南](../CONTRIBUTING.md)。
 
 `tools/testing/verify_worker_identity.ps1 -Release dist/Ninja3Assistant -Image <截图>` 使用发布包的 Worker 验证 Windows 包标识和中文 OCR，随后注销临时包。
@@ -95,13 +97,15 @@ if (screen.Is(GameScene.Battle) && shouldJump)
 | `probe` | 用 `--folder`、`--index`、`--assets` 检查 MuMu 连接和当前场景，输出 WinUI 可读的探测事件。 |
 | `observe` | 持续只读采集，支持模拟模式的控制命令和 `screenshot`。 |
 | `video-probe` | 对 `--video` 指定的 1280×720 离线视频发送 `{"command":"frame","frame":42,"request_id":7}`，读取场景与控件。 |
-| `rank-probe` | 用 `--image`、`--x`、`--y` 指定 S 级徽记区域。可指定 `--require-gpu` 或 `--cpu`。 |
+| `rank-probe` | 用 `--image`、`--x`、`--y` 指定 S 级徽记区域。输出 OpenCV 的完整模板误差与列表实际判定。 |
 | `ocr-probe` | 用 C# OnnxOCR / CPU 读取 `--image`，`--assets` 指向资源目录，`--words` 输出字符位置；可通过 `--require-package-identity` 验证包标识。 |
 | `run --daily-tasks <任务>` | 串行执行指定日常。可传多个任务 ID，例如 `monthly limited house`。 |
+| `run --daily-tasks arena_gale` | 竞技场疾风每日一局，与 `arena_reward` 领奖分开。只用剩余免费跳关次数和 0 勾玉接力。按下开始后保留当日开局记录，成绩页确认后才记为已结算。中途断线或重启也不会重复开局。 |
+| `run --daily-tasks budo` | 第 27 届武道大会参与奖励。按北京时间和分组调度，积分赛仅在参与进度不足时匹配，局后复查。淘汰赛仅检查参与奖励。默认关闭，详细赛程和待实测项见[活动索引](../docs/ACTIVITY_DEBUGGING.md#武道大会)。 |
 | `run` | 执行显式选择的日常和活动。逆袭悬赏使用 `--reverse-bounty-enabled`，清理自有 S 级召令使用 `--daily-tasks bounty_order`，两者默认关闭。 |
 | `confirm-preset` | 在所选实例仅处理当前的默认悬赏方案确认弹窗。 |
 | `training-probe` | 从当前画面进入隼白训练所，提交并撤回一次滑步计划。传入 `--measure-combat` 可单独测量最多 90 秒的战斗采集、识别和即时按下延迟。 |
-| `bounty-board-probe` | 回放列表，输出筛选、队伍按钮和入队提示。可用 `--frames 40` 记录重复识别耗时。 |
+| `bounty-board-probe` | 用 OpenCV 回放普通 S 或逆袭 S（`--reverse`）列表，输出筛选、队伍按钮和入队提示。可用 `--frames 40` 记录重复识别耗时。 |
 | `hayabusa-attack-probe` | 在离线画面中读出攻击类别、范围及置信度。可用 `--cpu` 对照。 |
 | `intelligence-screen-probe` | 回放情报模拟战界面，读取阶段、卡位以及确认存在的控件。 |
 | `xumi-screen-probe` | 回放须弥幻境界面，读取双队队首状态、难度和结算按钮。 |
@@ -135,4 +139,10 @@ python -m tools.diagnostics.train_hayabusa_live --folder <MuMu目录> --index <�
 
 隼白受伤日志默认关闭。仅调试时给 Worker 的 `hayabusa` 或 `hayabusa-debug` 加 `--debug-hit-log`；`hayabusa-debug` 仍只观察，不发送战斗动作。检测在低优先级线程执行，只复制玩家附近的像素；检测线程或输出繁忙时舍弃调试数据，日志不保证逐帧完整。`hayabusa_hit` 包含角色、板型、绳位、近期实际按下的躲避键、画面坐标、采集帧号、QPC 与频率。用测试程序的 `--mode verify-hayabusa --debug-hit-log` 检查离线日志。
 
-输出为 UTF-8 JSON 行。采集、推理等待、推理、决策、触控等待和 SDK 指标使用同一 QPC 时钟。即时动作延迟和定时动作的迟到量分别统计，OCR 指标单列。运行时可发送 `{"command":"screenshot"}` 读取所选实例的新帧。
+标准输出使用 UTF-8 JSON 行。采集、推理等待、推理、决策、触控等待和 SDK 指标使用同一 QPC 时钟。即时动作延迟和定时动作的迟到量分别统计，OCR 指标单列。运行时可发送 `{"command":"screenshot"}` 读取所选实例的新帧。
+
+## 助手日志
+
+面向用户的消息通过标准输出的 `event` 和 `value` 发送。任务进度用 `status`，恢复和异常回放通知用 `diagnostic`，任务异常用 `error`。把异常堆栈和 SDK 原始输出留给标准错误流。
+
+托盘宿主和独立窗口都将标准错误流写入 `%LOCALAPPDATA%\Ninja3Assistant\logs\worker-<实例编号>.log`，每行附带时间和进程号。文件约 1 MiB 时轮换，保留一份 `.previous.log`。写入失败时继续读取并丢弃本次进程剩余的诊断输出，避免阻塞 Worker。

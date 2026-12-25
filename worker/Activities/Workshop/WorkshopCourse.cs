@@ -5,7 +5,6 @@ namespace Ninja3Worker;
 internal sealed class WorkshopCourse : IDisposable
 {
     private readonly Mat gray = new(), edges = new(), white = new();
-    private static readonly int[] Slots = [445, 646, 850];
 
     internal static bool RelayVisible(Mat rgba) => WeekendVision.Share(rgba, new(500, 45, 278, 50),
         static p => p.Item1 > 205 && p.Item1 - p.Item0 > 21 && p.Item1 - p.Item2 > 95, step: 2) > .11;
@@ -24,9 +23,11 @@ internal sealed class WorkshopCourse : IDisposable
         WeekendVision.Share(rgba, new(1038, 26, 156, 34),
             static p => WeekendVision.Minimum(p) > 205, step: 2) > .11 ? new(769, 574) : null;
 
-    internal ScreenPoint? FreeRelay(Mat rgba)
+    internal ScreenPoint? FreeRelay(Mat rgba) => FreeRelay(rgba, [445, 646, 850]);
+
+    internal ScreenPoint? FreeRelay(Mat rgba, ReadOnlySpan<int> slots)
     {
-        foreach (int x in Slots)
+        foreach (int x in slots)
         {
             bool jade = WeekendVision.Share(rgba, new(x - 38, 442, 24, 25),
                 static p => p.Item1 > 162 && p.Item1 - p.Item0 > 75 && p.Item1 > p.Item2 + 15, step: 2) > .16;

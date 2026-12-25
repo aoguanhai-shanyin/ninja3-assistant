@@ -718,8 +718,7 @@ internal sealed class DailyBounty(string assets, OcrQueue ocr, char grade, IBoun
                     var action = orderJoin.Update(screen, touch, now, teams.JoinS, teams.Refresh, teams.Feedback);
                     if (action == BoardAction.Join)
                     {
-                        if (joinedAt == 0) joinedAt = now;
-                        lastKnown = now;
+                        joinedAt = lastKnown = now;
                     }
                     else if (!orderJoin.Joining)
                     {

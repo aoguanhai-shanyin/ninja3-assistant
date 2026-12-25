@@ -53,6 +53,9 @@ internal sealed class WeekendModel : IDisposable
     public bool Covers(string name, Rect area) => locationRegions.TryGetValue(name, out var region) &&
         area.X >= region.X && area.Y >= region.Y && area.Right <= region.Right && area.Bottom <= region.Bottom;
 
+    public static Task<WeekendModel> OpenBrawlHud(string assets, bool offlineCpu = false) =>
+        OpenGraph(Path.Combine(assets, "weekend-brawl-hud"), offlineCpu);
+
     public static async Task<WeekendModel> Open(string directory, bool offlineCpu)
     {
         var model = await OpenGraph(directory, offlineCpu);
@@ -263,41 +266,5 @@ internal sealed class WeekendModel : IDisposable
         foreach (OrtValue input in inputs)
             input.Dispose();
         session.Dispose();
-    }
-}
-
-internal sealed class WeekendActivityModels : IDisposable
-{
-    private readonly WeekendModel[] models;
-    private WeekendActivityModels(WeekendModel[] models) => this.models = models;
-    public string Backend => string.Join(" / ", models.Select(model => model.Backend).Distinct(StringComparer.Ordinal));
-
-    public static async Task<WeekendActivityModels> Open(string assets, string activity, bool offlineCpu = false)
-    {
-        string[] names = activity switch
-        {
-            "brawl" => ["weekend-brawl-hud", "weekend-brawl-ui"],
-            "oni" => ["weekend-oni-ui"],
-            _ => throw new ArgumentException($"Unknown weekend recognition profile: {activity}.")
-        };
-        List<WeekendModel> opened = [];
-        try
-        {
-            foreach (var name in names)
-                opened.Add(await WeekendModel.Open(Path.Combine(assets, name), offlineCpu).ConfigureAwait(false));
-            return new(opened.ToArray());
-        }
-        catch
-        {
-            foreach (var model in opened) model.Dispose();
-            throw;
-        }
-    }
-
-    public WeekendModel? For(string name, Rect area) => Array.Find(models, model => model.Covers(name, area));
-
-    public void Dispose()
-    {
-        foreach (var model in models) model.Dispose();
     }
 }

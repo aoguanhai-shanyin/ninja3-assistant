@@ -73,7 +73,7 @@ internal interface IHayabusaLearningTrial
 
 internal interface IReverseBounty : IFramePolicy, IActivityCheckpoint, IDisposable { }
 
-internal delegate IReverseBounty ReverseBountyFactory(string assets, RankModel rank, HayabusaVisionSession vision,
+internal delegate IReverseBounty ReverseBountyFactory(string assets, BountyBadgeMatcher rank, HayabusaVisionSession vision,
     int joinInterval, Action onSettlement, OcrQueue ocr);
 
 internal interface ITrainingProbe : IFramePolicy, IDisposable

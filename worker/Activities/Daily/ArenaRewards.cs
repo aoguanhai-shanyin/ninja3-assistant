@@ -85,8 +85,11 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
             PressOnce(tournamentBack, ref tournamentExit);
             return;
         }
-        if (reader.ArenaPreviousCoins() is { } coins && Tap(coins))
+        if (reader.ArenaSettlement(rgba) is { } settlement)
+        {
+            Tap(settlement);
             return;
+        }
         if (screen.Is(GameScene.Reward) && screen.ConfirmResult is { } reward && Tap(reward))
         {
             if (pending)
@@ -119,13 +122,8 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
 
         bool Act(OcrQueue.Word[] words)
         {
-            if (Find("奖杯结算", new(580, 208, 172, 67)) is not null &&
-                Find(@"[\u3400-\u9fff]{2,4}[组組]", new(540, 399, 140, 55)) is not null &&
-                Find("第[0-9]{1,3}名", new(690, 399, 137, 55)) is not null)
-                return Find("确定", new(535, 588, 220, 62)) is { } dismiss && Tap(dismiss.Center);
-            if (Find("上次成绩", new(210, 52, 150, 54)) is not null &&
-                Find(@"[\u3400-\u9fff]{2,4}[组組]", new(570, 49, 156, 59)) is not null)
-                return Find("确定", new(530, 632, 220, 67)) is { } dismissHistory && Tap(dismissHistory.Center);
+            if (PreviousResult(words, evidence, bgra) is { } dismiss)
+                return Tap(dismiss);
             if (Find("排名奖励规则", new(645, 130, 405, 110)) is not null)
                 return Tap(new(1150, 510));
 
@@ -160,7 +158,7 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
                  Find("百[强強]榜", new(0, 320, 125, 100)) is not null);
             if (lobby)
             {
-                bool exhausted = Find(NoReward, Stripe) is not null ||
+                bool exhausted = RankingCountdown(words, evidence, bgra) || Find(NoReward, Stripe) is not null ||
                     (Find("(?:每日|昨日|排名|排行(?:榜)?|分组|组别|每周)奖励|(?:每日|排名|竞技场)结算", Stripe) is not null &&
                      Find("[0-9]+(?:小[时時]|分钟?|秒)", new(670, 410, 185, 70)) is not null);
                 if (returning || exhausted || claimed || Find("50名玩家共同参加小组赛", new(280, 415, 720, 85)) is not null)
@@ -197,6 +195,27 @@ internal sealed class ArenaRewards(string assets, OcrQueue ocr) : IActivity
             nextAction = now + Qpc.Milliseconds(650);
             return true;
         }
+    }
+
+    // The current reward and its timer move with the player's row after a race.
+    internal static bool RankingCountdown(OcrQueue.Word[] words, Mat evidence, Mat current)
+    {
+        var label = OcrLabels.FindStable(words, evidence, current, "当前排名奖励", new(140, 165, 228, 475));
+        return label is { } row && OcrLabels.FindStable(words, evidence, current,
+            "[0-9]+(?:小[时時]|分钟?|秒)", new(689, row.Center.Y - 24, 169, 48)) is not null;
+    }
+
+    internal static ScreenPoint? PreviousResult(OcrQueue.Word[] words, Mat evidence, Mat current)
+    {
+        OcrLabels.Hit? Find(string pattern, Rect area) => OcrLabels.FindStable(words, evidence, current, pattern, area);
+        if (Find("奖杯结算", new(580, 208, 172, 67)) is not null &&
+            Find(@"[\u3400-\u9fff]{2,4}[组組]", new(540, 399, 140, 55)) is not null &&
+            Find("第[0-9]{1,3}名", new(690, 399, 137, 55)) is not null)
+            return Find("确定", new(535, 588, 220, 62))?.Center;
+        if (Find("上次成绩", new(210, 52, 150, 54)) is not null &&
+            Find(@"[\u3400-\u9fff]{2,4}[组組]", new(570, 49, 156, 59)) is not null)
+            return Find("确定", new(530, 632, 220, 67))?.Center;
+        return null;
     }
 
     internal static ScreenPoint? TournamentBack(GameScreenReader reader, Mat rgba)

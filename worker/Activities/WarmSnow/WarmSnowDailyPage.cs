@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum WarmSnowPanel { Unknown, Home, Hall, Landing, DailyTasks, Reward, RunResults, Talents, RunExitMenu }
+internal enum WarmSnowPanel { Unknown, Home, Hall, Landing, DailyTasks, Reward, RunResults, Talents, RunExitMenu, Maintenance }
 
 internal readonly record struct WarmSnowDailyPage(WarmSnowPanel Panel, ScreenPoint? Next = null, ScreenPoint? Close = null,
     int? Relics = null, int? Monsters = null, ScreenPoint? ClaimRelics = null, ScreenPoint? ClaimMonsters = null,
@@ -57,13 +57,32 @@ internal readonly record struct WarmSnowDailyPage(WarmSnowPanel Panel, ScreenPoi
         if (reader.Match("warm-snow/landing-title") is not null &&
             reader.Match("warm-snow/tasks-icon") is { } tasks)
             return new(WarmSnowPanel.Landing, tasks, new(78, 63));
-        if (reader.Match("warm-snow/hall-title") is not null &&
-            reader.Match("warm-snow/hall-card") is { } card)
-            return new(WarmSnowPanel.Hall, card, new(78, 54));
+        if (reader.Match("warm-snow/hall-title") is not null)
+        {
+            if (ClosedCard(upright)) return new(WarmSnowPanel.Maintenance);
+            if (reader.Match("warm-snow/hall-card") is { } card)
+                return new(WarmSnowPanel.Hall, card, new(78, 54));
+        }
         if (reader.IsLoginHome(allowDailyVariant: true) &&
             reader.Match("warm-snow/home-entry") is { } entry)
             return new(WarmSnowPanel.Home, entry);
         return default;
+    }
+
+    // During maintenance the left card itself is dimmed. The separate transient
+    // maintenance banner never appears, and the normal entrance is not actionable.
+    private static bool ClosedCard(Mat rgba)
+    {
+        bool NoticeLine(int y)
+        {
+            Rect line = new(243, y, 257, 45);
+            return WeekendVision.Share(rgba, line, static p => WeekendVision.Minimum(p) > 200, step: 2) is > .23 and < .4 &&
+                WeekendVision.Share(rgba, line, static p => p.Item2 > 150 && p.Item2 - p.Item0 > 84 &&
+                    p.Item2 - p.Item1 > 110, step: 2) is > .10 and < .23;
+        }
+        return NoticeLine(357) && NoticeLine(407) &&
+            WeekendVision.Share(rgba, new(295, 217, 208, 114), static p => WeekendVision.Maximum(p) < 85, step: 4) > .92 &&
+            WeekendVision.Share(rgba, new(320, 510, 178, 100), static p => WeekendVision.Maximum(p) < 85, step: 4) > .92;
     }
 
     private static int? Row(ScreenPoint title) => title.Y switch

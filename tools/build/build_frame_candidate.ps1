@@ -47,7 +47,7 @@ try {
         'startup-restart-title.png', 'startup-restart-message.png', 'startup-restart-button.png',
         'startup-update-title.png', 'startup-update-download.png', 'startup-update-confirm.png',
         'board-title.png', 'refresh.png', 'prepared.png', 'ready.png', 'result-title.png',
-        'result-confirm.png', 'rank-s.png', 'rank-s.onnx', 'hayabusa-player.onnx', 'hayabusa-player.json',
+        'result-confirm.png', 'rank-s.png', 'hayabusa-player.onnx', 'hayabusa-player.json',
         'hayabusa-detector.onnx', 'hayabusa-detector.json',
         'hayabusa-name.png', 'hayabusa-portrait.png', 'hayabusa-shadow-name.png', 'hayabusa-shadow-portrait.png',
         'hayabusa-down.png', 'hayabusa-right-up.png', 'hayabusa-right-jump.png', 'hayabusa-right-jump-live.png',
@@ -63,7 +63,10 @@ try {
         'daily-cleanup/family-welcome-members.png', 'daily-cleanup/family.png',
         'daily-cleanup/winter-signin-title.png', 'daily-cleanup/winter-signin-entry.png', 'daily-cleanup/winter-signin-check.png',
         'daily-cleanup/winter-signin-gift.png', 'daily-cleanup/winter-signin-reward-confirm.png',
+        'daily-cleanup/festival-free.png', 'daily-cleanup/festival-close.png', 'daily-cleanup/festival-sold.png',
         'daily-cleanup/house.png', 'daily-cleanup/house-complete.png',
+        'daily-cleanup/house-rice-shortage.png', 'daily-cleanup/house-cancel.png', 'daily-cleanup/house-confirm.png',
+        'daily-cleanup/house-idle.png', 'daily-cleanup/house-picker.png', 'daily-cleanup/house-start.png', 'daily-cleanup/house-fee.png',
         'daily-cleanup/friend-home-label.png', 'daily-cleanup/home-activities-caption.png', 'daily-cleanup/home-pet-caption.png',
         'daily-cleanup/friend-home.png', 'daily-cleanup/friend-guide.png', 'daily-cleanup/friend-list.png',
         'daily-cleanup/friend-inbox-entry.png', 'daily-cleanup/friend-rice-title.png',
@@ -168,8 +171,6 @@ try {
         $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
         [IO.File]::Copy((Join-Path $root "assets/$asset"), $target, $true)
     }
-    & $Python -m tools.models.batch_rank_model assets/rank-s.onnx (Join-Path $worker 'assets/rank-s-board.onnx')
-    if ($LASTEXITCODE -ne 0) { throw 'S bounty board model export failed.' }
     & $Python -m tools.models.stage_intelligence_portraits assets (Join-Path $worker 'assets')
     if ($LASTEXITCODE -ne 0) { throw 'Intelligence portrait resources could not be prepared.' }
     & $Python -m tools.models.stage_weekend_matcher assets (Join-Path $worker 'assets/weekend-matcher')

@@ -119,8 +119,11 @@ internal sealed class LandladyQuiz(string assets, OcrQueue ocr, DailyProgress pr
                 completion.TrySetResult();
             return;
         }
-        if (!question && reader.ArenaPreviousCoins() is { } coins && Tap(coins))
+        if (!question && reader.ArenaSettlement(rgba) is { } settlement)
+        {
+            Tap(settlement);
             return;
+        }
         if (!question && screen.Is(GameScene.Reward) && screen.ConfirmResult is { } reward && Tap(reward))
             return;
         if (!question && screen.Scene is GameScene.RankPreview or GameScene.RankTasks && screen.Back is { } back && Tap(back))

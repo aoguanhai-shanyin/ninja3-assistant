@@ -13,8 +13,11 @@ public sealed class VillageRecheckTests
     private static readonly DateTimeOffset Start = new(2026, 12, 19, 8, 0, 0, TimeSpan.FromHours(8));
 
     [Theory]
-    [InlineData(5, 150, 0)]
-    [InlineData(4, 180, 30)]
+    [InlineData(5, 150, 150)]
+    [InlineData(5, 165, 0)]
+    [InlineData(4, 195, 30)]
+    [InlineData(4, 194, 180)]
+    [InlineData(4, 180, 180)]
     [InlineData(4, 179, 180)]
     [InlineData(8, 31, 60)]
     [InlineData(9, 0, 30)]
@@ -174,7 +177,7 @@ public sealed class VillageRecheckTests
 
     [LocalReplay(FiveRice)]
     [InlineData(480, 180, false)]
-    [InlineData(180, 330, false)]
+    [InlineData(195, 330, false)]
     [InlineData(480, 180, true)]
     public async Task SchedulerWaitsForFiveRiceThenSweepsOnceAndRechecksFromZero(
         int houseMinutes, int nextMinutes, bool acrossReset)

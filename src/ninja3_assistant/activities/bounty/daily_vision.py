@@ -444,8 +444,7 @@ class DailyBountyVision:
         if grade == 'S':
             from ninja3_assistant.vision.vision import Vision
             if self.rank_detector is None:
-                self.rank_detector = Vision(prewarm=True)
-            self.rank_detector.use_prepared_gpu()
+                self.rank_detector = Vision()
             gray = cv2.cvtColor(frame,cv2.COLOR_RGB2GRAY)
         for top in (185,361):
             for left in (95,465,835):

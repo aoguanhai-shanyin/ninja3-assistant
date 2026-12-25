@@ -1,7 +1,7 @@
 from ninja3_assistant.paths import project_root
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from pathlib import Path
 import cv2
 import numpy as np
@@ -11,24 +11,19 @@ from ninja3_assistant.vision.vision import Vision
 EVIDENCE = project_root().parent / 'android-icon-clicker/build/evidence'
 
 
-class RankGpuWarmupTest(unittest.TestCase):
-    def test_pending_gpu_keeps_rank_detection_available(self):
-        module = 'ninja3_assistant.vision.vision'
-        cpu, gpu = Mock(), Mock()
-        cpu.run.return_value = [0.]
-        with patch(module+'._rank_session', side_effect=[(cpu, 'CPU'), (gpu, 'GPU')]) as session, \
-                patch(module+'.Thread') as thread:
+class RankTemplateTest(unittest.TestCase):
+    def test_badge_matches_at_edges_without_a_gpu_session(self):
+        with patch('ninja3_assistant.vision.winml.model_session') as session:
             vision = Vision(prewarm=True)
-            vision.use_prepared_gpu()
-            self.assertEqual(vision.backend, 'CPU')
-            self.assertTrue(vision.rank_s(np.zeros((75, 110), np.uint8), 0, 0))
-            session.assert_called_once_with(False)
-            thread.call_args.kwargs['target']()
-            self.assertEqual(vision.backend, 'CPU')
-            vision.use_prepared_gpu()
-            self.assertEqual(vision.backend, 'GPU')
-            self.assertIs(vision.session, gpu)
-            gpu.run.assert_called_once()
+            self.assertEqual(vision.backend, 'OpenCV')
+            frame = np.zeros((75, 110), np.uint8)
+            self.assertFalse(vision.rank_s(frame, 0, 0))
+            for x, y in [(0, 0), (36, 30)]:
+                frame.fill(0)
+                frame[y:y+45, x:x+74] = vision.badge
+                self.assertTrue(vision.rank_s(frame, 0, 0))
+            self.assertFalse(vision.rank_s(frame, 1, 0))
+            session.assert_not_called()
 
 
 @unittest.skipUnless((EVIDENCE / 'bounty/19-app-main.png').is_file(), 'local captured evidence unavailable')

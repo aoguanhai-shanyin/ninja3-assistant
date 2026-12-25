@@ -161,7 +161,7 @@ if ((Get-FileHash -LiteralPath $pack -Algorithm SHA256).Hash -ne '9B97D08BA6F0AE
 Expand-Archive -LiteralPath $pack -DestinationPath .
 ```
 
-先运行上文的 Windows 验证生成当前源码对应的 Worker，并准备[识别资源](../assets/README.md)。示例从现有发布包读取资源，其中需包含 S 级悬赏模型、模板和 OCR 资源。本例使用 Windows ML GPU，通过模拟触控执行。
+先运行上文的 Windows 验证生成当前源码对应的 Worker，并准备[识别资源](../assets/README.md)。示例从现有发布包读取悬赏模板和 OCR 资源，使用与正式列表相同的 OpenCV 徽记识别，通过模拟触控执行。
 
 ```powershell
 python -m tools.testing.verify_daily_worker --tasks bounty_s_115602 --worker build/core-worker/Ninja3Worker.exe --assets dist/Ninja3Assistant/worker/assets

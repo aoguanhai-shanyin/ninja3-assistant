@@ -530,6 +530,7 @@ internal sealed class DailySequence(Action<string> status, long? retryDelay = nu
             "家族首领" => TaskMenuDestination.FamilyBoss,
             "雪落忍界单人日常" or "雪落忍界单人探索" => TaskMenuDestination.WarmSnowSolo,
             "邮件奖励" => TaskMenuDestination.Mailbox,
+            "小屋修炼" => TaskMenuDestination.House,
             "周末活动" or "讨伐鬼族" => TaskMenuDestination.WeekendActivity,
             "创意工坊周任务" => TaskMenuDestination.CreativeWorkshop,
             "老板娘问答" => TaskMenuDestination.LandladyQuiz,

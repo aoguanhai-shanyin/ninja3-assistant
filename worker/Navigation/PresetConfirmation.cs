@@ -6,10 +6,11 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     string? systemAssets = null, Action<string>? status = null, Action? presetChanged = null,
     Func<bool>? keepPreparedSquad = null, bool handleChannelPromotion = false,
     Func<Task>? restartGame = null, int restartGraceMs = 18_000, Action? winterSignInConfirmed = null,
-    Func<DateTimeOffset>? wallClock = null)
+    bool autoReconnect = true)
     : IFramePolicy, IDisposable
 {
-    private enum Modal { None, Preset, Update, ResourceDownload, Network, Login, LoginTransition, FamilyBossInvite, ChannelPromotion, WinterCalendar, WinterGift }
+    private enum Modal { None, Preset, Update, ResourceDownload, Network, Login, LoginTransition, FamilyBossInvite,
+        ChannelPromotion, WinterCalendar, WinterGift, FestivalFree, FestivalClose, FestivalReward }
 
     private readonly Mat rgba = new();
     private readonly Mat bgra = new();
@@ -33,8 +34,11 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private Task? relaunch;
     private ScreenPoint? winterChoice;
     private ScreenPoint? winterGift;
-    private bool winterSettled;
+    private bool signInReported;
     private long winterClaimUntil;
+    private long festivalClaimUntil;
+    private ScreenPoint? festivalTarget;
+    private ScreenPoint? priorFestivalTarget;
     private ScreenPoint? promotionClose;
     private (Modal Dialog, Task<bool> Pressed, bool SwitchedPreset)? pendingPress;
     private bool acceptingFamilyBoss;
@@ -49,6 +53,8 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
     private bool channelLoginError;
 
     public Task<bool> Completion => completion.Task;
+    // Keep the modal in control while waiting for manual recovery. The task underneath must not tap through it.
+    private bool ManualReconnect => current == Modal.Network && !autoReconnect && !networkOnly;
     // The popup can outlive the touch receipt and mask the guest's capture mode.
     private bool HandlingFamilyInvitation => acceptingFamilyBoss || current == Modal.FamilyBossInvite &&
         (!pressed || acceptedFamilyBoss) && Qpc.Now - startedAt < Qpc.Milliseconds(5000);
@@ -74,7 +80,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 downstream is null ? Modal.None :
                 BannerVisible(raw, 259, 265, 452, 457) ? Modal.Update :
                 NetworkVisible(raw) ? Modal.Network : Modal.None;
-            if (current is not (Modal.None or Modal.ResourceDownload))
+            if (current is not (Modal.None or Modal.ResourceDownload) && !ManualReconnect)
             {
                 Cv2.Flip(raw, rgba, FlipMode.X);
                 Cv2.CvtColor(rgba, bgra, ColorConversionCodes.RGBA2BGRA);
@@ -104,10 +110,10 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 restartDeadline = 0;
             winterChoice = null;
             winterGift = null;
-            winterSettled = false;
             if (current == Modal.None && downstream is not null && controls is not null)
             {
-                if ((winterClaimUntil > stamp.CapturedAt || pendingPress is { Dialog: Modal.WinterCalendar, SwitchedPreset: true }) &&
+                if ((winterClaimUntil > stamp.CapturedAt || owned == Modal.WinterGift ||
+                    pendingPress is { Dialog: Modal.WinterCalendar, SwitchedPreset: true }) &&
                     TenDaySignInPage.RewardMayBeVisible(raw))
                 {
                     Cv2.Flip(raw, rgba, FlipMode.X);
@@ -117,11 +123,25 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 if (current == Modal.None && TenDaySignInPage.MayBeVisible(raw))
                 {
                     Cv2.Flip(raw, rgba, FlipMode.X);
-                    if (controls.ReadWinterSignIn(rgba))
-                    {
+                    if (controls.ReadWinterSignIn(rgba, out winterChoice))
                         current = Modal.WinterCalendar;
-                        winterChoice = TenDaySignInPage.Claimable(rgba);
-                        winterSettled = winterChoice is null && TenDaySignInPage.AlreadyClaimed(controls, rgba);
+                }
+                if (current == Modal.None && (festivalClaimUntil > stamp.CapturedAt ||
+                    pendingPress is { Dialog: Modal.FestivalFree }) && TenDaySignInPage.RewardMayBeVisible(raw))
+                {
+                    Cv2.Flip(raw, rgba, FlipMode.X);
+                    if ((festivalTarget = controls.ReadFestivalReward(rgba)).HasValue)
+                        current = Modal.FestivalReward;
+                }
+                if (current == Modal.None && GameScreenReader.MayShowFestivalGift(raw))
+                {
+                    Cv2.Flip(raw, rgba, FlipMode.X);
+                    if (controls.ReadFestivalGift(stamp, rgba) is { } gift)
+                    {
+                        // If the button never changes after a delivered tap, leave via the verified X.
+                        bool timeout = festivalClaimUntil != 0 && stamp.CapturedAt >= festivalClaimUntil;
+                        current = gift.Entry.HasValue && !timeout ? Modal.FestivalFree : Modal.FestivalClose;
+                        festivalTarget = current == Modal.FestivalFree ? gift.Entry : gift.Back;
                     }
                 }
             }
@@ -222,15 +242,33 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
                 else if (sentAction.Dialog == Modal.WinterGift)
                 {
                     winterClaimUntil = 0;
+                    // Login calendars can disappear directly into the home screen.
+                    // The verified ticket popup is the receipt in this case.
+                    ConfirmSignIn();
                 }
                 else if (sentAction.Dialog == Modal.WinterCalendar && sentAction.SwitchedPreset)
                     winterClaimUntil = now + Qpc.Milliseconds(15_000);
+                else if (sentAction.Dialog == Modal.FestivalFree)
+                {
+                    festivalClaimUntil = now + Qpc.Milliseconds(10_000);
+                    status?.Invoke("节日礼包 · 已点击免费领取，等待游戏确认。");
+                }
+                else if (sentAction.Dialog == Modal.FestivalReward)
+                    status?.Invoke("节日礼包 · 已确认领取奖励。");
+                else if (sentAction.Dialog == Modal.FestivalClose)
+                {
+                    status?.Invoke(festivalClaimUntil != 0 && now >= festivalClaimUntil
+                        ? "节日礼包 · 未确认免费领取结果，已点击关闭。"
+                        : "节日礼包 · 免费档已售罄，已点击关闭。");
+                    festivalClaimUntil = 0;
+                }
                 else if (sentAction.Dialog == Modal.ChannelPromotion)
                     status?.Invoke("已点击关闭 4399 渠道推广弹窗。");
                 if (sameDialog)
                     nextAction = now + Qpc.Milliseconds(sentAction.Dialog switch
                     {
                         Modal.ResourceDownload or Modal.WinterCalendar or Modal.WinterGift => 0,
+                        Modal.FestivalReward or Modal.FestivalClose => 1500,
                         Modal.Update when restartButton is not null => 0,
                         Modal.Preset => 700, Modal.FamilyBossInvite => 900, _ => 6000
                     });
@@ -240,6 +278,8 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         }
         if (current == Modal.None)
         {
+            if (festivalClaimUntil != 0 && now >= festivalClaimUntil) festivalClaimUntil = 0;
+            signInReported = false;
             if (acceptingFamilyBoss) return;
             if (owned != Modal.None)
             {
@@ -267,6 +307,7 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
         if (owned != current)
         {
             owned = current;
+            priorFestivalTarget = festivalTarget;
             acceptedFamilyBoss = false;
             // A one-shot network check owns one deadline, even if the prompt flickers.
             if (!networkOnly || startedAt == 0)
@@ -279,19 +320,39 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             if (current is Modal.Network or Modal.Update or Modal.ResourceDownload)
                 loginRetryAt = 0;
             touch.ChangeScene(stamp);
+            if (ManualReconnect) status?.Invoke("断线重连已关闭，等待手动处理网络提示。");
             return;
         }
-        if (current == Modal.LoginTransition || pendingPress is not null || now < nextAction || networkOnly && pressed ||
+        if (ManualReconnect || current == Modal.LoginTransition || pendingPress is not null || now < nextAction || networkOnly && pressed ||
             current == Modal.Network && now < networkRetryAt ||
             current == Modal.Login && loginRetryAt != 0 &&
             (now < loginRetryAt || now - startedAt < Qpc.Milliseconds(1500)))
             return;
+        if (current is Modal.FestivalFree or Modal.FestivalClose or Modal.FestivalReward)
+        {
+            if (priorFestivalTarget != festivalTarget)
+            {
+                priorFestivalTarget = festivalTarget;
+                return;
+            }
+            if (current == Modal.FestivalFree && festivalClaimUntil != 0 ||
+                current == Modal.FestivalReward && festivalClaimUntil <= now) return;
+            var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (festivalTarget is { } festivalPoint && new GameScreen(stamp, GameScene.FestivalGift)
+                .TapAt(festivalPoint, touch, holdMs: 70, pressed: receipt))
+                pendingPress = (current, receipt.Task, false);
+            return;
+        }
         if (current is Modal.WinterCalendar or Modal.WinterGift)
         {
-            bool mayClaim = winterSignInConfirmed is not null && TenDaySignInPage.IsOpen(wallClock?.Invoke() ?? DateTimeOffset.UtcNow);
+            bool mayClaim = winterSignInConfirmed is not null;
             bool claim = current == Modal.WinterCalendar && mayClaim && winterChoice.HasValue;
-            if (!pressed && current == Modal.WinterCalendar && mayClaim && winterSettled)
-                winterSignInConfirmed?.Invoke();
+            if (current == Modal.WinterCalendar && mayClaim && winterChoice is null)
+            {
+                if (winterClaimUntil != 0) pressed = false;
+                winterClaimUntil = 0;
+                ConfirmSignIn();
+            }
             // A received tap is not a reward. If nothing changed, close the
             // verified calendar once the receipt expires; the task can retry.
             if (pressed)
@@ -488,6 +549,13 @@ internal sealed class PresetConfirmation(OcrQueue ocr, IFramePolicy? downstream 
             value[at + 2] > value[at] + 60 && value[at + 1] > value[at] + 35;
         static bool Yellow(ReadOnlySpan<byte> value, int at) =>
             value[at] > 195 && value[at + 1] > value[at + 2] + 65;
+    }
+
+    private void ConfirmSignIn()
+    {
+        if (signInReported) return;
+        signInReported = true;
+        winterSignInConfirmed?.Invoke();
     }
 
     public void Dispose()

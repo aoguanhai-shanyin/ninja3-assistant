@@ -65,6 +65,9 @@ internal static class Program
                 throw new ArgumentException("--observe-only 不能与 --start-training 同时使用；开始训练会发送游戏输入。");
             if (mode != "run" && args.Any(arg => arg is "--work-fps" or "--regional-watch-fps" or "--combat-fps"))
                 throw new ArgumentException("采集帧率选项需要 --mode run。");
+            bool autoReconnect = !args.Contains("--no-auto-reconnect");
+            if (!autoReconnect && mode != "run")
+                throw new ArgumentException("--no-auto-reconnect 需要 --mode run。");
             bool reverseBounty = args.Contains("--reverse-bounty-enabled");
             if (reverseBounty && mode != "run")
                 throw new ArgumentException("逆袭悬赏需要 --mode run。");
@@ -211,8 +214,7 @@ internal static class Program
                     }
                     break;
                 case "bounty-board-probe":
-                    using (var model = await RankModel.Open(Option("--rank-board-model") ?? Path.Combine(assets, "rank-s-board.onnx"),
-                        useGpu: !args.Contains("--cpu"), requireGpu: !args.Contains("--cpu"), batchSize: 6))
+                    using (var model = new BountyBadgeMatcher(assets))
                     using (var reader = new GameScreenReader(assets, navigation: true, bountyBoard: true))
                     using (var image = Cv2.ImRead(Required("--image"), ImreadModes.Color))
                     {
@@ -230,7 +232,7 @@ internal static class Program
                             board = reader.ReadBountyBoard(new(i, 1, start), image, model, reverse, rgba: false);
                             timing.Record(start, Qpc.Now);
                         }
-                        Emit("probe", new { model.Backend, board, recognition = timing.Snapshot() });
+                        Emit("probe", new { backend = "OpenCV", board, recognition = timing.Snapshot() });
                     }
                     break;
                 case "simulate":
@@ -262,7 +264,7 @@ internal static class Program
                     string[] tasks = taskOption < 0 ? [] :
                         args.Skip(taskOption + 1).TakeWhile(arg => !arg.StartsWith("--", StringComparison.Ordinal))
                         .Distinct(StringComparer.Ordinal).ToArray();
-                    if (tasks.Any(task => task is not ("monthly" or "limited" or "blessing" or "weapon" or "curse" or "house" or "friend_rice" or "pet_feed" or "rank" or "village" or "bounty_shop" or "daily_shop" or "arena_reward" or "landlady_quiz" or "bounty" or "bounty_s" or "bounty_order" or "battle_pass" or "workshop" or "regional_boss" or "mail" or "family_boss" or "warm_snow" or "warm_snow_multi")))
+                    if (tasks.Any(task => task is not ("monthly" or "limited" or "blessing" or "weapon" or "curse" or "house" or "friend_rice" or "pet_feed" or "rank" or "village" or "bounty_shop" or "daily_shop" or "arena_reward" or "arena_gale" or "budo" or "landlady_quiz" or "bounty" or "bounty_s" or "bounty_order" or "battle_pass" or "workshop" or "regional_boss" or "mail" or "family_boss" or "warm_snow" or "warm_snow_multi")))
                         throw new ArgumentException("每日任务名称无效。");
                     bool snowExplore = args.Contains("--warm-snow-explore");
                     if (snowExplore && !tasks.Contains("warm_snow", StringComparer.Ordinal))
@@ -295,7 +297,8 @@ internal static class Program
                             abyss, familyAbyss, familyWar, familyWarFill, familyBossHelp, xumi,
                             weekend && rotation is null ? Option("--weekend-mode") ?? "daily" : null,
                             Option("--weekend-activity") ?? "multiplayer", rotation, weekendSquad, hidden, startup!, bountySquad,
-                            Option("--bounty-alt-name"), joinInterval, captureRates, reverseBounty, snowExplore, snowMultiplayerSquad);
+                            Option("--bounty-alt-name"), joinInterval, captureRates, reverseBounty, snowExplore, snowMultiplayerSquad,
+                            autoReconnect);
                     else
                         throw new ArgumentException("未开启任何任务。");
                     break;
@@ -353,15 +356,14 @@ internal static class Program
                         await Video(Required("--video"), assets, vision.Player, preview: true, attacks: vision.Attacks);
                     break;
                 case "rank-probe":
-                    using (var model = await RankModel.Open(Path.Combine(assets, "rank-s.onnx"),
-                        !args.Contains("--cpu"), args.Contains("--require-gpu")))
-                    using (var gray = Cv2.ImRead(Required("--image"), ImreadModes.Grayscale))
                     {
-                        long start = Qpc.Now;
-                        float error = model.Error(new(1, 1, start), gray, Number("--x", 0), Number("--y", 0));
-                        Emit("probe", new { model.Backend, error, rankS = error < .012 });
+                        using var matcher = new BountyBadgeMatcher(assets);
+                        using var image = Cv2.ImRead(Required("--image"), ImreadModes.Grayscale);
+                        var point = new ScreenPoint(Number("--x", 0), Number("--y", 0));
+                        float score = matcher.Errors(image, [point])[0];
+                        Emit("probe", new { backend = "OpenCV", error = score, rankS = matcher.IsS(image, point, 0) });
+                        break;
                     }
-                    break;
                 case "ocr-probe":
                     string? package = PackageIdentity();
                     if (package is null && args.Contains("--require-package-identity"))
@@ -604,7 +606,7 @@ internal static class Program
         string? weekendMode, string weekendActivity,
         IReadOnlyDictionary<string, string>? weekendRotation, int weekendSquad, bool hidden, WorkerCommands commands,
         int bountySquad, string? bountyAltName, int joinInterval, CaptureRates captureRates, bool reverseBounty, bool snowExplore,
-        int? snowMultiplayerSquad = null)
+        int? snowMultiplayerSquad, bool autoReconnect)
     {
         if (bountyGrade is not ("A" or "B" or "C" or "D"))
             throw new ArgumentException("每日普通悬赏等级必须为 A、B、C 或 D。");
@@ -624,19 +626,20 @@ internal static class Program
         commands.ThrowIfStopped();
         using WeekendModel? weekend = weekendMode is not null && weekendActivity is "multiplayer" or "samescreen"
             ? await WeekendModel.Open(Path.Combine(assets, "weekend-matcher"), offlineCpu: false) : null;
-        using WeekendActivityModels? weekendTemplates = weekendMode is not null && weekendActivity is "brawl" or "oni"
-            ? await WeekendActivityModels.Open(assets, weekendActivity) : null;
+        using WeekendModel? brawlHud = weekendMode is not null && weekendActivity == "brawl"
+            ? await WeekendModel.OpenBrawlHud(assets) : null;
         commands.ThrowIfStopped();
         using IntelligencePortraits? intelligence = activityMode is not null
             ? await IntelligencePortraits.Open(assets, offlineCpu: false) : null;
         commands.ThrowIfStopped();
-        using BountyBadgeMatcher? rankModel = tasks.Contains("bounty_s", StringComparer.Ordinal) ? new(assets) : null;
+        using BountyBadgeMatcher? badges = tasks.Contains("bounty_s", StringComparer.Ordinal) ? new(assets) : null;
         commands.ThrowIfStopped();
         var progress = new DailyProgress(folder, index);
         var storedDeadline = tasks.Contains("house") || tasks.Contains("village")
             ? progress.ReadHouseDeadline(DateTimeOffset.UtcNow) : null;
-        long houseDeadlineTicks = storedDeadline?.UtcTicks ?? 0;
-        Emit("backend", weekend?.Backend ?? weekendTemplates?.Backend ?? intelligence?.Backend ?? "OpenCV / OnnxOCR (CPU)");
+        var houseRetry = tasks.Contains("house") || tasks.Contains("village") ? progress.ReadHouseProgress()?.RetryAt : null;
+        long houseDeadlineTicks = houseRetry is null ? storedDeadline?.UtcTicks ?? 0 : 0;
+        Emit("backend", weekend?.Backend ?? brawlHud?.Backend ?? intelligence?.Backend ?? "OpenCV / OnnxOCR (CPU)");
         await using var ocr = new OcrQueue(assets, idleUnloadAfterMs: 20_000);
         if (Environment.GetCommandLineArgs().Contains("--weekend-direct-control"))
         {
@@ -681,7 +684,7 @@ internal static class Program
             } : null,
             invitationSquad: bountySquad, resumeInvitation: receiveBounty ? grade =>
             {
-                var bounty = Activities.DailyBounty.For("bounty-invite")(assets, ocr, grade, rankModel, activeInvite: false,
+                var bounty = Activities.DailyBounty.For("bounty-invite")(assets, ocr, grade, badges, activeInvite: false,
                     passiveInvite: false, invitedMatch: true, status: Status,
                     rewardQuotas: rewardQuotas);
                 return new(bounty, bounty, bounty.Completion, () => { });
@@ -744,17 +747,28 @@ internal static class Program
                 });
             });
         }
-        bool winterSignIn = tasks.Contains("limited", StringComparer.Ordinal);
-        if (winterSignIn)
+        bool limitedSignIn = tasks.Contains("limited", StringComparer.Ordinal);
+        int calendarReceipts = 0;
+        if (limitedSignIn)
         {
             daily.Add("限定十抽签到", () =>
             {
                 DateOnly day = Today();
                 if (progress.ReadLimitedSignIn(day))
                     return Checked("今日限定十抽签到已确认。");
-                var signIn = Activities.LimitedSignIn.Factory(assets, () => progress.ReadLimitedSignIn(day));
-                return new(signIn, signIn, signIn.Completion, () => { });
-            }, eligible: () => TenDaySignInPage.IsOpen(DateTimeOffset.UtcNow));
+                int observed = calendarReceipts;
+                var signIn = Activities.LimitedSignIn.Factory(assets, () =>
+                {
+                    if (observed == calendarReceipts) return false;
+                    observed = calendarReceipts;
+                    return true;
+                });
+                return new(signIn, signIn, signIn.Completion, () =>
+                {
+                    progress.ConfirmLimitedSignIn(day);
+                    Emit("status", "今日限定十抽签到已逐池检查。");
+                });
+            });
         }
         foreach (var (kind, id, label) in new[]
         {
@@ -778,6 +792,33 @@ internal static class Program
                 });
             });
         }
+        if (tasks.Contains("budo", StringComparer.Ordinal) && BudoSchedule.ActiveOrNext(DateTimeOffset.UtcNow) is { } first)
+        {
+            BudoProgress? budo = null;
+            daily.AddLongRunning("武道大会参与奖励", () =>
+            {
+                if (BudoSchedule.Current(DateTimeOffset.UtcNow) is not { } window) return null;
+                if (budo?.Window != window) budo = new(window);
+                var activity = Activities.BudoActivity.Factory(assets, ocr, budo, Status);
+                return new(activity, activity, activity.Completion, () => Status(activity.CompletionStatus),
+                    RecheckAt: () => BudoSchedule.ActiveOrNext(window.End)?.Start);
+            }, eligible: () => BudoSchedule.Current(DateTimeOffset.UtcNow) is not null,
+                recheckAt: first.Start, highPriority: true);
+        }
+        if (tasks.Contains("arena_gale", StringComparer.Ordinal))
+        {
+            daily.Add("竞技场疾风模式", () =>
+            {
+                DateOnly day = Today();
+                if (progress.ReadArenaGale(day) is { Settled: true })
+                    return Checked("今日竞技场疾风模式已结算。");
+                var gale = Activities.ArenaGale.Factory(assets, ocr, progress, day, Status,
+                    () => tasks.Contains("house") ? VillageSweep.FoodReserve(HouseDeadline(), DateTimeOffset.UtcNow) : 0);
+                return new(gale, gale, gale.Completion, () => Emit("status", gale.Completion.Result
+                    ? "今日竞技场疾风模式已结算。" : "可用饭团不足，15 分钟后复查竞技场疾风模式。"),
+                    RecheckAt: () => gale.Completion.Result ? null : DateTimeOffset.UtcNow.AddMinutes(15));
+            });
+        }
         foreach (string id in new[] { "bounty_shop", "daily_shop" })
         {
             if (!tasks.Contains(id, StringComparer.Ordinal))
@@ -792,20 +833,29 @@ internal static class Program
         }
         if (tasks.Contains("house", StringComparer.Ordinal))
         {
-            if (storedDeadline is { } cached)
+            if (houseRetry is { } retry)
+                Emit("status", retry <= DateTimeOffset.UtcNow ? "小屋等待原角色续练，将优先复查。" :
+                    $"小屋等待原角色续练，预计 {retry.ToLocalTime():HH:mm} 复查。");
+            else if (storedDeadline is { } cached)
                 Emit("status", cached <= DateTimeOffset.UtcNow ? "小屋修炼已到期，将优先检查领取和续练。" :
                     $"小屋修炼预计于 {cached.ToLocalTime():g} 结束。");
             daily.Add("小屋修炼", () =>
             {
-                var house = Activities.HouseTraining.Factory(assets, ocr);
+                var house = Activities.HouseTraining.Factory(assets, ocr, progress);
                 return new(house, house, house.Completion, () =>
                 {
                     var finishes = house.Completion.Result;
+                    if (house.RetryReason is { } reason)
+                    {
+                        Interlocked.Exchange(ref houseDeadlineTicks, 0);
+                        Emit("status", $"小屋修炼 · {reason}，预计 {finishes.ToLocalTime():HH:mm} 复查。");
+                        return;
+                    }
                     progress.ConfirmHouseDeadline(finishes);
                     Interlocked.Exchange(ref houseDeadlineTicks, finishes.UtcTicks);
                     Emit("status", $"小屋修炼预计于 {finishes.ToLocalTime():g} 结束。");
                 }, RecheckAt: () => house.Completion.Result);
-            }, recheckAt: storedDeadline, periodic: true);
+            }, recheckAt: houseRetry ?? storedDeadline, periodic: true);
         }
         if (tasks.Contains("bounty_order", StringComparer.Ordinal))
         {
@@ -822,9 +872,9 @@ internal static class Program
                 continue;
             daily.AddLongRunning($"{grade}级悬赏", () =>
             {
-                var bounty = Activities.DailyBounty.For(id)(assets, ocr, grade, rankModel, bountyActiveInvite, bountyPassiveInvite,
+                var bounty = Activities.DailyBounty.For(id)(assets, ocr, grade, badges, bountyActiveInvite, bountyPassiveInvite,
                     quotaExhausted: grade == 'S' ? () => ordersUnavailable = Today() : null,
-                    giveOrdersPriority: grade == 'A' && rankModel is not null
+                    giveOrdersPriority: grade == 'A' && badges is not null
                         ? () => ordersUnavailable != Today() && !rewardQuotas.IsExhausted('S', Today()) : null,
                     regularHandlesSocial: grade == 'S' && tasks.Contains("bounty", StringComparer.Ordinal),
                     status: Status, rewardQuotas: rewardQuotas, altName: bountyAltName,
@@ -938,17 +988,17 @@ internal static class Program
 
             async Task<DailySequence.Entry> StartWeekend(string active, string goal)
             {
-                if (active is "oni" or "brawl")
+                if (active == "oni") return StartOni();
+                if (active == "brawl")
                 {
-                    var models = await WeekendActivityModels.Open(assets, active);
+                    var hud = await WeekendModel.OpenBrawlHud(assets);
                     try
                     {
-                        var entry = active == "oni" ? StartOni(models, ownsModels: true) :
-                            StartBrawl(goal, matches, models, ownsModels: true);
-                        Emit("backend", models.Backend);
+                        var entry = StartBrawl(goal, matches, hud, ownsHud: true);
+                        Emit("backend", hud.Backend);
                         return entry;
                     }
-                    catch { models.Dispose(); throw; }
+                    catch { hud.Dispose(); throw; }
                 }
                 var model = await WeekendModel.Open(Path.Combine(assets, "weekend-matcher"), offlineCpu: false);
                 try
@@ -963,13 +1013,13 @@ internal static class Program
         }
         else if (weekendMode is not null && weekendActivity == "oni")
         {
-            daily.AddLongRunning("讨伐鬼族", () => StartOni(weekendTemplates), eligible: () => WeekendOni.IsOpen(DateTimeOffset.UtcNow),
+            daily.AddLongRunning("讨伐鬼族", StartOni, eligible: () => WeekendOni.IsOpen(DateTimeOffset.UtcNow),
                 squad: weekendSquad);
         }
         else if (weekendMode is not null && weekendActivity == "brawl")
         {
             var matches = new WeekendMatchProgress();
-            daily.AddLongRunning("周末活动", () => StartBrawl(weekendMode, matches, weekendTemplates),
+            daily.AddLongRunning("周末活动", () => StartBrawl(weekendMode, matches, brawlHud),
                 eligible: () => WeekendBrawl.IsOpen(DateTimeOffset.UtcNow), squad: weekendSquad,
                 afterOtherTasks: unlimitedBrawl, background: unlimitedBrawl);
         }
@@ -985,17 +1035,17 @@ internal static class Program
                 multiplayer: weekendActivity == "multiplayer");
         }
 
-        DailySequence.Entry StartOni(WeekendActivityModels? models, bool ownsModels = false)
+        DailySequence.Entry StartOni()
         {
             var oni = Activities.WeekendOni.Factory(assets, ocr, weekendSquad, Status,
-                () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory, models: models, ownsModels: ownsModels);
+                () => Emit("kill", 1), regionRecruit: true, squadMemory: squadMemory);
             return new(oni, oni, oni.Completion, () => Emit("status", "讨伐鬼族 1–3 星已完成。"));
         }
 
-        DailySequence.Entry StartBrawl(string goal, WeekendMatchProgress matches, WeekendActivityModels? models, bool ownsModels = false)
+        DailySequence.Entry StartBrawl(string goal, WeekendMatchProgress matches, WeekendModel? hud, bool ownsHud = false)
         {
             var brawl = Activities.WeekendBrawl.Factory(assets, ocr, goal, matches, Status,
-                () => Emit("kill", 1), models, ownsModels);
+                () => Emit("kill", 1), hud, ownsHud);
             return new(brawl, brawl, brawl.Completion, () => Emit("status", "忍界乱斗目标已确认。"));
         }
         if (intelligence is not null)
@@ -1072,14 +1122,13 @@ internal static class Program
             daily.AddLongRunning("逆袭悬赏", () =>
             {
                 commands.ThrowIfStopped();
-                var model = RankModel.Open(Path.Combine(assets, "rank-s-board.onnx"),
-                    useGpu: true, requireGpu: true, batchSize: 6).GetAwaiter().GetResult();
+                var model = new BountyBadgeMatcher(assets);
                 HayabusaVisionSession? vision = null;
                 try
                 {
                     vision = HayabusaVisionSession.LoadAsync(assets, offlineCpu: false, commands.Stopping).GetAwaiter().GetResult();
                     var reverse = Activities.ReverseBounty.Factory(assets, model, vision, joinInterval, () => Emit("kill", 1), ocr);
-                    Emit("backend", model.Backend);
+                    Emit("backend", vision.Attacks.Backend);
                     return new(reverse, reverse, new TaskCompletionSource().Task, () => { });
                 }
                 catch
@@ -1094,16 +1143,14 @@ internal static class Program
         {
             string package = await PrepareGame(folder, index, hidden, commands.Stopping);
             commands.ThrowIfStopped();
-            using var preset = new PresetConfirmation(ocr, daily, systemAssets: assets, status: Status,
+            using var preset = new PresetConfirmation(ocr, daily, systemAssets: assets, status: Status, autoReconnect: autoReconnect,
                 presetChanged: squadMemory.Forget, keepPreparedSquad: () => daily.KeepPreparedSquad,
                 handleChannelPromotion: package == "com.pandadastudio.ninjamustdie3.m4399",
                 restartGame: () => new MuMuStartup(folder, index).RelaunchGame(package, commands.Stopping),
-                winterSignInConfirmed: winterSignIn ? () =>
+                winterSignInConfirmed: limitedSignIn ? () =>
                 {
-                    DateOnly day = Today();
-                    if (progress.ReadLimitedSignIn(day)) return;
-                    progress.ConfirmLimitedSignIn(day);
-                    Emit("status", "今日限定十抽签到已确认。");
+                    calendarReceipts++;
+                    Emit("status", "限定十抽签到 · 已确认当前活动的结神符奖励或签到勾。");
                 } : null);
             using var source = new MuMuCapture(folder, index, package, commands.Stopping, Status);
             diagnostics.Context = () => daily.DiagnosticContext;

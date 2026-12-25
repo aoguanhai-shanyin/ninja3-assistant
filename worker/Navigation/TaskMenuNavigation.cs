@@ -2,7 +2,7 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss, LandladyQuiz, BattlePass, RegionalBoss, WeekendActivity, CreativeWorkshop, FamilyBoss, FamilyWar, Mailbox, WarmSnowSolo }
+internal enum TaskMenuDestination { Home, Intelligence, Xumi, Abyss, FamilyAbyss, LandladyQuiz, BattlePass, RegionalBoss, WeekendActivity, CreativeWorkshop, FamilyBoss, FamilyWar, Mailbox, WarmSnowSolo, House }
 internal readonly record struct BountyInvitation(char Grade, BountySocialGoal Source);
 
 internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Func<BountyInvitation, bool>? accepts = null,
@@ -201,10 +201,16 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             back = continueAt;
             return;
         }
-        if (ArenaRewards.TournamentBack(reader, rgba) is { } tournamentBack)
+        if (reader.ArenaSettlement(rgba) is { } settlement)
         {
-            screen = new(frame, GameScene.DuelArena, Back: tournamentBack);
-            back = tournamentBack;
+            screen = new(frame, GameScene.Settlement, Back: settlement);
+            back = settlement;
+            return;
+        }
+        if ((ArenaGale.MenuBack(rgba) ?? ArenaRewards.TournamentBack(reader, rgba)) is { } arenaBack)
+        {
+            screen = new(frame, GameScene.DuelArena, Back: arenaBack);
+            back = arenaBack;
             return;
         }
         if (MailboxRewards.Visible(rgba))
@@ -448,6 +454,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
                 (OcrLabels.Find(result.Words, "活动商店", new(1150, 62, 130, 54)).Any()
                     ? Page("讨[伐代]鬼族", new(82, 4, 361, 103), GameScene.OniActivity, new(55, 52)) : null) ??
 
+                Page("武道大会", new(90, 0, 510, 95), GameScene.DuelArena, new(53, 46)) ??
                 Page(ArenaRewards.Landlady, new(990, 58, 175, 58), GameScene.DuelArena, new(60, 50));
 
             GameScreen? Page(string label, Rect area, GameScene scene, ScreenPoint button)
@@ -539,6 +546,7 @@ internal sealed class TaskMenuNavigation(string assets, OcrQueue? ocr = null, Fu
             TaskMenuDestination.WarmSnowSolo => screen.Is(GameScene.Unknown) && back is null &&
                 squadSelection is null && reader.IsWarmSnowGear(),
             TaskMenuDestination.Mailbox => screen.Is(GameScene.Mailbox),
+            TaskMenuDestination.House => screen.Scene is GameScene.House or GameScene.HouseRiceShortage or GameScene.HousePicker,
             TaskMenuDestination.WeekendActivity => screen.Scene is GameScene.Hall or GameScene.WeekendBrawl or GameScene.Unknown,
             TaskMenuDestination.CreativeWorkshop => screen.Scene is GameScene.Hall or GameScene.CreativeWorkshop or GameScene.Unknown,
             TaskMenuDestination.LandladyQuiz => screen.Is(GameScene.LandladyQuiz),

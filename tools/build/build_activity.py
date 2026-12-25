@@ -62,6 +62,8 @@ SOURCES = {
     "rank": ("Activities/Daily/RankRewards.cs",),
     "pet_feed": ("Activities/Daily/PetPatrol.cs", "Activities/Daily/DailyCountdown.cs"),
     "arena_reward": ("Activities/Daily/ArenaRewards.cs",),
+    "arena_gale": ("Activities/Daily/ArenaGale.cs",),
+    "budo": ("Activities/Budo/BudoActivity.cs", "Activities/Budo/BudoPage.cs"),
     "landlady_quiz": ("Activities/Daily/LandladyQuiz.cs",),
     "abyss": ("Activities/Abyss/AbyssPreparation.cs", *ABYSS_DUNGEON_SOURCES),
     "xumi": (

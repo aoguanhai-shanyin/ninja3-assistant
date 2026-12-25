@@ -58,11 +58,13 @@ header{border-bottom:1px solid var(--line)}.mast{display:flex;align-items:center
 </div>
 <h3 class="sub">什么场景值得用模型</h3><div class="tablebox"><table><thead><tr><th scope="col">场景</th><th scope="col">当前实现</th><th scope="col">决定动作的证据</th></tr></thead><tbody>
 <tr><th scope="row">登录、签到、领奖与邀请</th><td>局部模板、颜色、Windows OCR</td><td>控件位置、可用状态、任务行和来源关系。</td></tr>
-<tr><th scope="row">S 级悬赏、情报模拟战</th><td>WinML 批量识别悬赏徽记与卡牌头像</td><td>一次处理多个槽位，再按活动规则选择目标。</td></tr>
+<tr><th scope="row">普通与逆袭 S 级悬赏</th><td>OpenCV 局部匹配徽记和提示</td><td>复核同卡加入按钮和满员提示，出现进队或其他结果即停点。</td></tr>
+<tr><th scope="row">情报模拟战</th><td>WinML 批量识别卡牌头像</td><td>一次处理多个槽位，再按活动规则选择目标。</td></tr>
+<tr><th scope="row">讨伐鬼族、忍界乱斗</th><td>OpenCV 识别固定界面，乱斗战斗控件使用 WinML</td><td>按入口、匹配、战斗与结算分别核对可用控件。</td></tr>
 <tr><th scope="row">隼白战斗</th><td>两个 YOLO11n 模型负责玩家与攻击检测</td><td>移动目标的位置、攻击类型与轨迹。</td></tr>
 <tr><th scope="row">周末竞速</th><td>WinML 模板匹配，结合动作策略</td><td>页面、障碍与结算特征，配合移动和技能状态。</td></tr>
 </tbody></table></div>
-<p class="refs">WinML 负责选择推理后端，GPU 路径使用 TensorRT RTX。是否允许 CPU 由调用方决定。<a href="../worker/Vision/WinMlSession.cs">后端选择</a><a href="../worker/Activities/Bounty/RankModel.cs">悬赏</a><a href="../worker/Activities/Intelligence/IntelligencePortraits.cs">卡牌</a><a href="../worker/Activities/Hayabusa/HayabusaPlayer.cs">隼白</a><a href="../worker/Activities/Weekend/WeekendModel.cs">竞速</a></p></section>
+<p class="refs">WinML 负责选择推理后端，GPU 路径使用 TensorRT RTX。是否允许 CPU 由调用方决定。<a href="../worker/Vision/WinMlSession.cs">后端选择</a><a href="../worker/Activities/Bounty/BountyBadgeMatcher.cs">悬赏</a><a href="../worker/Activities/Intelligence/IntelligencePortraits.cs">卡牌</a><a href="../worker/Activities/Hayabusa/HayabusaPlayer.cs">隼白</a><a href="../worker/Activities/Weekend/WeekendModel.cs">竞速</a></p></section>
 
 <section id="assessment"><div class="heading"><h2>改进评估</h2></div><p>按能否阻断整轮日常、是否已有现场证据，以及改动是否能单独验收排序。</p>
 <div class="eval">

@@ -24,7 +24,7 @@
 ## 画面识别与 WinML
 
 - 固定页面、按钮、状态和提示优先用局部模板或颜色规则，不加通用 OCR 回退。动态题目、玩家名、商品名和次数等只读所需区域。维护已有识别路径时先核对实际取帧方向、颜色通道和调用场景。
-- 情报卡牌头像用 WinML 批量匹配。每日 S 级徽记用局部 OpenCV，反打保留 WinML。隼白用 WinML 检测攻击、定位玩家和备用颜色分割，Boss 调试用 WinML 分割红色特效。须弥入口、编队、装备和日常用局部模板与 OnnxOCR，战斗复用实时内核。
+- 普通悬赏与逆袭的 S 级徽记、讨伐鬼族入口和大厅、忍界乱斗菜单与结算用局部 OpenCV。情报卡牌头像、竞速和乱斗战斗控件保留 WinML。隼白用 WinML 检测攻击、定位玩家和备用颜色分割，Boss 调试用 WinML 分割红色特效。须弥入口、编队、装备和日常用局部模板与 OnnxOCR，战斗复用实时内核。
 - 正式 ONNX 会话由 `worker/Vision/WinMlSession.cs` 创建。GPU 通过 Windows ML 加载已安装的 TensorRT RTX 提供程序，CPU 仅在调用方明确允许时使用。引入模型前在相同实测帧比较正确性、首次加载与稳定耗时，加载和预热避开实时帧循环。
 - OnnxOCR 使用 CPU，GPU 小图和缓存重载正确性尚未通过验证。首次在帧循环前预热，日常 OCR 空闲 20 秒后释放，在后台线程重载。用 `python -m tools.models.stage_ocr_models` 准备 `assets/ocr/ppocrv6-small/`。
 

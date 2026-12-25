@@ -7,7 +7,7 @@ namespace Ninja3Worker;
 
 internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, WeekendMatchProgress matches,
     Action<string> status, Action matchFinished, Func<DateTimeOffset>? clock = null,
-    WeekendActivityModels? models = null, bool ownsModels = false, Func<long>? progressClock = null) : IActivity, IDeferredActivityHandoff
+    WeekendModel? hud = null, bool ownsHud = false, Func<long>? progressClock = null) : IActivity, IDeferredActivityHandoff
 {
     private enum Page { Unknown, Home, Hall, Intro, Lobby, ChestHelp, ChestReward, Queue, MatchConfirm, Prepare, Deck, CardDetail, Battle, Shop, Relay, Trail, BattleEnd, Result }
     private static readonly Rect ChestCounts = new(397, 341, 203, 287);
@@ -19,7 +19,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         [("strength", "强壮"), ("shield", "明王罩"), ("ice", "冰晶护身"), ("substitute", "替身卷轴"), ("ghost", "鬼魂之躯"),
          ("charge", "忍术瓶"), ("barrage", "单体弹幕"), ("trap", "飞镖陷阱"), ("break", "单体破绽")];
     private static readonly int[] DeckSlots = [663, 769, 875], CardColumns = [672, 815, 958, 1102];
-    private readonly GameScreenReader reader = new(assets, navigation: true, weekendBrawl: true, weekendModels: models);
+    private readonly GameScreenReader reader = new(assets, navigation: true, weekendBrawl: true, brawlHud: hud);
     private readonly BattleNinjutsuReader skillReader = new(assets);
     private readonly BattleKernel combat = new(assets, NinjutsuMode.Brawl, requireBossBar: false);
     private BattleNinjutsu Ninjutsu => combat.Ninjutsu;
@@ -70,8 +70,8 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         (mode == "daily" && claimed.Point == 3 || mode == "silver" && claimed.Silver == 1);
 
     public static IActivity Create(string assets, OcrQueue ocr, string mode, WeekendMatchProgress matches,
-        Action<string> status, Action matchFinished, WeekendActivityModels? models = null, bool ownsModels = false) =>
-        new WeekendBrawl(assets, ocr, mode, matches, status, matchFinished, models: models, ownsModels: ownsModels);
+        Action<string> status, Action matchFinished, WeekendModel? hud = null, bool ownsHud = false) =>
+        new WeekendBrawl(assets, ocr, mode, matches, status, matchFinished, hud: hud, ownsHud: ownsHud);
 
     public void Recognize(FrameStamp frame, ReadOnlySpan<byte> pixels)
     {
@@ -655,7 +655,7 @@ internal sealed class WeekendBrawl(string assets, OcrQueue ocr, string mode, Wee
         reader.Dispose();
         skillReader.Dispose();
         combat.Dispose();
-        if (ownsModels) models?.Dispose();
+        if (ownsHud) hud?.Dispose();
         evidence.Dispose();
         bgra.Dispose();
         rgba.Dispose();

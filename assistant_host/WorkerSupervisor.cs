@@ -103,23 +103,22 @@ internal sealed class WorkerSupervisor
             });
             Commit(session);
         }
-        _ = ObserveAsync(session, process);
+        _ = ObserveAsync(session, process, request.Index);
         return new();
     }
 
-    private async Task ObserveAsync(Session session, Process process)
+    private async Task ObserveAsync(Session session, Process process, int index)
     {
-        async Task ReadAsync(StreamReader reader, bool stderr)
+        async Task ReadEventsAsync()
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 lock (_gate)
                 {
                     if (!ReferenceEquals(session.Process, process)) return;
                     var previous = session.Performance;
                     bool paused = session.Paused;
-                    if (stderr) session.AddLog("运行组件：" + line);
-                    else if (!Apply(session, line)) continue;
+                    if (!Apply(session, line)) continue;
                     Commit(session);
                     if (paused != session.Paused || previous?.Context != session.Performance?.Context ||
                         session.Assigned == default && !ReferenceEquals(previous, session.Performance))
@@ -129,7 +128,7 @@ internal sealed class WorkerSupervisor
         }
 
         int code = -1;
-        Task stdout = ReadAsync(process.StandardOutput, false), stderr = ReadAsync(process.StandardError, true);
+        Task stdout = ReadEventsAsync(), stderr = WorkerDiagnostics.DrainAsync(process, index);
         try
         {
             await process.WaitForExitAsync().ConfigureAwait(false);

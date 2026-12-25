@@ -3,10 +3,10 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty) : IActivity
+internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty, Action<string>? status = null) : IActivity
 {
     public static IActivity Create(string assets, OcrQueue ocr, bool bounty) =>
-        new CoinShop(assets, ocr, bounty);
+        new CoinShop(assets, ocr, bounty, message => ProtocolOutput.Publish("status", message));
 
     private sealed record Item(int X, int Y, string Expected);
     private readonly GameScreenReader reader = new(assets, shops: true);
@@ -19,6 +19,7 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
     private readonly Mat stockPixels = new();
     private readonly TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly HashSet<string> boughtBounty = new(StringComparer.Ordinal);
+    private readonly HashSet<Item> unaffordable = [];
     private GameScreen screen;
     public bool CanReceiveBountyInvite => screen.IsBountyInviteCheckpoint;
     private GameScene previous;
@@ -77,6 +78,12 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
             }
             itemPress = null;
         }
+        // The dimmed shelf behind 忍币不足 still matches the shop. Never act on it or on a 前往 button.
+        if (InsufficientDialog(rgba))
+        {
+            SkipUnaffordable(new(1100, 90));
+            return;
+        }
         if (screen.Is(GameScene.Guide) && screen.Entry is { } guide && Tap(guide) ||
             screen.Is(GameScene.Reward) && screen.ConfirmResult is { } confirm && Tap(confirm))
             return;
@@ -87,6 +94,8 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
                 Tap(screen.Back!.Value);
             else if (screen.BuyWithNinjaCoins is not { } buy)
                 Fail("购买按钮未显示忍币，已保留该商品。");
+            else if (RedPrice(rgba, buy))
+                SkipUnaffordable(screen.Back!.Value);
             else if (Tap(buy, verifyPress: true))
                 confirmedPurchase = true;
             return;
@@ -197,9 +206,10 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
                         }
                         return false;
                     }
+                    int soldOut = 0;
                     foreach (string grade in new[] { "D", "C" })
                     {
-                        if (boughtBounty.Contains(grade))
+                        if (boughtBounty.Contains(grade) || unaffordable.Any(item => item.Expected == grade))
                             continue;
                         ScreenPoint? card = reader.FindBountyShopBookletTitle(grade);
                         if (card is not { } point)
@@ -207,9 +217,14 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
                         int left = Math.Max(0, point.X - 120);
                         Rect panel = new(left, 130, Math.Min(1280, point.X + 120) - left, 505);
                         Match count = BountyStock().Match(RegionText(words, panel));
-                        if (!count.Success || !int.TryParse(count.Groups[1].Value, out int available) || available <= 0 ||
+                        if (!count.Success || !int.TryParse(count.Groups[1].Value, out int available) ||
                             !Stable(panel, 8))
                             continue;
+                        if (available == 0)
+                        {
+                            soldOut++;
+                            continue;
+                        }
                         int priceX = Math.Max(0, point.X - 70);
                         if (reader.HasNinjaCoin(new(priceX, 580, Math.Min(1280, point.X + 100) - priceX, 55)) &&
                             Tap(new(point.X, 360), verifyPress: true))
@@ -219,13 +234,13 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
                         }
                         return false;
                     }
-                    if (boughtBounty.Count == 2 || all.Contains("神龙之血", StringComparison.Ordinal) &&
+                    if (boughtBounty.Count + unaffordable.Count + soldOut == 2 || all.Contains("神龙之血", StringComparison.Ordinal) &&
                         all.Contains("本周", StringComparison.Ordinal) &&
                         reader.FindBountyShopBookletTitle("D") is null && reader.FindBountyShopBookletTitle("C") is null)
-                        return completion.TrySetResult();
+                        return Finish();
                     return false;
                 case GameScene.DailyShop:
-                    int empty = 0;
+                    int checkedSlots = 0;
                     Item? unread = null;
                     foreach (int y in new[] { 110, 380 })
                     foreach (int x in new[] { 20, 257, 495, 731 })
@@ -233,9 +248,17 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
                         if (!reader.HasNinjaCoin(new(x + 35, y + 200, 180, 50)))
                             continue;
                         Item item = new(x, y, "coin");
+                        if (unaffordable.Contains(item))
+                        {
+                            checkedSlots++;
+                            continue;
+                        }
                         Rect stock = StockRegion(item);
                         if (!Stable(stock, 6))
+                        {
+                            unread ??= item;
                             continue;
+                        }
                         int? left = Stock(RegionText(words, new(x, y, 230, 250))) ??
                             (RegionText(words, stock) == "剩余次数:0" ? 0 : null);
                         if (left is null && cachedItem == item)
@@ -250,18 +273,28 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
                             return true;
                         }
                         if (left == 0)
-                            empty++;
+                            checkedSlots++;
                         else
                             unread ??= item;
                     }
                     if (unread is not null)
                         stockProbe = unread;
-                    else if (empty > 0)
-                        return completion.TrySetResult();
+                    else if (checkedSlots > 0)
+                        return Finish();
                     return false;
                 default:
                     return screen.Back is { } back && Tap(back);
             }
+        }
+
+        void SkipUnaffordable(ScreenPoint close)
+        {
+            if (pending is not null)
+                unaffordable.Add(pending);
+            pending = null;
+            confirmedPurchase = false;
+            request = null;
+            Tap(close);
         }
 
         bool Tap(ScreenPoint point, bool verifyPress = false)
@@ -273,6 +306,39 @@ internal sealed partial class CoinShop(string assets, OcrQueue ocr, bool bounty)
             nextAction = now + Qpc.Milliseconds(650);
             return true;
         }
+    }
+
+    private bool Finish()
+    {
+        // Completing a shop only records the check. A deferred task would create an incident for a normal shortage.
+        if (unaffordable.Count > 0)
+            status?.Invoke($"{(bounty ? "悬赏商店" : "每日商店")} · 忍币不足，今日跳过 {unaffordable.Count} 件商品。");
+        return completion.TrySetResult();
+    }
+
+    // Only inspect the digits between the verified coin icon and 购买, relative to either checkout layout.
+    internal static bool RedPrice(Mat rgba, ScreenPoint buy) =>
+        Count(rgba, new(buy.X - 72, buy.Y - 16, 106, 32), new(190, 0, 0), new(255, 125, 130, 255)) > 100;
+
+    internal static bool InsufficientDialog(Mat rgba)
+    {
+        // White diamond, black surround and silver rim of the large coin, plus title and acquisition route.
+        if (rgba.At<Vec4b>(228, 631).Item1 < 205 || rgba.At<Vec4b>(228, 617).Item1 > 40 ||
+            rgba.At<Vec4b>(228, 645).Item1 > 40 || rgba.At<Vec4b>(228, 593).Item1 < 165 ||
+            rgba.At<Vec4b>(228, 669).Item1 < 165)
+            return false;
+        Rect title = new(564, 101, 130, 34);
+        return Count(rgba, title, new(205, 205, 205), Scalar.All(255)) > 750 &&
+            Count(rgba, title, Scalar.Black, new(55, 55, 55, 255)) > 1800 &&
+            Count(rgba, new(708, 411, 101, 38), new(200, 155, 0), new(255, 255, 135, 255)) > 2100;
+    }
+
+    private static int Count(Mat rgba, Rect area, Scalar lower, Scalar upper)
+    {
+        using var region = new Mat(rgba, area);
+        using var mask = new Mat();
+        Cv2.InRange(region, lower, upper, mask);
+        return Cv2.CountNonZero(mask);
     }
 
     private static string RegionText(OcrQueue.Word[] words, Rect area) =>

@@ -144,7 +144,7 @@ internal static class TestProgram
                     break;
                 case "verify-daily-bounty":
                     Emit("verification", await SimulationReplay.VerifyDailyBounty(Required("--hub"), Required("--tasks"),
-                        Required("--board"), Required("--rank-board-model"), assets, Option("--expected-taps"), args.Contains("--rapid")));
+                        Required("--board"), assets, Option("--expected-taps"), args.Contains("--rapid")));
                     break;
                 case "verify-owned-bounty":
                     Emit("verification", await SimulationReplay.VerifyOwnedBounty(Required("--board"), Required("--owned-list"), assets));

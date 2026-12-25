@@ -169,20 +169,21 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
 
     def test_daily_only_run_forwards_all_chores_and_exact_bounty_grade(self):
         self.controller.worker = self.root/'Ninja3Worker.EXE'
+        tasks = [*CHORES, 'arena_gale', 'budo']
         process = SimpleNamespace(pid=123,poll=lambda:0,wait=lambda **kwargs:0,
                                   stdin=StringIO(),stdout=StringIO(),stderr=StringIO())
         with patch.object(self.controller,'_prepare'), \
                 patch('tools.diagnostics.assistant_control.subprocess.Popen',return_value=process) as launch:
             self.controller.command({'command':'start','mode':'run',
-                                     'daily_tasks':list(CHORES),'bounty_grade':'A'})
+                                     'daily_tasks':tasks,'bounty_grade':'A'})
             self.wait_state('stopped')
             self.controller.thread.join(timeout=3)
         command=launch.call_args.args[0]
         self.assertEqual(command,[str(self.controller.worker),'--mode','run',
-            '--folder',str(self.root.resolve()),'--index','1','--daily-tasks',*CHORES,
+            '--folder',str(self.root.resolve()),'--index','1','--daily-tasks',*tasks,
             '--bounty-grade','A','--pet-feed-reward','exp'])
         state=self.controller.status()
-        self.assertEqual(state['daily_tasks'],list(CHORES))
+        self.assertEqual(state['daily_tasks'],tasks)
         self.assertEqual(state['bounty_grade'],'A')
         self.assertTrue(state['bounty_active_invite'])
         self.assertTrue(state['bounty_passive_invite'])
@@ -191,7 +192,7 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertFalse(state['weekend_enabled'])
         self.assertFalse(state['xumi_enabled'])
         state['daily_tasks'].clear()
-        self.assertEqual(self.controller.status()['daily_tasks'],list(CHORES))
+        self.assertEqual(self.controller.status()['daily_tasks'],tasks)
 
     def test_bounty_invitation_flags_are_forwarded_for_s_only(self):
         self.controller.worker = self.root/'Ninja3Worker.EXE'
@@ -321,10 +322,10 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
         self.assertEqual(self.controller.status()['state'], 'idle')
         self.assertIsNone(self.controller.thread)
 
-    def test_capture_fps_cli_values_reach_worker_and_reset_on_next_start(self):
-        defaults = dict(work_fps=1, regional_watch_fps=20, combat_fps=60)
-        overrides = dict(work_fps=5, regional_watch_fps=60, combat_fps=1)
-        options = ['--work-fps', '5', '--regional-watch-fps', '60', '--combat-fps', '1']
+    def test_reconnect_and_capture_fps_cli_values_reach_worker_and_reset_on_next_start(self):
+        defaults = dict(auto_reconnect=True, work_fps=1, regional_watch_fps=20, combat_fps=60)
+        overrides = dict(auto_reconnect=False, work_fps=5, regional_watch_fps=60, combat_fps=1)
+        options = ['--no-auto-reconnect', '--work-fps', '5', '--regional-watch-fps', '60', '--combat-fps', '1']
         with patch.object(sys, 'argv', ['assistant_control.py', '--command', 'start', '--mode', 'run', *options]), \
                 patch('tools.diagnostics.assistant_control.urlopen', return_value=BytesIO(b'{"ok":true}')) as request, \
                 redirect_stdout(StringIO()):
@@ -344,7 +345,7 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
                 self.assertEqual(args, ['--mode', 'run', '--folder', str(self.root.resolve()), '--index', '1', *flags])
                 self.assertEqual({key: state[key] for key in defaults}, expected)
 
-    def test_capture_fps_rejects_invalid_values_and_non_run_overrides_before_launch(self):
+    def test_reconnect_and_capture_fps_reject_invalid_values_and_non_run_overrides_before_launch(self):
         with patch.object(self.controller, '_prepare') as prepare, \
                 patch('tools.diagnostics.assistant_control.subprocess.Popen') as launch:
             for key in ('work_fps', 'regional_watch_fps', 'combat_fps'):
@@ -353,6 +354,9 @@ print(json.dumps({'event':'finished','value':''}),flush=True)
                         self.controller.command({'command': 'start', 'mode': 'run', key: value})
             with self.assertRaisesRegex(ValueError, 'capture FPS options require run mode'):
                 self.controller.command({'command': 'start', 'mode': 'capture', 'combat_fps': 24})
+            for mode, value in (('capture', False), ('run', 0), ('run', 'false'), ('run', None)):
+                with self.subTest(mode=mode, value=value), self.assertRaisesRegex(ValueError, 'auto_reconnect'):
+                    self.controller.command({'command': 'start', 'mode': mode, 'auto_reconnect': value})
             prepare.assert_not_called()
             launch.assert_not_called()
         self.assertEqual(self.controller.status()['state'], 'idle')

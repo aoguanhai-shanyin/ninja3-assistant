@@ -207,9 +207,9 @@ internal sealed class CombatPerformanceReplay(string repository, string assets, 
             "185-survival/wallet-ring-ready.jpg", "185-survival/spikes-near.png"];
         var captures = files.Select(Capture).ToArray();
         await using var ocr = new OcrQueue(simulatedDelayMs: 1);
-        using var models = await WeekendActivityModels.Open(assets, "brawl", offlineCpu);
+        using var hud = await WeekendModel.OpenBrawlHud(assets, offlineCpu);
         using var policy = new WeekendBrawl(assets, ocr, "unlimited", new(), _ => { }, () => { },
-            () => new(2026, 12, 5, 12, 30, 0, TimeSpan.FromHours(8)), models: models);
+            () => new(2026, 12, 5, 12, 30, 0, TimeSpan.FromHours(8)), hud: hud);
         using var touch = new TouchLoop(new MockTouch());
         await touch.Initialized;
         if (!touch.TryStamp(++sequence, out var frame)) throw new InvalidOperationException();
@@ -227,6 +227,6 @@ internal sealed class CombatPerformanceReplay(string repository, string assets, 
                 throw new InvalidDataException($"{files[i]}: {policy.CaptureMode}");
             if (round != 0) samples.Add(ms);
         }
-        return new { models.Backend, recognize = Summary(samples) };
+        return new { hud.Backend, recognize = Summary(samples) };
     }
 }

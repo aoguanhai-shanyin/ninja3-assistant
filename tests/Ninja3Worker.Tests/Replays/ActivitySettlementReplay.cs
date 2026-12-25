@@ -93,11 +93,8 @@ internal static partial class ActivitySettlementReplay
             "weekend-brawl-ninjutsu-wallet" or
             "weekend-brawl-goals" or "weekend-brawl-card-equip" or "weekend-brawl-shop" or "weekend-brawl-shop-insufficient" or
             "weekend-brawl-shop-repeat";
-        bool oniFlow = activity is "weekend-oni-entry" or "weekend-oni-combat" or "weekend-oni-reward-priority" or "weekend-oni-onnx";
-        using var weekendModels = brawlFlow && Directory.Exists(Path.Combine(assets, "weekend-brawl-hud"))
-            ? await WeekendActivityModels.Open(assets, "brawl")
-            : oniFlow && Directory.Exists(Path.Combine(assets, "weekend-oni-ui"))
-                ? await WeekendActivityModels.Open(assets, "oni") : null;
+        using var brawlHud = brawlFlow && Directory.Exists(Path.Combine(assets, "weekend-brawl-hud"))
+            ? await WeekendModel.OpenBrawlHud(assets) : null;
         switch (activity)
         {
             case "maintenance":
@@ -472,7 +469,7 @@ internal static partial class ActivitySettlementReplay
                 int finished = 0;
                 using var brawl = new WeekendBrawl(assets, ocr, currentBrawl ? "2" : "1", matches, notices.Enqueue,
                     () => Interlocked.Increment(ref finished),
-                    () => new(2026, 12, 5, 9, 5, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 9, 5, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 ReplayStep[] clips = currentBrawl ? [
                     new(frames + "hall.png", 1119, 390, 20),
                     new(frames + "guide-1.png", 1097, 653, 24),
@@ -531,7 +528,7 @@ internal static partial class ActivitySettlementReplay
                 {
                     var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                     using var policy = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
-                        () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                        () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                     var device = new MockTouch();
                     using var touch = new TouchLoop(device);
                     using var loop = new FrameLoop(new BrawlCastFrames(Pixels("../weekend-brawl-152-live/queue.png"),
@@ -580,7 +577,7 @@ internal static partial class ActivitySettlementReplay
                 using var touch = new TouchLoop(device);
                 var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
-                    () => new(2026, 12, 5, 12, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 12, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 using var queue = Load("tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/queue.png");
                 using var loop = new FrameLoop(new BrawlRopeFrames(Pixels(queue), Pixels(above), Pixels(below), Pixels(ground), device), brawl, touch);
                 var deadline = DateTime.UtcNow.AddSeconds(5);
@@ -758,7 +755,7 @@ internal static partial class ActivitySettlementReplay
                 {
                     var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                     using var brawl = new WeekendBrawl(assets, ocr, mode, new(), notices.Enqueue, () => { },
-                        () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                        () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                     ReplayStep lobby = new(frames + "lobby.png", 887, 90, 24);
                     ReplayStep help = new(frames + "chest-help.png", 650, 24, 28, WaitSeconds: 5,
                         Compose: silver == 1 ? MarkSilverClaimed : null);
@@ -791,7 +788,7 @@ internal static partial class ActivitySettlementReplay
                 const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
                 var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var brawl = new WeekendBrawl(assets, ocr, "daily", new(), notices.Enqueue, () => { },
-                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 return await Run(brawl, brawl.Completion, [
                     new(frames + "deck.png", 672, 559, 24),
                     new(frames + "auto-card-ice.png", 923, 570, 24),
@@ -805,7 +802,7 @@ internal static partial class ActivitySettlementReplay
                 const string frames = "tests/fixtures/evidence/2026-12-05/weekend-brawl-152-live/";
                 var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
-                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 return await Run(brawl, brawl.Completion, [
                     new(frames + "shop-ready.png", 332, 360, 14),
                     new(frames + "shop-ready.png", 738, 360, 14, Compose: image =>
@@ -824,7 +821,7 @@ internal static partial class ActivitySettlementReplay
                 using var hud = Cv2.ImRead(Path.Combine(repository, source));
                 var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
-                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 return await Run(brawl, brawl.Completion, [
                     new(frames + "shop-ready.png", 332, 360, 8, Compose: image => LiveHud(image, bought: false)),
                     new(frames + "shop-insufficient.png", Compose: image => LiveHud(image, bought: true))], false,
@@ -845,7 +842,7 @@ internal static partial class ActivitySettlementReplay
                 const string frame = "tests/fixtures/evidence/2026-12-05/weekend-brawl-live-185/shop-affordable.jpg";
                 var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var brawl = new WeekendBrawl(assets, ocr, "unlimited", new(), notices.Enqueue, () => { },
-                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 return await Run(brawl, brawl.Completion, [new(frame, 296, 360, 16),
                     new(frame, Compose: image => Cv2.Rectangle(image, new Rect(186, 235, 50, 54), Scalar.All(128), -1))], false,
                     () => notices.Any(line => line.Contains("已核对购买再生", StringComparison.Ordinal)));
@@ -859,7 +856,7 @@ internal static partial class ActivitySettlementReplay
                 bool affordable = activity != "weekend-brawl-shop-insufficient";
                 var notices = new System.Collections.Concurrent.ConcurrentQueue<string>();
                 using var brawl = new WeekendBrawl(assets, ocr, "daily", new(), notices.Enqueue, () => { },
-                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    () => new(2026, 12, 5, 9, 30, 0, TimeSpan.FromHours(8)), hud: brawlHud);
                 long expires = Qpc.Now + Qpc.Milliseconds(1400);
                 return await Run(brawl, brawl.Completion, affordable ? [
                         new(frames + "shop-ready.png", mixed ? 532 : 332, 360, 28,
@@ -870,34 +867,34 @@ internal static partial class ActivitySettlementReplay
                         Qpc.Now >= expires && notices.Any(line => line.Contains("已识别卡片商店", StringComparison.Ordinal)) &&
                         !notices.Any(line => line.Contains("提交购买", StringComparison.Ordinal)));
             }
-            case "weekend-oni-onnx":
+            case "weekend-oni-ui":
             {
-                if (weekendModels is null) throw new InvalidOperationException("Missing staged Oni ONNX profile.");
                 const string frames = "tests/fixtures/evidence/2026-11-29/ocr-static/";
-                using var reader = new GameScreenReader(assets, navigation: true, weekendOni: true, weekendModels: weekendModels);
-                using var baseline = new GameScreenReader(assets, navigation: true, weekendOni: true);
+                using var reader = new GameScreenReader(assets, navigation: true, weekendOni: true);
                 using var rgba = new Mat();
-                int sequence = 0, positives = 0;
+                int positives = 0;
                 foreach (string file in new[] { "14-oni-intro.png", "15-oni-levels.png", "17-oni-intro-back.png" })
                 {
                     using var image = Cv2.ImRead(Path.Combine(repository, frames + file));
                     if (image.Empty()) throw new InvalidDataException(file);
                     Cv2.CvtColor(image, rgba, ColorConversionCodes.BGR2RGBA);
-                    reader.SetWeekendFrame(new(++sequence, 1, Qpc.Now));
                     reader.PrepareUprightGray(rgba);
-                    baseline.PrepareUprightGray(rgba);
                     foreach (string label in new[] { "intro", "enter", "lobby-title", "lobby-ranks" })
                     {
-                        var expected = baseline.Match("weekend-oni/" + label);
+                        ScreenPoint? expected = (file, label) switch
+                        {
+                            ("14-oni-intro.png", "intro") => new(521, 204),
+                            ("14-oni-intro.png", "enter") => new(1071, 635),
+                            ("15-oni-levels.png", "lobby-title") => new(246, 63),
+                            ("15-oni-levels.png", "lobby-ranks") => new(1177, 136),
+                            _ => null
+                        };
                         var observed = reader.Match("weekend-oni/" + label);
-                        if (expected is { } p && observed is { } q && Math.Abs(p.X - q.X) <= 2 && Math.Abs(p.Y - q.Y) <= 2)
-                            positives++;
-                        else if (expected != observed)
-                            throw new InvalidOperationException($"Oni ONNX {file}/{label}: expected {expected}, got {observed}.");
+                        if (observed != expected) throw new InvalidDataException($"{file} {label}: {observed} != {expected}");
+                        if (observed is not null) positives++;
                     }
                 }
-                if (positives == 0) throw new InvalidOperationException("No Oni page positives were exercised.");
-                return new { verified = true, activity, backend = weekendModels.Backend, positives };
+                return new { verified = true, activity, backend = "OpenCV", positives };
             }
             case "weekend-oni-entry":
             {
@@ -914,7 +911,7 @@ internal static partial class ActivitySettlementReplay
                     !WeekendOni.CanStart(3, 3, true, true) || WeekendOni.CanStart(4, 4, true, true) ||
                     WeekendOni.CanStart(4, 3, true, true))
                     throw new InvalidOperationException("讨伐鬼族星级或受邀队友开战条件错误。");
-                using var oni = new WeekendOni(assets, ocr, 2, _ => { }, clock: () => saturday, models: weekendModels);
+                using var oni = new WeekendOni(assets, ocr, 2, _ => { }, clock: () => saturday);
                 return await Run(oni, oni.Completion, [
                     new(root + "081246-oni185-start-home.png", 865, 600),
                     new(root + "081305-oni185-hall.png", 1050, 400, SwipeEnd: new(300, 400)),
@@ -959,18 +956,18 @@ internal static partial class ActivitySettlementReplay
                 {
                     int wins = 0;
                     using var policy = new WeekendOni(assets, ocr, 2, _ => { }, () => wins++,
-                        () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                        () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
                     settlements.Add(await Run(policy, policy.Completion,
                         [new(file, x, y), new(exploration + "113551-oni185-rush-to-room-2.png")], false));
                     if (wins != 0) throw new InvalidDataException("恢复旧结算不能计为新胜利。");
                 }
                 using var room = new WeekendOni(assets, ocr, 2, _ => { },
-                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
                 var recovery = await Run(room, room.Completion, [
                     new(oni + "three-star-empty-room.png", 55, 50),
                     new(exploration + "093447-oni185-active-selection.png")], false);
                 using var afterRound = new WeekendOni(assets, ocr, 2, _ => { },
-                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)), models: weekendModels);
+                    clock: () => new(2026, 11, 28, 12, 0, 0, TimeSpan.FromHours(8)));
                 var unreadyGuest = await Run(afterRound, afterRound.Completion, [
                     new("tests/fixtures/evidence/2026-11-28/multi-open/oni-guest-unready-152.png", 55, 50),
                     new(exploration + "093447-oni185-active-selection.png")], false);
@@ -1014,7 +1011,7 @@ internal static partial class ActivitySettlementReplay
             {
                 const string frames = "tests/fixtures/evidence/2026-11-29/daily-exploration/";
                 using var oni = new WeekendOni(assets, ocr, 2, _ => { },
-                    clock: () => new(2026, 11, 29, 9, 30, 0, TimeSpan.FromHours(8)), regionRecruit: true, models: weekendModels);
+                    clock: () => new(2026, 11, 29, 9, 30, 0, TimeSpan.FromHours(8)), regionRecruit: true);
                 return await Run(oni, oni.Completion, [
                     new(frames + "092603-185-oni-contribution-before.png", 328, 649),
                     new(frames + "092615-185-oni-contribution-50-reward.png", 640, 646, 15),
@@ -2373,7 +2370,6 @@ internal static partial class ActivitySettlementReplay
                 const string later = "tests/fixtures/runtime/daily-cleanup/runs/20261119-144753-036000-bounty-S/";
                 string available = first + "0008-bounty_order-tap.png";
                 using var model = new BountyBadgeMatcher(assets);
-                using var reference = await RankModel.Open(Path.Combine(assets, "rank-s-board.onnx"), false, false, 6);
                 ScreenPoint[] badges = [new(90, 185), new(460, 185), new(830, 185), new(90, 361), new(460, 361), new(830, 361)];
                 long sequence = 0;
                 foreach (string directory in new[] { first, later })
@@ -2381,11 +2377,11 @@ internal static partial class ActivitySettlementReplay
                     {
                         using var gray = Cv2.ImRead(file, ImreadModes.Grayscale);
                         if (gray.Size() != new Size(1280, 720)) throw new InvalidDataException("悬赏徽记对照帧尺寸错误。");
-                        var stamp = new FrameStamp(++sequence, 1, Qpc.Now);
-                        float[] expected = reference.Errors(stamp, gray, badges).ToArray();
-                        float[] actual = model.Errors(stamp, gray, badges).ToArray();
-                        if (expected.Where((score, i) => Math.Abs(score - actual[i]) > .0002f || (score < .012f) != (actual[i] < .012f)).Any())
-                            throw new InvalidDataException($"S 徽记找图与原模型没有保持相同判定。{Path.GetFileName(file)}");
+                        sequence++;
+                        var expected = model.Errors(gray, badges);
+                        for (int i = 0; i < badges.Length; i++)
+                            if ((expected[i] < .012f) != model.IsS(gray, badges[i], i))
+                                throw new InvalidDataException($"S 徽记与完整模板匹配判定不同。{Path.GetFileName(file)} 卡位 {i + 1}");
                     }
                 if (sequence < 2) throw new InvalidDataException("缺少原始 S 级悬赏列表对照帧。");
                 using var bounty = new DailyBounty(assets, ocr, 'S', model, true, false);

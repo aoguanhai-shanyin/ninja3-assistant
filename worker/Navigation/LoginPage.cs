@@ -95,7 +95,7 @@ internal readonly record struct LoginPage(FrameStamp Frame, ScreenPoint LoginBut
             read("[点占]击返回登[陆录]界面", new(480, 385, 340, 67)) is not null)
             return read("^确定$", button)?.Center;
         if (read("^网络(错误|异常)$", title) is not null &&
-            read("^与服务器通信发生网络错误$", new(440, 316, 400, 54)) is not null &&
+            read("^与服务器通信(发生网络错误|超时)$", new(440, 316, 400, 54)) is not null &&
             read("^[点占]击重新连接$", new(495, 375, 290, 52)) is not null)
             return read("^确定$", button)?.Center;
         if (read("^登录提示$", new(280, 226, 716, 76)) is not null &&

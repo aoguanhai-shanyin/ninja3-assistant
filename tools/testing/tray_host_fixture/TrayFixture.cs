@@ -5,6 +5,10 @@ namespace Ninja3Assistant;
 
 internal static class TrayFixture
 {
+    private const string TouchInput = "x: 60, y: 50, width: 1280, height: 720, rotation: 90.000000, product_major: 0";
+    private const string TouchOutput = "after convert, x_point: 670, y_point: 60";
+    private const string RawMessage = "TRAY_FIXTURE_NATIVE_ONLY";
+
     private static async Task<int> Main(string[] args)
     {
         if (string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath), "Ninja3Worker", StringComparison.OrdinalIgnoreCase))
@@ -28,7 +32,13 @@ internal static class TrayFixture
             Console.WriteLine(json);
         }
         Console.OutputEncoding = Encoding.UTF8;
+        Console.Error.WriteLine(TouchInput);
+        Console.Error.WriteLine(TouchOutput);
+        Console.Error.WriteLine(RawMessage);
+        Console.Error.WriteLine("""{"event":"status","value":"TRAY_FIXTURE_STDERR_JSON"}""");
         Console.WriteLine("""{"event":"window-ready","value":true}""");
+        Console.WriteLine("""{"event":"diagnostic","value":"TRAY_FIXTURE_RECOVERY"}""");
+        Console.WriteLine("""{"event":"error","value":"TRAY_FIXTURE_ERROR"}""");
         Console.WriteLine("""{"event":"status","value":"TRAY_FIXTURE_RUNNING"}""");
         Sample();
         using var heartbeat = new CancellationTokenSource();
@@ -149,6 +159,11 @@ internal static class TrayFixture
                 var stopped = await WaitForAsync(s => s.Pid == 0 && s.State == "未运行");
                 if (stopped.Rate != 11.25 || stopped.Clicks != 9 || stopped.Completed != 9 ||
                     stopped.Log?.Last().Contains("任务已结束") != true) return 5;
+                // Both pipes have reached EOF. Even a JSON-looking line on stderr must stay out of the UI.
+                string log = string.Join('\n', stopped.Log);
+                if (log.Contains(TouchInput) || log.Contains(TouchOutput) || log.Contains(RawMessage) ||
+                    log.Contains("TRAY_FIXTURE_STDERR_JSON") || !log.Contains("TRAY_FIXTURE_RECOVERY") ||
+                    !log.Contains("任务异常：TRAY_FIXTURE_ERROR") || !log.Contains("TRAY_FIXTURE_RUNNING")) return 9;
                 Console.WriteLine("terminal-state-ok");
                 break;
             case "exit":

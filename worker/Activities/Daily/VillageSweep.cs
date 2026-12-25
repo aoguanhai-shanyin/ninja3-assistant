@@ -9,7 +9,7 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
     public static IVillageActivity Create(string assets, OcrQueue ocr, Func<DateTimeOffset?> houseDeadline) =>
         new VillageSweep(assets, ocr, houseDeadline);
 
-    private const int SweepCost = 5, TrainingCost = 5, MinutesPerRice = 30;
+    private const int SweepCost = 5, MinutesPerRice = 30;
     private static readonly Rect Header = new(0, 190, 1280, 70);
     private static readonly Rect HallCardTitles = new(0, 118, FrameLoop.Width, 126);
     private static readonly Rect Food = new(1160, 15, 65, 60);
@@ -352,9 +352,13 @@ internal sealed partial class VillageSweep(string assets, OcrQueue ocr, Func<Dat
         return match.Success && int.TryParse(match.Groups[1].Value, out int attempts) ? attempts : null;
     }
 
-    internal static int FoodReserve(DateTimeOffset? deadline, DateTimeOffset now) =>
-        deadline is { } finish ? Math.Max(0, TrainingCost - (int)Math.Max(0, (finish - now).TotalMinutes / MinutesPerRice))
-            : TrainingCost;
+    // Have the full fee one retry interval early. A retry is never a new training countdown.
+    internal static int FoodReserve(DateTimeOffset? deadline, DateTimeOffset now)
+    {
+        if (deadline is not { } finish) return 5;
+        var spare = finish - now - HouseTraining.RetryInterval;
+        return 5 - Math.Clamp((int)(spare.TotalMinutes / MinutesPerRice), 0, 5);
+    }
 
     internal static DateTimeOffset EarliestSweep(int food, DateTimeOffset? deadline, DateTimeOffset now)
     {

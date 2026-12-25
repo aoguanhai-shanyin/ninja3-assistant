@@ -43,8 +43,8 @@ internal static class Activities
         Register<Func<string, OcrQueue, FreeDailyKind, IActivity>>(Ninja3Worker.FreeDailyAttempt.Create, "blessing", "weapon", "curse");
     internal static readonly Slot<Func<string, OcrQueue, bool, IActivity>> CoinShop =
         Register<Func<string, OcrQueue, bool, IActivity>>(Ninja3Worker.CoinShop.Create, "bounty_shop", "daily_shop");
-    internal static readonly Slot<Func<string, OcrQueue, IActivity<DateTimeOffset>>> HouseTraining =
-        Register<Func<string, OcrQueue, IActivity<DateTimeOffset>>>(Ninja3Worker.HouseTraining.Create, "house");
+    internal static readonly Slot<Func<string, OcrQueue, DailyProgress, IHouseActivity>> HouseTraining =
+        Register<Func<string, OcrQueue, DailyProgress, IHouseActivity>>(Ninja3Worker.HouseTraining.Create, "house");
     internal static readonly Slot<Func<string, OcrQueue, DailyProgress, DateOnly, IActivity>> FriendRice =
         Register<Func<string, OcrQueue, DailyProgress, DateOnly, IActivity>>(Ninja3Worker.FriendRice.Create, "friend_rice");
     internal static readonly Slot<Func<string, OcrQueue, Func<DateTimeOffset?>, IVillageActivity>> VillageSweep =
@@ -55,6 +55,10 @@ internal static class Activities
         Register<PetPatrolFactory>(Ninja3Worker.PetPatrol.Create, "pet_feed");
     internal static readonly Slot<Func<string, OcrQueue, IActivity>> ArenaRewards =
         Register<Func<string, OcrQueue, IActivity>>(Ninja3Worker.ArenaRewards.Create, "arena_reward");
+    internal static readonly Slot<Func<string, OcrQueue, BudoProgress, Action<string>, IActivityStatus>> BudoActivity =
+        Register<Func<string, OcrQueue, BudoProgress, Action<string>, IActivityStatus>>(Ninja3Worker.BudoActivity.Create, "budo");
+    internal static readonly Slot<Func<string, OcrQueue, DailyProgress, DateOnly, Action<string>, Func<int>, IActivity<bool>>> ArenaGale =
+        Register<Func<string, OcrQueue, DailyProgress, DateOnly, Action<string>, Func<int>, IActivity<bool>>>(Ninja3Worker.ArenaGale.Create, "arena_gale");
     internal static readonly Slot<Func<string, OcrQueue, DailyProgress, IActivity>> LandladyQuiz =
         Register<Func<string, OcrQueue, DailyProgress, IActivity>>(Ninja3Worker.LandladyQuiz.Create, "landlady_quiz");
     internal static readonly Slot<Func<string, OcrQueue, IAbyssPreparation>> AbyssPreparation =
@@ -107,9 +111,9 @@ internal delegate IWeekendRotation WeekendRotationFactory(string assets, OcrQueu
     Func<DateTimeOffset>? clock = null);
 internal delegate IActivity WeekendOniFactory(string assets, OcrQueue ocr, int bountySquad, Action<string> status,
     Action? victory = null, Func<DateTimeOffset>? clock = null, bool regionRecruit = false,
-    BountySquadMemory? squadMemory = null, WeekendActivityModels? models = null, bool ownsModels = false);
+    BountySquadMemory? squadMemory = null);
 internal delegate IActivity WeekendBrawlFactory(string assets, OcrQueue ocr, string mode, WeekendMatchProgress matches,
-    Action<string> status, Action matchFinished, WeekendActivityModels? models = null, bool ownsModels = false);
+    Action<string> status, Action matchFinished, WeekendModel? hud = null, bool ownsHud = false);
 internal delegate IActivity WeekendRaceFactory(string assets, OcrQueue ocr, WeekendModel model, string activity, string mode,
     WeekendMatchProgress? progress = null, Action? matchFinished = null, bool ownsModel = false);
 internal delegate IActivity IntelligenceActivityFactory(string assets, OcrQueue ocr, IntelligencePortraits portraits, bool continuous,

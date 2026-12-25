@@ -30,7 +30,7 @@ from ninja3_assistant.paths import project_root, published_worker
 
 ROOT = project_root()
 BOUNTY_TASKS = {'bounty', 'bounty_s', 'bounty_order'}
-WORKER_DAILY_CHOICES = (*CHORES, 'bounty_order', 'warm_snow', 'warm_snow_multi')
+WORKER_DAILY_CHOICES = (*CHORES, 'arena_gale', 'budo', 'bounty_order', 'warm_snow', 'warm_snow_multi')
 TIMED_DAILIES = ('house', 'pet_feed', 'village')
 WEEKEND_MODES = ('daily', 'silver', 'unlimited', *(str(n) for n in range(4, 26)))
 WEEKEND_ACTIVITIES = ('multiplayer', 'samescreen', 'oni', 'brawl')
@@ -123,6 +123,7 @@ class AssistantController:
         self.family_abyss_enabled = False
         self.family_war_enabled = self.family_war_autofill = self.family_boss_help = False
         self.family_abyss_settings = ABYSS_DEFAULTS.copy()
+        self.auto_reconnect = True
         self.capture_fps = CAPTURE_FPS_DEFAULTS.copy()
         self.daily_tasks, self.bounty_grade = [], None
         self.include_timed_dailies = False
@@ -154,6 +155,7 @@ class AssistantController:
                     'family_abyss_enabled': self.family_abyss_enabled, **self.family_abyss_settings,
                     'family_war_enabled': self.family_war_enabled, 'family_war_autofill': self.family_war_autofill,
                     'family_boss_help': self.family_boss_help,
+                    'auto_reconnect': self.auto_reconnect,
                     **self.capture_fps,
                     'daily_tasks':list(self.daily_tasks), 'bounty_grade':self.bounty_grade,
                     'include_timed_dailies': self.include_timed_dailies,
@@ -236,7 +238,7 @@ class AssistantController:
     def start(self, mode='hayabusa', *, activity_enabled=False, activity_mode='daily',hide_game_window=False,
               weekend_enabled=False, weekend_mode='daily', weekend_activity='multiplayer', weekend_rotation=None, weekend_squad=0,
               xumi_enabled=False, reverse_bounty_enabled=False, daily_tasks=(), include_timed_dailies=False,
-              join_interval_ms=30,
+              join_interval_ms=30, auto_reconnect=True,
               bounty_grade=None, bounty_squad=0, pet_feed_reward=None,
               bounty_active_invite=True, bounty_passive_invite=True, bounty_alt_name=None,
               abyss_enabled=False,
@@ -257,6 +259,8 @@ class AssistantController:
                 raise ValueError(f'{key} requires an integer from 1 to 60')
         if mode != 'run' and capture_fps != CAPTURE_FPS_DEFAULTS:
             raise ValueError('capture FPS options require run mode')
+        if type(auto_reconnect) is not bool or (not auto_reconnect and mode != 'run'):
+            raise ValueError('auto_reconnect must be a boolean and can only be disabled in run mode')
         if type(observe_only) is not bool or (observe_only and mode != 'boss-profile'):
             raise ValueError('observe_only is available only in boss-profile mode')
         if boss_strategy_version is not None and (mode != 'boss-profile' or
@@ -387,6 +391,7 @@ class AssistantController:
             self.family_abyss_enabled, self.family_abyss_settings = family_abyss_enabled, abyss
             self.family_war_enabled, self.family_war_autofill = family_war_enabled, family_war_autofill
             self.family_boss_help = family_boss_help
+            self.auto_reconnect = auto_reconnect
             self.capture_fps = capture_fps
             self.daily_tasks = list(dict.fromkeys(daily_tasks))
             self.include_timed_dailies = include_timed_dailies
@@ -474,6 +479,8 @@ class AssistantController:
                         if value is not None:
                             command.extend(('--' + key.replace('_', '-'), str(value)))
                 if self.mode == 'run':
+                    if not self.auto_reconnect:
+                        command.append('--no-auto-reconnect')
                     for key, value in self.capture_fps.items():
                         if value != CAPTURE_FPS_DEFAULTS[key]:
                             command.extend(('--' + key.replace('_', '-'), str(value)))
@@ -703,6 +710,7 @@ class AssistantController:
                               xumi_enabled=message.get('xumi_enabled', False),
                               reverse_bounty_enabled=message.get('reverse_bounty_enabled', False),
                               join_interval_ms=message.get('join_interval_ms', 30),
+                              auto_reconnect=message.get('auto_reconnect', True),
                               abyss_enabled=message.get('abyss_enabled', False),
                               family_abyss_enabled=message.get('family_abyss_enabled', False),
                               family_abyss_settings={k: message[k] for k in ABYSS_DEFAULTS if k in message},
@@ -818,6 +826,7 @@ def main():
     parser.add_argument('--xumi-enabled', action='store_true')
     parser.add_argument('--reverse-bounty-enabled', action='store_true')
     parser.add_argument('--join-interval-ms', type=int)
+    parser.add_argument('--no-auto-reconnect', dest='auto_reconnect', action='store_false')
     parser.add_argument('--abyss-enabled', action='store_true')
     parser.add_argument('--family-abyss-enabled', action='store_true')
     parser.add_argument('--family-war-enabled', action='store_true')
@@ -846,6 +855,8 @@ def main():
     capture_fps = {k: getattr(args, k) for k in CAPTURE_FPS_DEFAULTS if getattr(args, k) is not None}
     if capture_fps and (args.command != 'start' or args.mode != 'run'):
         parser.error('capture FPS options require --command start --mode run')
+    if not args.auto_reconnect and (args.command != 'start' or args.mode != 'run'):
+        parser.error('--no-auto-reconnect requires --command start --mode run')
     if args.family_abyss_enabled and (args.command != 'start' or args.mode != 'run'):
         parser.error('--family-abyss-enabled requires --command start --mode run')
     if (args.family_war_enabled or args.family_war_autofill) and (args.command != 'start' or args.mode != 'run'):
@@ -927,6 +938,8 @@ def main():
         message = {'command': args.command, 'mode': args.mode}
         if args.command == 'start':
             message.update(activity_enabled=args.activity_enabled, activity_mode=args.activity_mode, **capture_fps)
+            if not args.auto_reconnect:
+                message['auto_reconnect'] = False
             if args.start_training:
                 message['start_training'] = True
             if args.survival_training:

@@ -6,14 +6,69 @@ namespace Ninja3Worker;
 public sealed class NetworkRecoveryTests
 {
     private const string Screens = "tests/fixtures/evidence/2026-12-19/weekend-185/";
+    private const string TimeoutPrompt = "tests/fixtures/runtime/reconnect-152-20261223/initial.png";
     private const string Home = "tests/fixtures/runtime/daily-cleanup/runs/20261122-073950-848600-pet_feed/0001-home-done.png";
+
+    [Theory]
+    [InlineData("与服务器通信超时", "点击重新连接", "确定", true)]
+    [InlineData("与服务器通信发生网络错误", "点击重新连接", "确定", true)]
+    [InlineData("与服务器通信超时", "点击返回登录界面", "确定", false)]
+    [InlineData("与服务器通信超时", "点击重新连接", "取消", false)]
+    [InlineData("与服务器通信超时，请稍后重试", "点击重新连接", "确定", false)]
+    public void ReconnectRequiresTheReasonInstructionAndButton(string reason, string instruction, string button, bool valid)
+    {
+        OcrQueue.Word[] words =
+        [
+            new("网络错误", 580, 268, 120, 28), new(reason, 540, 329, 200, 24),
+            new(instruction, 565, 388, 150, 24), new(button, 607, 515, 66, 30)
+        ];
+        var point = LoginPage.NetworkButton((pattern, area) =>
+            OcrLabels.Find(words, pattern, area) is [var hit] ? hit : null);
+        Assert.Equal(valid ? new ScreenPoint(640, 530) : (ScreenPoint?)null, point);
+    }
+
+    [LocalReplay(timeout: true)]
+    [InlineData(TimeoutPrompt)]
+    public Task TimeoutResumesTheOriginalTask(string file) => ReplayRecovery(file);
+
+    [LocalReplay(timeout: true)]
+    [InlineData(TimeoutPrompt)]
+    public async Task DisabledReconnectBlocksBackgroundTapsUntilManuallyCleared(string file)
+    {
+        byte[] prompt = Read(file), home = Read(Home);
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        using var activity = new Probe();
+        var messages = new List<string>();
+        using var guard = new PresetConfirmation(ocr, activity, status: messages.Add, autoReconnect: false);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        for (int i = 0; i < 5; i++) Tick(prompt);
+        Assert.Equal(0, activity.Decisions);
+        Assert.Contains("等待手动", Assert.Single(messages));
+        Assert.Equal(0, ocr.Submissions);
+        Tick(home);
+        Tick(home);
+        Assert.Equal(1, activity.Decisions);
+        Assert.Empty(device.Presses);
+
+        void Tick(byte[] pixels)
+        {
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            guard.Recognize(stamp, pixels);
+            guard.Decide(stamp, touch);
+        }
+    }
 
     [LocalReplay]
     [InlineData("083649-523.png")]
     [InlineData("083947-355.png")]
-    public async Task ReconnectWaitsForTheGameAndResumesTheOriginalTaskOnce(string file)
+    public Task ReconnectWaitsForTheGameAndResumesTheOriginalTaskOnce(string file) => ReplayRecovery(Screens + file);
+
+    private static async Task ReplayRecovery(string file)
     {
-        byte[] home = Read(Home), prompt = Read(Screens + file), loading = new byte[FrameLoop.BufferSize];
+        byte[] home = Read(Home), prompt = Read(file), loading = new byte[FrameLoop.BufferSize];
         string assets = Path.Combine(Root!, "assets");
         await using var ocr = new OcrQueue(assets);
         using var navigation = new TaskMenuNavigation(assets, ocr);
@@ -110,13 +165,14 @@ public sealed class NetworkRecoveryTests
 
     private sealed class LocalReplayAttribute : TheoryAttribute
     {
-        public LocalReplayAttribute()
+        public LocalReplayAttribute(bool timeout = false)
         {
             if (Root is not { } root || !File.Exists(Path.Combine(root, Home)) ||
-                !File.Exists(Path.Combine(root, Screens, "083649-523.png")) ||
-                !File.Exists(Path.Combine(root, Screens, "083947-355.png")) ||
+                (timeout ? !File.Exists(Path.Combine(root, TimeoutPrompt)) :
+                    !File.Exists(Path.Combine(root, Screens, "083649-523.png")) ||
+                    !File.Exists(Path.Combine(root, Screens, "083947-355.png"))) ||
                 !File.Exists(Path.Combine(root, "assets/ocr/ppocrv6-small/det.onnx")))
-                Skip = "需要 185 重连弹窗、主页截图和 OCR 模型。";
+                Skip = $"需要 {(timeout ? "152" : "185")} 重连弹窗、主页截图和 OCR 模型。";
         }
     }
 }

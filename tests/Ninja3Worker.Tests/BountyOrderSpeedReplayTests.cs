@@ -11,7 +11,7 @@ public sealed class BountyOrderSpeedReplayTests
     [
         new("080519-713", 155, 675), new("080524-388", 1025, 155), new("080526-719", 930, 400),
         new("080529-850", 978, 171), new("080613-551", 1146, 171),
-        new(Card, 382, 307, 3, SlideIn), new(Card, 401, 307, 3), new(Card, 401, 307, 3),
+        new(Card, 382, 307, 3, SlideIn), new(Full, 401, 307, 3), new(Full, 401, 307, 3),
         new("080622-938", 1110, 664), new("080626-854")
     ];
 
@@ -32,7 +32,7 @@ public sealed class BountyOrderSpeedReplayTests
         for (int i = 0; i < room; i++)
         {
             var step = Steps[i];
-            long until = Qpc.Now + Qpc.Milliseconds(step.File == Card ? 1500 : 12_000);
+            long until = Qpc.Now + Qpc.Milliseconds(step.File is Card or Full ? 1500 : 12_000);
             while (device.Index == i && touch.Fault is null && !bounty.Completion.IsCompleted && Qpc.Now < until)
                 await Feed(frames[i]);
             Assert.Null(touch.Fault);
@@ -80,7 +80,7 @@ public sealed class BountyOrderSpeedReplayTests
         long sequence = 0;
         Assert.Equal(JoinFeedback.Joined, Read(Success));
         Assert.Equal(JoinFeedback.Joined, Read(SuccessLater));
-        Assert.Equal(JoinFeedback.Unavailable, Read(Full));
+        Assert.Equal(JoinFeedback.RoomFull, Read(Full));
 
         JoinFeedback Read(string name)
         {
@@ -99,8 +99,7 @@ public sealed class BountyOrderSpeedReplayTests
         using var badge = new BountyBadgeMatcher(Assets);
         using var daily = new DailyBounty(Assets, ocr, 'S', badge, activeInvite: true, passiveInvite: false);
         using var board = SimulatedReverse();
-        var rank = await RankModel.Open(Path.Combine(InstalledAssets, "rank-s-board.onnx"),
-            useGpu: false, requireGpu: false, batchSize: 6);
+        var rank = new BountyBadgeMatcher(Assets);
         var vision = await HayabusaVisionSession.LoadAsync(InstalledAssets, offlineCpu: true);
         using var reverse = new ReverseBounty(Assets, rank, vision, 30, () => { }, ocr);
 
@@ -137,6 +136,36 @@ public sealed class BountyOrderSpeedReplayTests
         probe.Check(other, new(771, 307), scans: 1);
     }
 
+    [LocalReplay(true, Card, Full, Success)]
+    public async Task ReverseKeepsPressingOnFullRefreshesOnDisbandAndStopsOnSuccess()
+    {
+        await using var ocr = new OcrQueue(simulatedDelayMs: 1);
+        var rank = new BountyBadgeMatcher(Assets);
+        var vision = await HayabusaVisionSession.LoadAsync(InstalledAssets, offlineCpu: true);
+        using var reverse = new ReverseBounty(Assets, rank, vision, 30, () => { }, ocr);
+        using var card = SimulatedReverse();
+        using var full = SimulatedReverse(Full);
+        using var disbanded = SimulatedReverse();
+        Patch(disbanded, "join-disbanded", 488, 241);
+        using var success = SimulatedReverse(Success);
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        long sequence = 0;
+        foreach (var image in new[] { card, card, full, full, disbanded, card, success, card })
+        {
+            var pixels = SimulationReplay.ToCapture(image);
+            Assert.True(touch.TryStamp(++sequence, out var stamp));
+            reverse.Recognize(stamp, pixels);
+            reverse.Decide(stamp, touch);
+            await Task.Delay(55);
+            Assert.Null(touch.Fault);
+        }
+
+        ScreenPoint join = new(401, 307);
+        Assert.Equal([join, join, join, new(1146, 171), join], device.Presses.ToArray());
+    }
+
     [LocalReplay(Card)]
     public void SimulatedReverseSwitchesBetweenFirstAndSixthCardOnConsecutiveFrames()
     {
@@ -152,6 +181,35 @@ public sealed class BountyOrderSpeedReplayTests
         Assert.Equal(new ScreenPoint(401, 307), probe.Read(first)?.JoinS);
         probe.Check(sixth, new(1141, 483), scans: 1);
         probe.Check(first, new(401, 307), scans: 0);
+    }
+
+    [LocalReplay(Card)]
+    public void SlotSearchMatchesFullResolutionAtEdgesAndAcrossChangingFrames()
+    {
+        using var matcher = new BountyBadgeMatcher(Assets);
+        using var reference = Cv2.ImRead(Path.Combine(Assets, "rank-s.png"), ImreadModes.Grayscale);
+        using var badge = reference.SubMat(new Rect(0, 0, 74, 45));
+        using var image = new Mat(720, 1280, MatType.CV_8UC1);
+        ScreenPoint[] slots = [new(90, 185), new(460, 185), new(830, 185), new(90, 361), new(460, 361), new(830, 361)];
+        var random = new Random(20261225);
+        for (int i = 0; i < 25; i++)
+        {
+            image.SetTo(Scalar.All(random.Next(256)));
+            for (int j = 0; j < slots.Length; j++)
+            {
+                if ((i + j) % 5 == 0) continue;
+                int x = i < 4 ? i % 2 * 36 : random.Next(37);
+                int y = i < 4 ? i / 2 * 30 : random.Next(31);
+                using var area = image.SubMat(new Rect(slots[j].X + x, slots[j].Y + y, badge.Cols, badge.Rows));
+                badge.ConvertTo(area, MatType.CV_8UC1, 1, i < 4 ? 0 : random.Next(-40, 41));
+            }
+            var expected = matcher.Errors(image, slots);
+            for (int slot = 0; slot < slots.Length; slot++)
+            {
+                Assert.Equal(expected[slot] < .012f, matcher.IsS(image, slots[slot], slot));
+                Assert.Equal(expected[slot] < .012f, matcher.IsS(image, slots[slot], slot));
+            }
+        }
     }
 
     [LocalReplay(Card)]
@@ -249,18 +307,60 @@ public sealed class BountyOrderSpeedReplayTests
     }
 
     [LocalReplay(Card, Full, Success)]
-    public void SimulatedReverseFeedbackPreemptsEvenTheAlignedSCard()
+    public void SimulatedReverseOnlyKeepsTheSButtonForAFullRoom()
     {
         using var probe = new ReverseProbe();
         using var full = SimulatedReverse(Full);
         using var joined = SimulatedReverse(Success);
-        probe.Check(full, null, scans: 0, feedback: JoinFeedback.Unavailable);
+        probe.Check(full, new(401, 307), scans: 0, feedback: JoinFeedback.RoomFull);
+        Cv2.Rectangle(full, new Rect(335, 255, 120, 100), Scalar.White, -1);
+        probe.Check(full, null, scans: 1, feedback: JoinFeedback.RoomFull);
         probe.Check(joined, null, scans: 0, feedback: JoinFeedback.Joined);
         foreach (string notice in new[] { "join-closed", "join-disbanded", "bounty-daily/order-join-started" })
         {
             using var image = SimulatedReverse();
             Patch(image, notice, 465, 239);
             probe.Check(image, null, scans: 0, feedback: JoinFeedback.Unavailable);
+        }
+    }
+
+    [LocalReplay(Card, Full)]
+    public void BothBoardsRecognizeTheAnimatedFullNoticeAndStopForOtherText()
+    {
+        using var probe = new ReverseProbe();
+        using var reader = new GameScreenReader(Assets, navigation: true, bountyBoard: true, dailyBounty: true);
+        using var rank = new BountyBadgeMatcher(Assets);
+        using var full = Cv2.ImRead(Path.Combine(Root!, Folder, Full + ".png"));
+        using var notice = full.SubMat(new Rect(281, 234, 718, 51));
+        long sequence = 0;
+        foreach (double scale in new[] { .84, .90, .96, 1, 1.04, 1.12, 1.25 })
+        {
+            using var scaled = new Mat();
+            Cv2.Resize(notice, scaled, default, scale, scale);
+            Check(scaled, JoinFeedback.RoomFull);
+        }
+
+        using var unknown = notice.Clone();
+        Cv2.Flip(unknown, unknown, FlipMode.Y);
+        Check(unknown, JoinFeedback.Unavailable);
+
+        void Check(Mat banner, JoinFeedback expected)
+        {
+            using var daily = Cv2.ImRead(Path.Combine(Root!, Folder, Card + ".png"));
+            using var reverse = SimulatedReverse();
+            var area = new Rect(640 - banner.Width / 2, 259 - banner.Height / 2, banner.Width, banner.Height);
+            using var dailyBanner = daily.SubMat(area);
+            using var reverseBanner = reverse.SubMat(area);
+            banner.CopyTo(dailyBanner);
+            banner.CopyTo(reverseBanner);
+            var order = reader.ReadLiveBountyBoard(new(++sequence, 1, Qpc.Now), SimulationReplay.ToCapture(daily),
+                rank, reverse: false, checkRefreshOnCard: false);
+            foreach (var board in new[] { order, probe.Read(reverse) })
+            {
+                Assert.True(board.HasValue);
+                Assert.Equal(expected, board.Value.Feedback);
+                Assert.Equal(expected == JoinFeedback.RoomFull ? new ScreenPoint(401, 307) : null, board.Value.JoinS);
+            }
         }
     }
 
@@ -286,8 +386,7 @@ public sealed class BountyOrderSpeedReplayTests
         template.CopyTo(area);
     }
 
-    // A non-local IBountyRankMatcher follows the same dispatch as reverse WinML.
-    // Use the independent six-window OpenCV search as the offline reference.
+    // Count entries into the slot search, not the number of cards before the first hit.
     private sealed class ReverseProbe : IBountyRankMatcher, IDisposable
     {
         private readonly GameScreenReader reader = new(Assets, navigation: true, bountyBoard: true,
@@ -297,11 +396,12 @@ public sealed class BountyOrderSpeedReplayTests
         private int scans;
         private long sequence;
 
-        public ReadOnlySpan<float> Errors(FrameStamp frame, Mat gray, ReadOnlySpan<ScreenPoint> badges)
+        public bool AlignedSFromCapture(Mat bottomUp, ScreenPoint point) => reference.AlignedSFromCapture(bottomUp, point);
+
+        public bool IsS(Mat gray, ScreenPoint point, int slot)
         {
-            Assert.Equal(6, badges.Length);
-            scans++;
-            return reference.Errors(frame, gray, badges);
+            if (slot == 0) scans++;
+            return reference.IsS(gray, point, slot);
         }
 
         public BountyBoard? Read(Mat image, bool checkRefresh = false) =>
@@ -326,7 +426,7 @@ public sealed class BountyOrderSpeedReplayTests
             Assert.Equal(expected, full.Value.JoinS);
             Assert.Equal(Refresh, full.Value.Refresh);
             Assert.Equal(feedback, full.Value.Feedback);
-            Assert.Equal(onlyS && feedback == JoinFeedback.None ? 1 : 0, this.scans - before);
+            Assert.Equal(onlyS && feedback is JoinFeedback.None or JoinFeedback.RoomFull ? 1 : 0, this.scans - before);
         }
 
         public void Dispose()
@@ -368,10 +468,10 @@ public sealed class BountyOrderSpeedReplayTests
 
     private sealed class LocalReplayAttribute : FactAttribute
     {
-        public LocalReplayAttribute(bool withReverseModel, params string[] names) : this(names)
+        public LocalReplayAttribute(bool withCombatModel, params string[] names) : this(names)
         {
-            if (withReverseModel && Root is not null && !File.Exists(Path.Combine(InstalledAssets, "rank-s-board.onnx")))
-                Skip = "需要本地发布包的逆袭 S 模型。";
+            if (withCombatModel && Root is not null && !File.Exists(Path.Combine(InstalledAssets, "hayabusa-player.onnx")))
+                Skip = "需要本地发布包的逆袭战斗模型。";
         }
 
         public LocalReplayAttribute(params string[] names)

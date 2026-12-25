@@ -48,7 +48,11 @@ internal enum GameScene
     Anniversary,
     TenDaySignIn,
     TenDayRewardDetails,
+    FestivalGift,
     House,
+    HouseRiceShortage,
+    HousePicker,
+    HouseTrainingFee,
     Friends,
     RiceInbox,
     RankTasks,
@@ -164,16 +168,21 @@ internal sealed class GameScreenReader : IDisposable
 {
     private const string RegionalRoomFailed = "regional-boss/join-room-failed";
     private const string RegionalRoomFull = "regional-room-full";
+    private static readonly (string Name, double Scale)[] BountyFullNotices =
+    [
+        ("bounty-room-full", 1), ("bounty-full-94", .94), ("bounty-full-106", 1.06),
+        ("bounty-full-89", .89), ("bounty-full-112", 1.12), ("bounty-full-84", .84),
+        ("bounty-full-118", 1.18), ("bounty-full-124", 1.24)
+    ];
     // Bounds of all the join-feedback template search areas below, including the started tail.
     private static readonly Rect RegionalFeedbackArea = new(420, 220, 445, 116);
     private readonly Dictionary<string, ScreenTemplate> templates = new(StringComparer.Ordinal);
     private Action? loadWarmSnowGear;
     private readonly ScreenMatcher matcher = new();
-    private readonly BountyBadgeMatcher? reverseBadge;
     internal ScreenMatcher PreparedMatcher => matcher;
     private readonly Mat matches = new();
     private Mat gray => matcher.Gray;
-    private readonly WeekendActivityModels? weekendModels;
+    private readonly WeekendModel? brawlHud;
     private FrameStamp? weekendFrame;
     private readonly Mat? regionalFeedbackPrevious, regionalFeedbackUpright, regionalFeedbackGray;
     private bool regionalFeedbackBottomUp, regionalFeedbackIncludesBounty;
@@ -204,9 +213,9 @@ internal sealed class GameScreenReader : IDisposable
         HayabusaObjectModel? attacks = null, bool intelligence = false, bool bossOnly = false, bool systemControlsOnly = false,
         bool mailbox = false, bool regionalChat = false, bool familyBossRoom = false, bool abyssResult = false,
         bool workshop = false, bool weekendOni = false, bool teamInviteButtons = false, bool rewardSplash = false,
-        bool weekendBrawl = false, WeekendActivityModels? weekendModels = null, bool warmSnow = false)
+        bool weekendBrawl = false, WeekendModel? brawlHud = null, bool warmSnow = false)
     {
-        this.weekendModels = weekendModels;
+        this.brawlHud = brawlHud;
         this.navigation = navigation;
         this.bossOnly = bossOnly;
         this.player = player;
@@ -220,6 +229,18 @@ internal sealed class GameScreenReader : IDisposable
         this.petPatrol = petPatrol;
         try
         {
+            // Navigation and shop incident replays can predate these system controls.
+            if (systemControlsOnly || (navigation || shops) &&
+                File.Exists(Path.Combine(assets, "daily-cleanup/festival-close.png")))
+            {
+                Add("daily-cleanup/festival-close", new(1090, 70, 150, 112), .94, 22, foreground: true);
+                foreach (var (suffix, scale) in FestivalSizes)
+                {
+                    Rect row = new(400, 242, 590, 256);
+                    Add("daily-cleanup/festival-free", row, .94, 14, alias: "festival-free" + suffix, scale: scale);
+                    Add("daily-cleanup/festival-sold", row, .93, 24, alias: "festival-sold" + suffix, scale: scale);
+                }
+            }
             if (navigation || systemControlsOnly)
             {
                 Add("startup-login", new(500, 470, 300, 90), .93, 25);
@@ -571,8 +592,22 @@ internal sealed class GameScreenReader : IDisposable
                     alias: "house-catalog", crop: new(0, 22, 73, 21), foreground: true);
                 Add("daily-cleanup/house", new(1170, 76, 98, 40), .94, 22,
                     alias: "house-shop", crop: new(100, 22, 70, 21), foreground: true);
+                if (house || navigation && File.Exists(Path.Combine(assets, "daily-cleanup/house-rice-shortage.png")))
+                {
+                    Add("daily-cleanup/house-rice-shortage", new(465, 346, 350, 50), .97, 9);
+                    Add("daily-cleanup/house-cancel", new(422, 503, 95, 53), .96, 15);
+                    Add("daily-cleanup/house-confirm", new(762, 502, 94, 54), .96, 15);
+                    Add("daily-cleanup/house-picker", new(70, 515, 132, 48), .95, 18);
+                    Add("daily-cleanup/house-start", new(1010, 636, 186, 62), .95, 18);
+                    Add("daily-cleanup/house-fee", new(489, 346, 305, 49), .97, 9);
+                    Add("daily-cleanup/house-fee", new(599, 354, 18, 33), .96, 10,
+                        alias: "house-five", crop: new(106, 5, 14, 27));
+                }
                 if (house)
+                {
                     Add("daily-cleanup/house-complete", new(270, 590, 150, 125), .94, 15, foreground: true);
+                    Add("daily-cleanup/house-idle", new(271, 673, 98, 38), .95, 20, foreground: true);
+                }
             }
             if (navigation || dailyBounty)
                 Add("hayabusa-defeat", new(508, 36, 256, 136), .95, 28);
@@ -664,7 +699,6 @@ internal sealed class GameScreenReader : IDisposable
             }
             if (bountyBoard)
             {
-                if (reverseBounty) reverseBadge = new(assets);
                 Add("bounty-daily/order-title", new(90, 0, 350, 110), .92, 28);
                 // The channel's floating icon can cover the top half of this title.
                 Add("bounty-daily/order-title", new(95, 42, 291, 50), .92, 28,
@@ -679,8 +713,11 @@ internal sealed class GameScreenReader : IDisposable
                 Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28);
                 Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28, alias: "order-join-success-early", scale: .84);
                 Add("bounty-daily/order-join-success", new(540, 220, 200, 95), .90, 28, alias: "order-join-success-large", scale: 1.25);
-                Add("warm-snow/multi-join-full", new(640, 220, 220, 75), .90, 40,
-                    alias: "bounty-room-full", crop: new(54, 0, 106, 28));
+                // In “加入失败，队伍人数已满” the same four characters appear
+                // to the right of center, unlike the regional room notice.
+                foreach (var (name, scale) in BountyFullNotices)
+                    Add("warm-snow/multi-join-full", new(640, 220, 220, 75), .82,
+                        alias: name, crop: new(54, 0, 106, 28), scale: scale);
                 using var notice = Cv2.ImRead(Path.Combine(assets, "bounty-daily/order-join-started.png"), ImreadModes.Grayscale);
                 double[] scales = [1, .992, .986, .98, .974, .968];
                 Rect words = new(4, 4, notice.Width - 8, 27);
@@ -798,10 +835,22 @@ internal sealed class GameScreenReader : IDisposable
 
         void AddWinterSignInTemplates()
         {
-            Add("daily-cleanup/winter-signin-title", new(135, 35, 600, 133), .92, 30);
-            Add("daily-cleanup/winter-signin-entry", new(205, 605, 120, 94), .92, 30);
-            Add("daily-cleanup/winter-signin-check", new(0, 0, 1, 1), .93, 26);
-            Add("daily-cleanup/winter-signin-gift", new(505, 412, 267, 62), .91, 30);
+            Add("daily-cleanup/winter-signin-title", new(120, 27, 655, 155), .92, 30);
+            // The exchange shop moves the scroll one place right. Exclude the
+            // changing banner art around the scroll and the 十日签到 caption.
+            Add("daily-cleanup/winter-signin-entry", new(115, 654, 233, 39), .94, 22,
+                crop: new(5, 46, 66, 17));
+            Add("daily-cleanup/winter-signin-entry", new(115, 607, 233, 60), .94, 22,
+                alias: "limited-entry-scroll", crop: new(12, 4, 47, 37));
+            Add("daily-cleanup/winter-signin-check", new(0, 0, 1, 1), .93, 40);
+            Add("daily-cleanup/winter-signin-check", new(0, 0, 1, 1), .94, 40,
+                alias: "limited-check-top", crop: new(0, 0, 45, 19));
+            // Keep the two fixed ends of the ticket label, excluding the changing banner name.
+            Add("daily-cleanup/winter-signin-gift", new(470, 412, 125, 60), .93, 25,
+                alias: "limited-gift-left", crop: new(0, 0, 55, 26));
+            Add("daily-cleanup/winter-signin-gift", new(676, 412, 128, 60), .93, 25,
+                alias: "limited-gift-right", crop: new(153, 0, 47, 26));
+            Add("daily-cleanup/reward-banner", new(507, 58, 266, 107), .93, 28, alias: "limited-reward-banner");
             Add("daily-cleanup/winter-signin-reward-confirm", new(575, 614, 131, 62), .92, 29);
         }
 
@@ -912,15 +961,16 @@ internal sealed class GameScreenReader : IDisposable
             // A strong badge match can avoid conversion of unrelated pixels and the
             // reverse board's six-card scan. Verify the same title, filters, toast area
             // and join strip on this frame. Any ambiguity uses the normal search.
-            if (!checkRefreshOnCard && (rank as BountyBadgeMatcher ?? reverseBadge)?.AlignedSFromCapture(capture, first) == true)
+            if (!checkRefreshOnCard && rank.AlignedSFromCapture(capture, first))
             {
-                PrepareTop(808, 348);
-                if (!MayHaveBoardNotice(gray) && (RecheckBoardTitle(reverse) || HasBoardTitle(reverse)))
+                PrepareTop(RegionalFeedbackArea.Right, 348);
+                var feedback = ReadBoardFeedback();
+                if (feedback is JoinFeedback.None or JoinFeedback.RoomFull && (RecheckBoardTitle(reverse) || HasBoardTitle(reverse)))
                 {
                     var board = ReadBoardFilters(frame, capture, rgba: true, bottomUp: true);
                     if (board.ShowsOnlyS(reverse) &&
                         Match(reverse ? "join" : "bounty-daily/join-daily", JoinStrip(first, reverse), skipPreview: true) is { } join)
-                        return board with { JoinS = join };
+                        return board with { JoinS = join, Feedback = feedback };
                 }
             }
             // The lower row of cards ends at y=550. Color checks above use the full capture.
@@ -940,25 +990,14 @@ internal sealed class GameScreenReader : IDisposable
         bool reverse, bool rgba, bool bottomUp = false, bool checkRefreshOnCard = true)
     {
         if (!HasBoardTitle(reverse)) return null;
-        var board = ReadBoardFilters(frame, colors, rgba, bottomUp);
-        JoinFeedback feedback = JoinFeedback.None;
-        if (MayHaveBoardNotice(gray))
-        {
-            feedback = ReadJoinFeedback(gray, default);
-            if (feedback == JoinFeedback.None && (Match("bounty-room-full") is not null || HasRegionalNotice(gray, default)))
-                feedback = JoinFeedback.Unavailable;
-        }
-        board = board with { Feedback = feedback };
-        if (feedback != JoinFeedback.None || !board.ShowsOnlyS(reverse))
+        var board = ReadBoardFilters(frame, colors, rgba, bottomUp) with { Feedback = ReadBoardFeedback() };
+        if (board.Feedback is not (JoinFeedback.None or JoinFeedback.RoomFull) || !board.ShowsOnlyS(reverse))
             return board with { Refresh = Match("refresh") };
         var badges = BoardBadges;
-        var local = rank as BountyBadgeMatcher;
-        ReadOnlySpan<float> errors = local is null ? rank.Errors(frame, gray, badges) : default;
         for (int i = 0; i < badges.Length; i++)
         {
             var badge = badges[i];
-            float error = local is null ? errors[i] : local.ErrorAt(gray, badge, i);
-            if (!(error < .012f)) continue;
+            if (!rank.IsS(gray, badge, i)) continue;
             Rect card = new(badge.X + 5, badge.Y + 13, 360, 176);
             // Search the sliding button's strip first. Older card variants
             // and clipped lower rows still use the full verified card.
@@ -1006,6 +1045,16 @@ internal sealed class GameScreenReader : IDisposable
                 return GradeFilter.Off;
             return GradeFilter.Unconfirmed;
         }
+    }
+
+    private JoinFeedback ReadBoardFeedback()
+    {
+        if (!MayHaveBoardNotice(gray)) return JoinFeedback.None;
+        var feedback = ReadJoinFeedback(gray, default);
+        if (feedback != JoinFeedback.None) return feedback;
+        foreach (var (name, _) in BountyFullNotices)
+            if (Match(name, skipPreview: true) is not null) return JoinFeedback.RoomFull;
+        return HasRegionalNotice(gray, default) ? JoinFeedback.Unavailable : JoinFeedback.None;
     }
 
     // All join notices have a dark background behind their centered text.
@@ -1109,6 +1158,11 @@ internal sealed class GameScreenReader : IDisposable
 
     private bool HasJoinFeedback(string name, Mat source, Point origin)
     {
+        // On a board the toast often persists for many frames. ScreenMatcher
+        // reuses hits and misses only after comparing the entire current crop.
+        // Regional chat supplies its own translated crop and cache.
+        if (ReferenceEquals(source, gray) && origin == default)
+            return Match(name, skipPreview: true) is not null;
         ScreenTemplate template = templates[name];
         Rect area = template.Search;
         area.X -= origin.X;
@@ -1415,10 +1469,34 @@ internal sealed class GameScreenReader : IDisposable
             return new(frame, GameScene.MonthlySignIn, SignInSidebar: true, Back: new(1238, 48));
         if (Match("daily-cleanup/monthly") is not null)
             return new(frame, GameScene.MonthlySignIn, Back: new(1200, 710));
+        if (templates.ContainsKey("daily-cleanup/house-rice-shortage") && ReadHouseOverlay(frame) is { } overlay)
+            return overlay;
         if (Match("house-catalog") is not null && Match("house-shop") is not null)
             return new(frame, GameScene.House, Back: new(65, 50),
+                Entry: house && Match("daily-cleanup/house-idle") is not null ? new(320, 650) : null,
                 ClaimTraining: house && Match("daily-cleanup/house-complete") is not null ? new(320, 650) : null);
         return null;
+    }
+
+    private GameScreen? ReadHouseOverlay(FrameStamp frame)
+    {
+        // A purchase prompt and the five-rice training prompt share the same buttons.
+        // Navigation may only cancel. The activity must also verify the selected portrait before paying.
+        if (gray.At<byte>(324, 424) < 25 && Match("daily-cleanup/house-cancel") is { } cancel &&
+            Match("daily-cleanup/house-confirm") is { } confirm && HouseBehindOverlay())
+        {
+            if (Match("daily-cleanup/house-rice-shortage") is not null)
+                return new(frame, GameScene.HouseRiceShortage, Back: cancel);
+            if (Match("daily-cleanup/house-fee") is not null && Match("house-five") is not null)
+                return new(frame, GameScene.HouseTrainingFee, Back: cancel, ConfirmResult: confirm);
+        }
+        if (Match("daily-cleanup/house-picker") is not null && Match("daily-cleanup/house-start") is { } start &&
+            HouseBehindOverlay())
+            return new(frame, GameScene.HousePicker, Back: new(1014, 397), Entry: start);
+        return null;
+
+        bool HouseBehindOverlay() => Match("house-catalog", dimmed: true) is not null &&
+            Match("house-shop", dimmed: true) is not null;
     }
 
     // Rank rewards only need the reward popup and the two rank pages on the
@@ -1494,7 +1572,7 @@ internal sealed class GameScreenReader : IDisposable
             return new(frame, GameScene.GoldVault, Back: new(40, 48), Entry: new(1215, 365));
         if (Match("daily-cleanup/summon") is not null)
             return new(frame, GameScene.Summon, Back: new(40, 48), Entry: Match("daily-cleanup/weapon-entry"),
-                LimitedSignIn: limited ? Match("daily-cleanup/winter-signin-entry") : null);
+                LimitedSignIn: limited ? FindLimitedEntry() : null);
         if (ReadFamilyCourtyard(frame, pixels, rgba) is { } courtyard)
             return courtyard;
         if (Match("intelligence/navigation-home") is not null &&
@@ -1618,17 +1696,75 @@ internal sealed class GameScreenReader : IDisposable
         return WarmSnowDailyPage.Read(this, upright);
     }
 
-    internal ScreenPoint? ReadWinterGift(Mat upright)
+    private ScreenPoint? FindLimitedEntry()
+    {
+        if (Match("daily-cleanup/winter-signin-entry") is not { } label ||
+            Match("limited-entry-scroll") is not { } scroll ||
+            Math.Abs(label.X - scroll.X - 3) > 3 || Math.Abs(label.Y - scroll.Y - 32) > 3)
+            return null;
+        return new(label.X, label.Y - 20);
+    }
+
+    private static readonly (string Suffix, double Scale)[] FestivalSizes =
+        [("", 1), ("-98", .98), ("-102", 1.02), ("-96", .96), ("-104", 1.04)];
+
+    // MuMu supplies bottom-up RGBA. Avoid flipping combat frames just to look for the white X.
+    internal static unsafe bool MayShowFestivalGift(Mat raw)
+    {
+        int white = 0;
+        for (int y = 70; y < 182; y += 6)
+        {
+            var row = (Vec4b*)raw.Ptr(FrameLoop.Height - y - 1);
+            for (int x = 1090; x < 1240; x += 6)
+                if (row[x].Item0 > 218 && row[x].Item1 > 218 && row[x].Item2 > 218 && ++white >= 12)
+                    return true;
+        }
+        return false;
+    }
+
+    internal GameScreen? ReadFestivalGift(FrameStamp frame, Mat upright)
+    {
+        if (!templates.ContainsKey("daily-cleanup/festival-close")) return null;
+        PrepareUprightGray(upright);
+        if (Match("daily-cleanup/festival-close") is not { } close) return null;
+        // The lower button has the same gold border and costs money. Require the whole
+        // 免费领取 label and both gold shoulders in the free row, independent of the artwork.
+        foreach (var (suffix, scale) in FestivalSizes)
+        {
+            int shoulder = (int)Math.Round(54 * scale);
+            if (Match("festival-free" + suffix) is { } free &&
+                Gold(upright.At<Vec4b>(free.Y, free.X - shoulder)) && Gold(upright.At<Vec4b>(free.Y, free.X + shoulder)))
+                return new(frame, GameScene.FestivalGift, Entry: free, Back: close);
+            if (Match("festival-sold" + suffix) is not null)
+                return new(frame, GameScene.FestivalGift, Back: close);
+        }
+        return null;
+
+        static bool Gold(Vec4b p) => p.Item0 >= 225 && p.Item1 >= 175 && p.Item2 <= 120;
+    }
+
+    internal ScreenPoint? ReadFestivalReward(Mat upright)
     {
         PrepareUprightGray(upright);
-        return Match("daily-cleanup/winter-signin-gift") is not null
+        return Match("limited-reward-banner") is not null
             ? Match("daily-cleanup/winter-signin-reward-confirm") : null;
     }
 
-    internal bool ReadWinterSignIn(Mat upright)
+    internal ScreenPoint? ReadWinterGift(Mat upright)
     {
         PrepareUprightGray(upright);
-        return TenDaySignInPage.Matches(this, upright, rgba: true);
+        return Match("limited-reward-banner") is not null &&
+            Match("limited-gift-left") is { } left && Match("limited-gift-right") is { } right &&
+            Math.Abs(left.Y - right.Y) <= 3 && Math.Abs(left.X + right.X - 1280) <= 12
+            ? Match("daily-cleanup/winter-signin-reward-confirm") : null;
+    }
+
+    internal bool ReadWinterSignIn(Mat upright, out ScreenPoint? claim)
+    {
+        claim = null;
+        PrepareUprightGray(upright);
+        return Match("daily-cleanup/winter-signin-title") is not null &&
+            TenDaySignInPage.ReadCards(this, upright, out claim);
     }
 
     public ScreenPoint? FindHomePetEntry(GameScreen screen) => screen.Is(GameScene.Home)
@@ -1667,9 +1803,35 @@ internal sealed class GameScreenReader : IDisposable
         return Match("daily-cleanup/food-9") is not null ? 9 : null;
     }
 
-    public ScreenPoint? ArenaPreviousCoins() => Match("daily-cleanup/arena-previous-coins-title") is not null &&
-        Match("daily-cleanup/arena-previous-coins-label") is not null
-        ? Match("daily-cleanup/confirm", new(525, 604, 231, 78)) : null;
+    // Previous season overlays may surface during an unrelated task or after a reconnect.
+    // The trophy page has no button. Require both rules, the title, cup, rank and continue text.
+    internal ScreenPoint? ArenaSettlement(Mat rgba)
+    {
+        double White(Rect area) => WeekendVision.Share(rgba, area, static p => WeekendVision.Minimum(p) > 198, step: 2);
+        double Gold(Rect area) => WeekendVision.Share(rgba, area, static p =>
+            p.Item0 > 170 && p.Item1 > 116 && p.Item0 - p.Item2 > 92, step: 2);
+
+        if (White(new(300, 196, 700, 5)) > .84 && White(new(300, 472, 700, 4)) > .85 &&
+            Gold(new(600, 223, 130, 37)) is > .17 and < .33 && Gold(new(564, 304, 115, 62)) > .13 &&
+            White(new(540, 409, 250, 41)) is > .06 and < .25 &&
+            White(new(536, 609, 234, 40)) is > .15 and < .28)
+            return new(654, 626);
+
+        // 成功晋级 has a moving emblem between the heading and the promotion threshold.
+        if (White(new(300, 144, 700, 4)) > .85 && White(new(300, 541, 700, 4)) > .85 &&
+            White(new(571, 177, 140, 43)) is > .14 and < .31 &&
+            White(new(482, 491, 320, 35)) is > .10 and < .25 &&
+            WeekendVision.Share(rgba, new(300, 548, 700, 38), static p =>
+                p.Item2 > 148 && p.Item2 - p.Item0 > 50, step: 2) > .86 &&
+            Gold(new(542, 587, 194, 58)) > .62 &&
+            WeekendVision.Share(rgba, new(605, 603, 68, 34), static p =>
+                p.Item0 < 130 && p.Item1 < 88 && p.Item2 < 68, step: 2) is > .31 and < .49)
+            return new(640, 619);
+
+        return Match("daily-cleanup/arena-previous-coins-title") is not null &&
+            Match("daily-cleanup/arena-previous-coins-label") is not null
+            ? Match("daily-cleanup/confirm", new(525, 604, 231, 78)) : null;
+    }
 
     public ScreenPoint? DeclineTeamInvitation() =>
         Match("invite-accept") is not null && Match("invite-decline") is { } normal ? normal :
@@ -2002,7 +2164,7 @@ internal sealed class GameScreenReader : IDisposable
     {
         ScreenTemplate template = templates[name];
         Rect area = searchArea ?? template.Search;
-        if (weekendModels?.For(name, area) is { } model && weekendFrame is { } frame)
+        if (brawlHud is { } model && weekendFrame is { } frame && model.Covers(name, area))
         {
             double minimum = threshold ?? template.Threshold;
             // Every model candidate is verified against this same grayscale area.
@@ -2047,7 +2209,6 @@ internal sealed class GameScreenReader : IDisposable
         foreach (var template in templates.Values)
             template.Dispose();
         matcher.Dispose();
-        reverseBadge?.Dispose();
         regionalFeedbackPrevious?.Dispose();
         regionalFeedbackUpright?.Dispose();
         regionalFeedbackGray?.Dispose();

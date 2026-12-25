@@ -31,6 +31,7 @@ public sealed class SeasonUpdateTests
             var monthly = Assert.Single(temp.GetFiles("*.json"));
             string old = Path.ChangeExtension(monthly.FullName, "limited.json");
             File.WriteAllText(old, """{"version":1,"day":"2026-12-10","monthlySignIns":1}""");
+            File.Copy(old, Path.ChangeExtension(monthly.FullName, "limited-20261210-bloodshadow.json"));
             Assert.False(tracker.ReadLimitedSignIn(day));
             tracker.ConfirmLimitedSignIn(day);
             Assert.True(tracker.ReadLimitedSignIn(day));
@@ -346,8 +347,10 @@ public sealed class SeasonUpdateTests
         using var bgr = Cv2.ImRead(Path.Combine(Root!, ShiftedSignInFrame));
         using var reader = new GameScreenReader(assets, limited: true);
         var stamp = new FrameStamp(1, 1, Qpc.Now);
-        Assert.Equal(GameScene.Summon, reader.ReadBgr(stamp, bgr).Scene);
-        Assert.Null(reader.Match("daily-cleanup/winter-signin-entry")); // Old fixed slot misses.
+        var summon = reader.ReadBgr(stamp, bgr);
+        Assert.Equal(GameScene.Summon, summon.Scene);
+        Assert.Null(reader.Match("daily-cleanup/winter-signin-entry", new Rect(205, 605, 120, 94)));
+        Assert.InRange(summon.LimitedSignIn!.Value.X, 150, 190);
         byte[] visible = SimulationReplay.ToCapture(bgr);
         using var covered = bgr.Clone();
         Cv2.Rectangle(covered, new Rect(120, 605, 120, 94), Scalar.Black, -1);

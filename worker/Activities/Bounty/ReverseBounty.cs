@@ -2,10 +2,10 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisionSession vision,
+internal sealed class ReverseBounty(string assets, BountyBadgeMatcher rank, HayabusaVisionSession vision,
     int joinInterval, Action onSettlement, OcrQueue ocr) : IReverseBounty
 {
-    public static IReverseBounty Create(string assets, RankModel rank, HayabusaVisionSession vision,
+    public static IReverseBounty Create(string assets, BountyBadgeMatcher rank, HayabusaVisionSession vision,
         int joinInterval, Action onSettlement, OcrQueue ocr) =>
         new ReverseBounty(assets, rank, vision, joinInterval, onSettlement, ocr);
 
@@ -171,7 +171,7 @@ internal sealed class ReverseBounty(string assets, RankModel rank, HayabusaVisio
             var action = boardJoin.Update(screen, touch, now, teams.JoinS, teams.Refresh, teams.Feedback);
             if (action == BoardAction.Join)
             {
-                if (!joined) joinedAt = now;
+                joinedAt = now;
                 joined = true;
             }
             else if (!boardJoin.Joining) joined = false;

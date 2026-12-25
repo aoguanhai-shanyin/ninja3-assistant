@@ -32,7 +32,9 @@ $out = ".\build\debug-activities\$id"
 | 缺少游戏截图，先查调度或计数 | `& $py -m tools.testing.worker_replay --worker $worker --mode verify-regional-boss-progress` | 使用临时进度目录和子进程，检查重复结算、并发计数和次日重置。 |
 | 验证选中的 Boss 策略 DLL | 运行下一段版本校验 | 暂停、过期帧及触控回执断言直接运行候选 DLL 的时间线实现。 |
 
-普通 S 和逆袭 S 用 [TeamBoardJoin](../worker/Navigation/TeamBoardJoin.cs) 处理刷新后的新帧、首按、跟按与停止。刷新和入队准备时暂用 60 Hz 请求帧，保留用户的常规帧率。首卡在固定位置严格匹配成功即可读同卡加入键，位置偏移或不确定时普通悬赏回退到局部模板，逆袭回退到 WinML 六卡识别。校验弹窗、房间等级和准备状态。测量从画面可见到 SDK 按下时要计入等帧时间，不能只报识别耗时。用 `TeamBoardJoinTests` 和 `BountyOrderSpeedReplayTests` 检查跨代、滑动错位、不同等级和拒绝提示。
+普通 S 和逆袭 S 用 [TeamBoardJoin](../worker/Navigation/TeamBoardJoin.cs) 处理刷新后的新帧、首按、跟按与停止。无提示或提示“队伍人数已满”时，只要新帧仍能确认原卡位的 S 标和加号，就按设置的间隔继续点。其他提示立即停止连点，加入成功后等待进房。原卡位连续 5 秒无法确认时才允许因丢失目标刷新。
+
+刷新和入队准备时暂用 60 Hz 请求帧，保留用户的常规帧率。两种列表共用 [BountyBadgeMatcher](../worker/Activities/Bounty/BountyBadgeMatcher.cs)。首卡在固定位置严格匹配成功即可读同卡加入键，位置偏移或不确定时用 OpenCV 依次搜索六个卡位。校验弹窗、房间等级和准备状态。测量从画面可见到 SDK 按下时要计入等帧时间，不能只报识别耗时。用 `TeamBoardJoinTests` 和 `BountyOrderSpeedReplayTests` 检查跨代、滑动错位、不同等级、满员动画和其他提示。逆袭列表用普通悬赏实拍帧与逆袭控件合成。
 
 要复现已有共享素材的 S 级悬赏录制，选 `--tasks bounty_s_115602`。素材、入口点击和连点停止条件见[三帧回放说明](../tests/README.md#s-级悬赏的三帧回放)。
 
@@ -62,15 +64,18 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 | 活动 ID | 主源码 | 定向离线入口 | 实测选择 |
 | --- | --- | --- | --- |
 | `monthly` | [MonthlySignIn.cs](../worker/Activities/Daily/MonthlySignIn.cs) | 日常，另有场景 `monthly-eleven` | 日常 `monthly` |
-| `limited` | [LimitedSignIn.cs](../worker/Activities/Daily/LimitedSignIn.cs) | 日常；新活动使用独立进度，优先处理登录后弹窗 | 日常 `limited` |
+| `limited` | [LimitedSignIn.cs](../worker/Activities/Daily/LimitedSignIn.cs)、[TenDaySignInPage.cs](../worker/Activities/Daily/TenDaySignInPage.cs) | `verify-limited` 检查领取、奖励、已签到三帧。[LimitedRotationTests](../tests/Ninja3Worker.Tests/LimitedRotationTests.cs) 覆盖登录弹窗、同屏 UP 逐池切换、武器池与关闭选项。登录单次领奖不写入整轮进度 | 日常 `limited` |
+| 节日礼包弹窗 | [PresetConfirmation.cs](../worker/Navigation/PresetConfirmation.cs)、[GameScreen.cs](../worker/Navigation/GameScreen.cs) | [FestivalGiftTests](../tests/Ninja3Worker.Tests/FestivalGiftTests.cs) 覆盖免费、售罄、付费替换、触控失效与恢复。异常回放核对 `FestivalGift` 及具体目标 | 登录和日常共用，核对右上角关闭与上方档位。已有售罄章时只关闭 |
 | `blessing`、`weapon`、`curse` | [FreeDailyAttempt.cs](../worker/Activities/Daily/FreeDailyAttempt.cs) | 日常，传对应 ID，咒印入口另有场景 `curse-entry` | 日常，传对应 ID |
 | `bounty_shop`、`daily_shop` | [CoinShop.cs](../worker/Activities/Daily/CoinShop.cs) | 日常，传对应 ID，场景 `shop-buttons` | 日常，传对应 ID |
-| `house` | [HouseTraining.cs](../worker/Activities/Daily/HouseTraining.cs) | 日常，另有场景 `house-interrupt` | 日常 `house` |
+| `house` | [HouseTraining.cs](../worker/Activities/Daily/HouseTraining.cs)、[HousePortrait.cs](../worker/Navigation/HousePortrait.cs) | [HouseRecoveryTests](../tests/Ninja3Worker.Tests/HouseRecoveryTests.cs)（本地 `tests/fixtures/runtime/house-food-20261224/`），另有场景 `house-interrupt` | 日常 `house`，购买饭团只取消，重试时核对原头像、5 饭团费用和新倒计时 |
 | `friend_rice` | [FriendRice.cs](../worker/Activities/Daily/FriendRice.cs) | 日常 | 日常 `friend_rice` |
 | `village` | [VillageSweep.cs](../worker/Activities/Daily/VillageSweep.cs) | 日常，另有场景 `village-reward-tooltip` | 日常 `village` |
 | `rank` | [RankRewards.cs](../worker/Activities/Daily/RankRewards.cs) | 日常；`RankRewardsTests` 验证领取区和预览，`NavigationHandoffTests` 验证失败后回主页 | 日常 `rank`。超时不写完成，调度器需在新帧确认主页后再开下项 |
 | `pet_feed` | [PetPatrol.cs](../worker/Activities/Daily/PetPatrol.cs) | 日常，主页入口用 `verify-pet --home <空闲主页图> --after <巡逻倒计时主页图>` | 日常 `pet_feed`，可指定 `--pet-feed-reward` |
 | `arena_reward` | [ArenaRewards.cs](../worker/Activities/Daily/ArenaRewards.cs) | 日常 | 日常 `arena_reward` |
+| `budo` | [BudoActivity.cs](../worker/Activities/Budo/BudoActivity.cs)、[页面](../worker/Activities/Budo/BudoPage.cs)、[赛程](../worker/Scheduling/BudoSchedule.cs) | [BudoTests](../tests/Ninja3Worker.Tests/BudoTests.cs)、[入口及合成页回放](../tests/Ninja3Worker.Tests/ArenaSettlementTests.cs) | 日常 `budo`，默认关闭，[待开赛验证](#武道大会) |
+| `arena_gale` | [ArenaGale.cs](../worker/Activities/Daily/ArenaGale.cs) | [ArenaGaleTests](../tests/Ninja3Worker.Tests/ArenaGaleTests.cs)（本地疾风实拍） | 日常 `arena_gale`，每实例每天最多开局一次，消耗 1 个饭团 |
 | `landlady_quiz` | [LandladyQuiz.cs](../worker/Activities/Daily/LandladyQuiz.cs) | `quiz-six` 验证答案反馈，`quiz-152-gift` 验证送分题的两个相同错误选项以及普通题重复保护 | 日常 `landlady_quiz` |
 | `bounty`、`bounty_s` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) | 日常，分别传 ID。场景 `bounty-quick-join` 核对普通悬赏快捷加入、结算后重试、等级不符和次数用完，可传 `--plugin <bounty.dll>`。另有 `bounty-defeat`、`bounty-s-refresh` | 日常，传对应 ID，普通悬赏按配置传 `--bounty-grade` |
 | `bounty_order` | [DailyBounty.cs](../worker/Activities/Bounty/DailyBounty.cs) / [BountyOwnedOrderPage.cs](../worker/Activities/Bounty/BountyOwnedOrderPage.cs) | `verify-owned-bounty --board <公开列表帧> --owned-list <我的召令列表帧>` 检查选卡。`BountyRecruitmentTests` 检查人数和回执，`BountyOwnedInviteReplayTests` 回放邀请至组队频道的实拍 | `--daily-tasks bounty_order`，只清自己持有的 S 级召令。开启主动邀请且未指定小号时，先扫描好友，再扫描族员。返回房间仍缺人时在组队频道招募一次。至少两名队友准备且允许出发后才开战 |
@@ -122,10 +127,10 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 
 观察掉血或坠落时，先连续采帧，再把关键帧前后合成一张图。例如 `python -m tools.replay.frame_sheet <截图目录> --focus <首次掉血或坠落截图文件名> --before 6 --after 2 --step 0.8 --output <证据目录>/before-death.png`。工具使用本次截图的文件时间标相对秒数，保留关键点附近的原始帧密度。
 
-周末模板识别共用 ONNX 运行时。多人和同屏竞速沿用同一模型，忍界乱斗按战斗控制和大厅/结算分组，讨伐鬼族使用活动入口/大厅分组。ONNX 找候选位置，原有前景和亮度复核只检查候选附近，绳索和地形规则不变。`weekend-oni-onnx` 在实际帧上检查 ONNX 入口和大厅识别。候选包的乱斗回放默认使用包内 ONNX 分组。
+多人和同屏竞速共用竞速模型。忍界乱斗只在战斗控件上用 WinML 找候选位置，再用 OpenCV 复核前景和亮度。乱斗大厅、匹配、结算与讨伐鬼族入口和大厅直接使用局部 OpenCV。`weekend-oni-ui` 在三张实拍图上核对入口、大厅的控件坐标与返回后的无匹配结果。乱斗回放使用包内的战斗控件模型。
 | `boss-profile` | [BossDodgePolicy.cs](../worker/Activities/BossProfile/BossDodgePolicy.cs) | 上面的 `verify-boss-profile` 候选 DLL 校验 | 控制器 `--mode boss-profile --boss-profile <配置> --observe-only --boss-strategy-version <预检版本>` 可只观察 |
 | `hayabusa` | [HayabusaTrial.cs](../worker/Activities/Hayabusa/HayabusaTrial.cs) | `verify-hayabusa --timed-touch` 检查教学按键时序与撤回。视频与实帧选项见 [Worker 说明](../worker/README.md) | 控制器 `--command start --mode hayabusa --start-training` 自动进入「SS+级 隼白之影」训练并打一局。`--mode hayabusa` 单独使用时接管当前战斗，`--mode observe` 只观察 |
-| `reverse-bounty` | [ReverseBounty.cs](../worker/Activities/Bounty/ReverseBounty.cs) | 场景 `bounty-quota-evidence` 检查房间奖励上限识别。列表可用 `bounty-board-probe --reverse --image <图> --cpu` | `--mode run --reverse-bounty-enabled`。与其他任务并用时，待执行任务在安全页面优先 |
+| `reverse-bounty` | [ReverseBounty.cs](../worker/Activities/Bounty/ReverseBounty.cs) | 场景 `bounty-quota-evidence` 检查房间奖励上限识别。列表可用 `bounty-board-probe --reverse --image <图>` | `--mode run --reverse-bounty-enabled`。与其他任务并用时，待执行任务在安全页面优先 |
 | `training-probe` | [TrainingProbe.cs](../worker/Diagnostics/TrainingProbe.cs) | `verify` 检查共用帧循环和触控撤回。训练所进场路径需实机 | Worker 直接用 `--mode training-probe --folder <MuMu目录> --index <实例> --stop-at-setup`，会操作到训练设置页 |
 
 在仓库根目录运行 `dotnet test tests/Ninja3Worker.Tests -c Release --filter FullyQualifiedName~FamilyAbyss` 可单测深渊调度、房间图标和配卡规则。本地准备 152 和 185 的固定截图后，[周五实机截图回放](../tests/Ninja3Worker.Tests/FamilyAbyssFridayRoomTests.cs)会检查跨 20:00、部署栏收起、退队弹窗、掉次数换卡，以及接力回到战斗后只释放一次保命卡。
@@ -253,3 +258,22 @@ $version = '{0}:sha256:{1}' -f $abi, (Get-FileHash "$out\$id.dll" -Algorithm SHA
 - 探索先填空槽，功效／敏捷／力量优先于核心；四格都有才按白、蓝、紫、金严格升级。品质读圣物名称或已装槽位的字色，不根据圣物本身美术猜。核心可能改变满怒机制，留到最后填。
 - 预览低于或等于已有品质则直接关比较面板，不装备。新宝箱或下一战才重新搜掉落；同一次掉落至多三次打开尝试，替换留下的旧物不会循环拾取。同一层实际有多个不同来源掉落时，仍应逐个观察是否符合该原则。
 - 带房间计时和菜单的安全画面，若没有匹配到有字传送门，可用暗内圈、亮青外圈识别已打开的无字门；仍在显现的半透明门及树影不应乱点。同一个门最多尝试两次。
+
+## 武道大会
+
+按[第 27 届更新公告](https://www.pandadastudio.com/news/20261223160620EC250333D041D69D7F)和[北京时间赛程](../worker/Scheduling/BudoSchedule.cs)调度。积分赛开放时间为 20:00–21:30，淘汰赛为 20:00–22:20。结束时停止新匹配。下一届需先更新赛程。
+
+| 分组 | 积分赛 | 淘汰赛 | 可出战和接力的角色 |
+| --- | --- | --- | --- |
+| 天枢 | 2026-12-28 | 2026-12-29 | 小黑、小椒、卫鲤、荧 |
+| 天璇 | 2026-12-30 | 2026-12-31 | 阿力、伊鹤、紫原、小夜 |
+| 天玑 | 2027-01-04 | 2027-01-05 | 琳、洛青、兮兰、戌时、血影 |
+| 天权 | 2027-01-06 | 2027-01-07 | 苍牙、银枭、老板娘、隼白 |
+
+勾选「每日清理」中的「武道大会参与奖励」，或使用 `--daily-tasks budo`。沿用已配小队，首发请预先设为本组角色。只有参与任务明确缺进度时才补场。战斗使用共享内核，单局最多提交一次本组免费接力。结算后重读进度，当前 Worker 在同一场次内不会按相同计数再次匹配。只有看到全部领取提示才报告领完。淘汰赛只检查领取，不自动报名或参赛。
+
+12 月 24 日仅确认了决斗场右侧入口。开赛后先在 152 采集分组、奖励页、任务行和展开后的按钮，再核对匹配确认、实际 HUD、免费接力、结算及领取回执。核实任务是否分页或需滚动，逐项与游戏内进度对照。当前回放使用本地入口、合成菜单和训练所战斗帧，不能据此确认当届的任务文案、按钮颜色和档位。
+
+## 竞技场结算和维护页
+
+[ArenaSettlementTests](../tests/Ninja3Worker.Tests/ArenaSettlementTests.cs) 使用本地 `tests/fixtures/runtime/budo-20261224/` 的故障记录和截图，覆盖奖杯结算、晋级、竞技币、竞技场大厅、决斗场和主页。故障记录的三帧原基准均为 `Unknown`，复验时分别断言三帧的场景和落点。另验证疾风备战漏读单个饭团数字 4，以及两个实例的雪落忍界卡片维护提示。维护时单人与多人保留进度，由调度器 5 分钟后复查。

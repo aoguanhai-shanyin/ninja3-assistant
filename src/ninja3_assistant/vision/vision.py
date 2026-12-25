@@ -1,28 +1,14 @@
 """Screen recognition for the 1280x720 reverse-bounty flow."""
 from ninja3_assistant.paths import resource_root
-from concurrent.futures import Future
 from dataclasses import dataclass
-import logging
-from threading import Thread
 
 import cv2
 import numpy as np
-import onnxruntime as ort
 
 from ninja3_assistant.vision.invitation import InvitationVision
-from ninja3_assistant.vision.winml import model_session
 
 ROOT = resource_root()
 ASSETS = ROOT / 'assets'
-_LOG = logging.getLogger(__name__)
-
-
-def _rank_session(use_gpu):
-    options = ort.SessionOptions()
-    options.enable_mem_pattern = False
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    options.intra_op_num_threads = 1
-    return model_session(ASSETS / 'rank-s.onnx', use_gpu=use_gpu, options=options)
 
 @dataclass(frozen=True)
 class Screen:
@@ -65,33 +51,14 @@ class Vision:
             if image is None:
                 raise RuntimeError('找不到识别图片：' + name)
             self.images[name] = image
-        self.session, self.backend = _rank_session(use_gpu and not prewarm)
-        self._rank_ready = None
-        if use_gpu and prewarm:
-            self._rank_ready = Future()
-            Thread(target=self._warm_rank, name='rank-s-warmup', daemon=True).start()
-
-    def _warm_rank(self):
-        try:
-            session, backend = _rank_session(True)
-            if backend != 'CPU':
-                session.run(None, {'image': np.zeros((1, 1, 75, 110), np.float32)})
-        except Exception as error:
-            self._rank_ready.set_exception(error)
-        else:
-            self._rank_ready.set_result((session, backend))
-
-    def use_prepared_gpu(self):
-        if self._rank_ready is None or not self._rank_ready.done():
-            return
-        try:
-            session, backend = self._rank_ready.result()
-            if backend != 'CPU':
-                self.session, self.backend = session, backend
-        except Exception as error:
-            _LOG.warning('Windows ML rank-S warmup unavailable: %s', error)
-        finally:
-            self._rank_ready = None
+        # Older replay callers can still supply use_gpu/prewarm. Match the
+        # Worker's template crop and grayscale rounding on either path.
+        badge = cv2.imread(str(ASSETS / 'rank-s.png'), cv2.IMREAD_COLOR)
+        if badge is None or badge.shape[0] < 45 or badge.shape[1] != 74:
+            raise RuntimeError('S 级悬赏徽记模板应为 74 像素宽，至少 45 像素高。')
+        b, g, r = cv2.split(badge[:45].astype(np.int32))
+        self.badge = ((7471 * b + 38470 * g + 19595 * r + 32768) >> 16).astype(np.uint8)
+        self.backend = 'OpenCV'
 
     def match(self, gray, name, x, y, w, h, threshold=.92, max_error=None):
         template = self.images[name]
@@ -108,12 +75,11 @@ class Vision:
         return (x + at[0] + template.shape[1] // 2, y + at[1] + template.shape[0] // 2)
 
     def rank_s(self, gray, left, top):
-        region = np.ascontiguousarray(gray[top:top+75, left:left+110], dtype=np.float32)[None, None] / 255.0
-        if region.shape != (1, 1, 75, 110):
+        region = gray[top:top+75, left:left+110]
+        if region.shape != (75, 110):
             return False
-        # The model computes the minimum mean squared error over the card's badge area.
-        error = float(self.session.run(None, {'image': region})[0]) / (74 * 45)
-        return error < .012
+        error = cv2.minMaxLoc(cv2.matchTemplate(region, self.badge, cv2.TM_SQDIFF))[0]
+        return error < .012 * self.badge.size * 255**2
 
     @staticmethod
     def filter(frame, x):
@@ -127,7 +93,6 @@ class Vision:
     def detect(self, frame):
         if frame.shape != (720, 1280, 3):
             return Screen()
-        self.use_prepared_gpu()
         gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
         invite = self.invitations.detect(gray)
         if invite:

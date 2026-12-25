@@ -383,8 +383,11 @@
                                     <ComboBoxItem Content="强化锤" Tag="hammers" />
                                 </ComboBox>
                                 <CheckBox Grid.Row="8" Content="竞技场奖励领取" Tag="arena_reward" IsChecked="True" />
-                                <CheckBox Grid.Row="8" Grid.Column="1" Content="老板娘答题" Tag="landlady_quiz" IsChecked="True" />
-                                <CheckBox Grid.Row="9" Grid.ColumnSpan="2" Content="好友饭团领取与赠送" Tag="friend_rice" />
+                                <CheckBox Grid.Row="8" Grid.Column="1" Content="竞技场疾风模式（每日 1 次）" Tag="arena_gale" IsChecked="True"
+                                          AutomationProperties.AutomationId="ArenaGaleTaskOption"
+                                          ToolTipService.ToolTip="使用 1 个饭团，只用本周免费的传送符跳关和首次免费接力，不购买道具或复活。" />
+                                <CheckBox Grid.Row="9" Content="好友饭团领取与赠送" Tag="friend_rice" />
+                                <CheckBox Grid.Row="9" Grid.Column="1" Content="老板娘答题" Tag="landlady_quiz" IsChecked="True" />
                                 <CheckBox Grid.Row="11" Grid.ColumnSpan="2" Content="地区首领：其他任务完成后成功 10 次" Tag="regional_boss" IsChecked="True" />
                                 <CheckBox Grid.Row="12" Grid.ColumnSpan="2" Content="创意工坊周任务：累计单人游玩 10 次" Tag="workshop" />
                                 <CheckBox Grid.Row="13" Content="检查邮件并领取附件" Tag="mail" IsChecked="True" />
@@ -424,7 +427,10 @@
                                     <TextBlock Text="普通悬赏只清理所选等级。S 级抢队清累计次数（最多 7 次），清理自己持有的 S 级召令需另行勾选。"
                                                TextWrapping="Wrap" Foreground="{StaticResource AssistantMutedBrush}" FontSize="12" />
                                 </StackPanel>
-                                <CheckBox Grid.Row="10" Grid.ColumnSpan="2" Content="战令经验与奖励领取" Tag="battle_pass" IsChecked="True" />
+                                <CheckBox Grid.Row="10" Content="战令经验与奖励领取" Tag="battle_pass" IsChecked="True" />
+                                <CheckBox Grid.Row="10" Grid.Column="1" Content="武道大会参与奖励" Tag="budo"
+                                          AutomationProperties.AutomationId="BudoTaskOption"
+                                          ToolTipService.ToolTip="第 27 届四组开放时检查。积分赛按参与奖励进度补场，淘汰赛只领奖。不冲榜、不竞猜、不购买。" />
                             </Grid>
                             </ContentControl>
                             <TextBlock Text="先处理每日清理，再做活动日常和上分。仅免费抽取与祈福；商店只用忍币，不付费刷新或购买体力。" TextWrapping="Wrap" Foreground="{StaticResource AssistantSecondaryBrush}" />
@@ -575,6 +581,9 @@
             </ContentDialog.Resources>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled">
                 <StackPanel Spacing="10">
+                    <CheckBox x:Name="AutoReconnectOption" IsChecked="True" Content="断线重连"
+                              AutomationProperties.AutomationId="AutoReconnectOption"
+                              ToolTipService.ToolTip="遇到游戏网络提示时自动重试。取消勾选后等待手动处理。" />
                     <Grid>
                         <TextBlock Text="采集帧率" FontWeight="SemiBold" />
                         <TextBlock Text="1–60 FPS" HorizontalAlignment="Right" VerticalAlignment="Center"

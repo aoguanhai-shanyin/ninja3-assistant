@@ -11,7 +11,9 @@ internal sealed class DailyProgress
 {
     public const int RegionalBossDailyLimit = 10;
     internal sealed record Progress(int Version, DateOnly Day, int MonthlySignIns);
+    internal sealed record ArenaGaleProgress(int Version, DateOnly Day, bool Settled);
     internal sealed record DeadlineProgress(int Version, DateTimeOffset Finishes);
+    internal sealed record HouseProgress(int Version, byte[] Portrait, DateTimeOffset? RetryAt, string? Character = null);
     internal sealed record RiceProgress(int Version, DateOnly Day, int SentUpperBound);
     internal sealed record PetProgress(int Version, DateOnly Day, int MaterialsUsed);
     internal sealed record RegionalBossProgress(int Version, DateOnly Day, string[] SettlementIds);
@@ -42,8 +44,29 @@ internal sealed class DailyProgress
     public bool ReadFreeAttempt(DateOnly day, FreeDailyKind kind) =>
         Read(Path.ChangeExtension(path, $"{kind.ToString().ToLowerInvariant()}.json"), day) == 1;
 
-    public bool ReadLimitedSignIn(DateOnly day) => Read(Path.ChangeExtension(path, TenDaySignInPage.Campaign + ".json"), day) == 1;
+    // A full sweep of the visible UP banners is separate from a single calendar receipt.
+    private string SignInSweep => Path.ChangeExtension(path, "limited-sweep.json");
+    public bool ReadLimitedSignIn(DateOnly day) => Read(SignInSweep, day) == 1;
     public bool ReadRankRewards(DateOnly day) => Read(Path.ChangeExtension(path, "rank.json"), day) == 1;
+
+    public ArenaGaleProgress? ReadArenaGale(DateOnly day)
+    {
+        try
+        {
+            string file = Path.ChangeExtension(path, "arena-gale.json");
+            var saved = JsonSerializer.Deserialize(File.ReadAllText(file), WorkerDataJson.Default.ArenaGaleProgress);
+            return saved is { Version: 1 } && saved.Day == day ? saved : null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    public void RecordArenaGale(DateOnly day, bool settled) =>
+        Write(Path.ChangeExtension(path, "arena-gale.json"), new ArenaGaleProgress(1, day, settled),
+            WorkerDataJson.Default.ArenaGaleProgress);
+
     public int ReadWorkshopAttempts(DateOnly week) =>
         Read(Path.ChangeExtension(path, "workshop.json"), week, CreativeWorkshop.AttemptLimit) ?? 0;
 
@@ -94,6 +117,25 @@ internal sealed class DailyProgress
 
     public DateTimeOffset? ReadHouseDeadline(DateTimeOffset now) =>
         ReadDeadline("house.json", now.AddDays(7));
+
+    // The portrait survives claiming the reward, a restart and the 05:00 daily reset.
+    // A retry is not a training deadline and must never release the five reserved rice balls.
+    public HouseProgress? ReadHouseProgress()
+    {
+        try
+        {
+            var saved = JsonSerializer.Deserialize(File.ReadAllText(Path.ChangeExtension(path, "house-training.json")),
+                WorkerDataJson.Default.HouseProgress);
+            return saved is { Version: 1, Portrait.Length: HousePortrait.Length } ? saved : null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public void RecordHouseProgress(HouseProgress saved) =>
+        Write(Path.ChangeExtension(path, "house-training.json"), saved, WorkerDataJson.Default.HouseProgress);
 
     private static string DeadlineFile(PeriodicCheck check) => check switch
     {
@@ -156,11 +198,14 @@ internal sealed class DailyProgress
     public void ConfirmFreeAttempt(DateOnly day, FreeDailyKind kind) =>
         Confirm(Path.ChangeExtension(path, $"{kind.ToString().ToLowerInvariant()}.json"), day, 1);
 
-    public void ConfirmLimitedSignIn(DateOnly day) => Confirm(Path.ChangeExtension(path, TenDaySignInPage.Campaign + ".json"), day, 1);
+    public void ConfirmLimitedSignIn(DateOnly day) => Confirm(SignInSweep, day, 1);
     public void ConfirmRankRewards(DateOnly day) => Confirm(Path.ChangeExtension(path, "rank.json"), day, 1);
 
-    public void ConfirmHouseDeadline(DateTimeOffset finishes) =>
+    public void ConfirmHouseDeadline(DateTimeOffset finishes)
+    {
         WriteDeadline("house.json", finishes);
+        if (ReadHouseProgress() is { RetryAt: not null } saved) RecordHouseProgress(saved with { RetryAt = null });
+    }
 
     private void WriteDeadline(string suffix, DateTimeOffset finishes) =>
         Write(Path.ChangeExtension(path, suffix), new DeadlineProgress(1, finishes), WorkerDataJson.Default.DeadlineProgress);

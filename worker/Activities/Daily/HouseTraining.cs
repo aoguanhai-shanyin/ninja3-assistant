@@ -3,10 +3,19 @@ using OpenCvSharp;
 
 namespace Ninja3Worker;
 
-internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActivity<DateTimeOffset>
+internal sealed partial class HouseTraining(string assets, OcrQueue ocr, DailyProgress? progress = null) : IHouseActivity
 {
-    public static IActivity<DateTimeOffset> Create(string assets, OcrQueue ocr) =>
-        new HouseTraining(assets, ocr);
+    public static IHouseActivity Create(string assets, OcrQueue ocr, DailyProgress progress) =>
+        new HouseTraining(assets, ocr, progress);
+
+    internal static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(15);
+    private enum Step { OpenTraining, Start, Confirm }
+    private (Step Action, Task<bool> Pressed)? dispatch;
+    private DailyProgress.HouseProgress? saved = progress?.ReadHouseProgress();
+    private bool startRequested;
+    private int swipes;
+    private DateTimeOffset retryAt;
+    public string? RetryReason { get; private set; }
 
     private static readonly Rect Clock = new(250, 675, 160, 35);
     private static readonly Rect Prompt = new(385, 320, 500, 130);
@@ -38,8 +47,19 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
 
     public void Decide(FrameStamp stamp, TouchLoop touch)
     {
-        if (completion.Task.IsCompleted)
+        if (completion.Task.IsCompleted || !touch.IsCurrent(stamp) || screen.Frame != stamp)
             return;
+        if (dispatch is { } pending)
+        {
+            if (!pending.Pressed.IsCompleted) return;
+            dispatch = null;
+            if (pending.Pressed.IsCompletedSuccessfully && pending.Pressed.Result)
+            {
+                if (pending.Action == Step.OpenTraining) collected = true;
+                else if (pending.Action == Step.Start) startRequested = true;
+                else continued = true;
+            }
+        }
         long now = Qpc.Now;
         if (generation != stamp.Generation)
         {
@@ -60,6 +80,27 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
         }
         if (now < nextAction)
             return;
+        if (screen.Is(GameScene.HouseRiceShortage))
+        {
+            // A restored session can first see the dimmed badge behind the purchase prompt.
+            if (saved is null && reader.Match("daily-cleanup/house-complete", dimmed: true) is not null)
+                RememberPortrait();
+            WaitForRetry("饭团不足，已取消购买");
+        }
+        if (RetryReason is not null)
+        {
+            if (screen.Scene is GameScene.House or GameScene.Home)
+                completion.TrySetResult(retryAt);
+            else if (screen.Scene is GameScene.HouseRiceShortage or GameScene.HousePicker or GameScene.HouseTrainingFee &&
+                screen.Tap(GameControl.Back, touch, holdMs: 70))
+                Defer(now);
+            return;
+        }
+        if (screen.Scene is GameScene.HousePicker or GameScene.HouseTrainingFee)
+        {
+            ResumeTraining(touch, now);
+            return;
+        }
         if (screen.Tap(GameControl.OpenHouse, touch, holdMs: 70) ||
             screen.Is(GameScene.Reward) && screen.Tap(GameControl.ConfirmResult, touch, holdMs: 70) ||
             screen.Scene is not (GameScene.House or GameScene.Unknown or GameScene.Home or GameScene.Reward) &&
@@ -68,11 +109,16 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
             Defer(now);
             return;
         }
-        if (screen.Is(GameScene.House) && screen.ClaimTraining is not null && !collected &&
-            screen.Tap(GameControl.ClaimTraining, touch, holdMs: 70))
+        if (screen.Is(GameScene.House) && !collected &&
+            (screen.ClaimTraining is not null || screen.Entry is not null))
         {
-            collected = true;
-            Defer(now);
+            // After the reward is claimed the idle badge can be a completely different ninja.
+            if (screen.ClaimTraining is not null ? !RememberPortrait() : saved?.RetryAt is null)
+            {
+                WaitForRetry("未能核对原修炼角色");
+                return;
+            }
+            Press(screen.ClaimTraining ?? screen.Entry, Step.OpenTraining, touch, now);
             return;
         }
         if (screen.Scene is not (GameScene.House or GameScene.Unknown))
@@ -103,6 +149,14 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
             {
                 if (screen.Is(GameScene.House) && PositiveCountdown(current.Words) is { } seconds)
                 {
+                    // The direct "continue" prompt fixes the ninja. After choosing from the list or
+                    // restoring a pending run, a countdown alone cannot prove who was trained.
+                    if (saved is { RetryAt: not null } && (!continued || startRequested) &&
+                        !HousePortrait.Same(saved.Portrait, HousePortrait.Capture(rgba)))
+                    {
+                        WaitForRetry("修炼中的角色与记录不符");
+                        return;
+                    }
                     completion.TrySetResult(DateTimeOffset.UtcNow.AddSeconds(seconds));
                     return;
                 }
@@ -134,13 +188,80 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
         }
     }
 
+    private bool RememberPortrait()
+    {
+        var portrait = HousePortrait.Capture(rgba);
+        if (portrait is null) return false;
+        bool same = saved is not null && HousePortrait.Same(saved.Portrait, portrait);
+        if (saved?.RetryAt is not null) return same;
+        saved = new(1, portrait, DateTimeOffset.UtcNow, same ? saved?.Character : null);
+        progress?.RecordHouseProgress(saved);
+        return true;
+    }
+
+    private bool Press(ScreenPoint? point, Step step, TouchLoop touch, long now)
+    {
+        var receipt = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (point is not { } target || !screen.TapAt(target, touch, holdMs: 70, pressed: receipt)) return false;
+        dispatch = (step, receipt.Task);
+        Defer(now);
+        return true;
+    }
+
+    private void WaitForRetry(string message)
+    {
+        if (RetryReason is not null) return;
+        retryAt = DateTimeOffset.UtcNow + RetryInterval;
+        RetryReason = message;
+        if (saved is null) return;
+        saved = saved with { RetryAt = retryAt };
+        progress?.RecordHouseProgress(saved);
+        if (saved.Character is { Length: > 0 } name) RetryReason += $"，保留{name}";
+    }
+
+    private void ResumeTraining(TouchLoop touch, long now)
+    {
+        if (saved is not { RetryAt: not null })
+        {
+            WaitForRetry("没有可核对的原角色记录");
+            return;
+        }
+        bool selected = HousePortrait.FindInPicker(rgba, saved.Portrait, selected: true) is not null;
+        if (screen.Is(GameScene.HouseTrainingFee))
+        {
+            if (continued) return;
+            if (!startRequested || !selected) WaitForRetry("未确认修炼角色，已取消");
+            else Press(screen.ConfirmResult, Step.Confirm, touch, now);
+            return;
+        }
+        if (startRequested || continued) return;
+        if (selected)
+        {
+            Press(screen.Entry, Step.Start, touch, now);
+            return;
+        }
+        if (HousePortrait.FindInPicker(rgba, saved.Portrait, selected: false) is { } point)
+        {
+            if (screen.TapAt(point, touch, holdMs: 70)) Defer(now);
+            return;
+        }
+        if (swipes >= 10)
+        {
+            WaitForRetry("列表中未找到原修炼角色");
+            return;
+        }
+        if (!touch.Swipe(screen.Frame, new(823, 635), new(380, 635), 480)) return;
+        swipes++;
+        nextAction = now + Qpc.Milliseconds(1350);
+    }
+
     private bool TryHouseText(TouchLoop touch, long now, OcrQueue.Result result)
     {
         string text = OcrLabels.Compact(result.Text ?? "");
         var prompt = OcrLabels.Find(result.Words, "是否消耗[0-9]+饭团继续进行修炼", Prompt);
         if (prompt.Length != 0)
         {
-            if (continued || text.Contains("勾玉", StringComparison.Ordinal) || prompt.Length != 1 ||
+            if (continued || startRequested || text.Contains("勾玉", StringComparison.Ordinal) || prompt.Length != 1 ||
                 prompt[0].Text != "是否消耗5饭团继续进行修炼" ||
                 !screen.Is(GameScene.House) && !collected && !text.Contains("小屋", StringComparison.Ordinal))
                 return false;
@@ -153,12 +274,8 @@ internal sealed partial class HouseTraining(string assets, OcrQueue ocr) : IActi
                 amount[0].Bounds != fee[0].Bounds && amount[0].Bounds != training[0].Bounds &&
                 new[] { amount[0], fee[0], training[0], button[0] }.All(hit =>
                     OcrLabels.SameGlyphs(evidence, bgra, hit.Bounds)) &&
-                screen.TapAt(button[0].Center, touch, holdMs: 70))
-            {
-                continued = true;
-                Defer(now);
+                Press(button[0].Center, Step.Confirm, touch, now))
                 return true;
-            }
             return false;
         }
         return false;

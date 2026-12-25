@@ -7,7 +7,7 @@ internal enum BoardAction { Waiting, Refresh, Join }
 internal sealed class TeamBoardJoin(int intervalMs)
 {
     private ScreenPoint? target;
-    private long firstAttempt, lastRefresh, nextAttempt, acceptedAt;
+    private long lastTargetSeen, lastRefresh, nextAttempt, acceptedAt;
     private bool pressedJoin, needRefresh;
     private Task<bool>? pending;
     private readonly TouchDownTiming timing = new();
@@ -15,13 +15,13 @@ internal sealed class TeamBoardJoin(int intervalMs)
     public bool Joining => target.HasValue && !needRefresh;
     public bool JoinPressed => Joining && (pressedJoin || pending is { IsCompletedSuccessfully: true, Result: true });
     public bool CheckRefreshOnCard => needRefresh || acceptedAt != 0 ||
-        target is not null && Qpc.Now - firstAttempt >= Qpc.Milliseconds(5000);
+        target is not null && Qpc.Now - lastTargetSeen >= Qpc.Milliseconds(5000);
 
     public void Reset()
     {
         target = null;
         pressedJoin = needRefresh = false;
-        firstAttempt = lastRefresh = nextAttempt = acceptedAt = 0;
+        lastTargetSeen = lastRefresh = nextAttempt = acceptedAt = 0;
         pending = null;
     }
 
@@ -62,22 +62,21 @@ internal sealed class TeamBoardJoin(int intervalMs)
             if (now - acceptedAt < Qpc.Milliseconds(5000)) return BoardAction.Waiting;
             needRefresh = true;
         }
-        if (target is not null && (feedback != JoinFeedback.None ||
-            now - firstAttempt >= Qpc.Milliseconds(5000) && refresh is not null))
-            needRefresh = true;
-        // A failed-room toast can linger across a refresh. It blocks that
-        // frame, but must not disqualify a new card after the toast clears.
-        if (!needRefresh && feedback == JoinFeedback.None && join is { } point)
+        // A full team can free up a slot. Only a different notice ends the
+        // attempt while the same S card and its button are still visible.
+        bool retry = feedback is JoinFeedback.None or JoinFeedback.RoomFull;
+        if (!needRefresh && retry && join is { } point &&
+            (target is not { } prior || Math.Abs(point.X - prior.X) <= 60 && Math.Abs(point.Y - prior.Y) <= 28))
         {
-            // The same card slides horizontally while it is appearing. Always
-            // use the current button center and never cross to another slot.
-            if (target is { } prior && (Math.Abs(point.X - prior.X) > 60 || Math.Abs(point.Y - prior.Y) > 28))
-                return BoardAction.Waiting;
+            lastTargetSeen = now;
             if (now < nextAttempt || !TryPress(point)) return BoardAction.Waiting;
-            if (target is null) firstAttempt = now;
             target ??= point;
             return BoardAction.Join;
         }
+        // Don't tap a different slot or stale coordinates. The timeout is
+        // for a missing target, never for a long series of full-room notices.
+        if (target is not null && (!retry || now - lastTargetSeen >= Qpc.Milliseconds(5000) && refresh is not null))
+            needRefresh = true;
         if (target is not null && !needRefresh || refresh is not { } button ||
             now - lastRefresh < Qpc.Milliseconds(500) || !TryPress(button))
             return BoardAction.Waiting;

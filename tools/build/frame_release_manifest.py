@@ -35,7 +35,7 @@ def source_hashes(root):
                     'native_touch/build.cmd', 'assets/asset-manifest.json', 'assets/template-match.onnx',
                     'tools/build/build*.ps1', 'tools/build/frame_release_manifest.py',
                     'tools/build/build_intelligence_portrait_batch.py', 'src/ninja3_assistant/vision/template_match.py',
-                    'tools/models/stage_*.py', 'tools/models/batch_rank_model.py', 'tools/models/weekend_templates.json',
+                    'tools/models/stage_*.py', 'tools/models/weekend_templates.json',
                     'tools/models/weekend_activity_templates.json'):
         sources.update(path for path in root.glob(pattern) if path.is_file()
                        and not {'bin', 'obj'}.intersection(path.relative_to(root).parts))
@@ -80,7 +80,7 @@ def main():
         stage_existing_worker(Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve(), sources)
         return
     stage = Path(sys.argv[1]).resolve()
-    for profile in ('weekend-brawl-hud', 'weekend-brawl-ui', 'weekend-oni-ui', 'weekend-matcher/racing'):
+    for profile in ('weekend-brawl-hud', 'weekend-matcher/racing'):
         for entry in ('template-match.onnx', 'weekend-matcher.json'):
             if not (stage / 'worker/assets' / profile / entry).is_file():
                 raise FileNotFoundError(f'{profile}/{entry}')
@@ -90,12 +90,18 @@ def main():
                      'worker/assets/ninjutsu-purple-chain.png', 'worker/assets/ninjutsu-owl-expanded.png',
                      'worker/assets/weekend-obstacles/spike.png', 'worker/assets/weekend-brawl/jump-rabbit.png',
                      'worker/assets/weekend-rope/platform-grass.png', 'worker/assets/weekend-rope/platform-snow.png',
-                     'worker/assets/hayabusa-boards.json', 'worker/assets/rank-s-board.onnx',
+                     'worker/assets/hayabusa-boards.json', 'worker/assets/rank-s.png', 'worker/assets/warm-snow/multi-join-full.png',
                      'worker/assets/ocr/ppocrv6-small/det.onnx', 'worker/assets/ocr/ppocrv6-small/rec.onnx',
                      'worker/assets/ocr/ppocrv6-small/characters.txt', 'worker/assets/ocr/ppocrv6-small/LICENSE',
                      'worker/assets/daily-cleanup/friend-home-label.png',
                      'worker/assets/daily-cleanup/home-activities-caption.png',
                      'worker/assets/daily-cleanup/home-pet-caption.png',
+                     'worker/assets/daily-cleanup/festival-free.png', 'worker/assets/daily-cleanup/festival-close.png',
+                     'worker/assets/daily-cleanup/festival-sold.png',
+                     'worker/assets/daily-cleanup/house-rice-shortage.png',
+                     'worker/assets/daily-cleanup/house-cancel.png', 'worker/assets/daily-cleanup/house-confirm.png',
+                     'worker/assets/daily-cleanup/house-idle.png', 'worker/assets/daily-cleanup/house-picker.png',
+                     'worker/assets/daily-cleanup/house-start.png', 'worker/assets/daily-cleanup/house-fee.png',
                      'worker/assets/ocr/ppocrv6-small/source-manifest.json'):
         if not (stage / relative).is_file():
             raise FileNotFoundError(relative)

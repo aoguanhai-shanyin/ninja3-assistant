@@ -958,6 +958,21 @@
       "sha256": "f638a0738bc67d9a4e6543e4ed933d46c2dff1c1eae7e9ace870d0b3d9add7de"
     },
     {
+      "path": "daily-cleanup/festival-close.png",
+      "bytes": 3823,
+      "sha256": "d96a0854d1696100f11b545df71e3a5a6afe4f9a70b88670c67f6bbadc452071"
+    },
+    {
+      "path": "daily-cleanup/festival-free.png",
+      "bytes": 7362,
+      "sha256": "23cb26e315a478d12110920172fe9fa4d574af8f51470ca48e5a7faec3d89068"
+    },
+    {
+      "path": "daily-cleanup/festival-sold.png",
+      "bytes": 15118,
+      "sha256": "5bff7b59d920f34fe9ad943a2e6906afb22534721a2b0f66489ca502e33ec0a4"
+    },
+    {
       "path": "daily-cleanup/friend-guide.png",
       "bytes": 22802,
       "sha256": "4c47a7433d78cb922ddd94fb7a5567207224398a0a54365738cb76b313dbed14"
@@ -1060,9 +1075,44 @@
       "sha256": "414217260e94ef855566934e93e4888f2ece33fc4cd7a36060fb15b608194bf0"
     },
     {
+      "path": "daily-cleanup/house-cancel.png",
+      "bytes": 5013,
+      "sha256": "10864d8dee32533c07f9b05bcef7cfa28f0b20821a847114ec5b731174ca62f6"
+    },
+    {
       "path": "daily-cleanup/house-complete.png",
       "bytes": 6150,
       "sha256": "2d9d2a412e7b8e6507b9db2c3e1d479529f19830934102cff2aaf7e7ac0b310d"
+    },
+    {
+      "path": "daily-cleanup/house-confirm.png",
+      "bytes": 4777,
+      "sha256": "e6c33367f6567e392cd621dc69e44c46a465381c08c5f2fc9b8e08656edd27f2"
+    },
+    {
+      "path": "daily-cleanup/house-fee.png",
+      "bytes": 14205,
+      "sha256": "9e73016a379ed604db45893fc723d40235c71804de2ab21f01864b71bb9bcace"
+    },
+    {
+      "path": "daily-cleanup/house-idle.png",
+      "bytes": 5875,
+      "sha256": "6738161a5df6978187eef5884c58f9ec5f6cd0e3b0e4b40efc69357cb953a946"
+    },
+    {
+      "path": "daily-cleanup/house-picker.png",
+      "bytes": 6571,
+      "sha256": "2889ebf0c38891a8c9bd36165831236c6801518b7bb0f4d088ddc32b0b3b4544"
+    },
+    {
+      "path": "daily-cleanup/house-rice-shortage.png",
+      "bytes": 15830,
+      "sha256": "8cb3decb747791894067d7911d4fd16abf6b120e32a1813e497a348acdc8c2e2"
+    },
+    {
+      "path": "daily-cleanup/house-start.png",
+      "bytes": 12359,
+      "sha256": "c184e5f645c997628259cbb14bdfb9f015321952749c654912699506b4998c0a"
     },
     {
       "path": "daily-cleanup/house.png",
@@ -2213,11 +2263,6 @@
       "path": "prepared.png",
       "bytes": 10033,
       "sha256": "69953f1e492c8bc1158d27188675dfaf2031f292a25703d2fb52870b82a07f22"
-    },
-    {
-      "path": "rank-s.onnx",
-      "bytes": 26966,
-      "sha256": "0789117f44c32dc113e46982afd41bc74d1019abac0e1a5902b636d821512ce8"
     },
     {
       "path": "rank-s.png",

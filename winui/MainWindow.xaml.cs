@@ -21,7 +21,7 @@ public sealed partial class MainWindow : Window
 {
     private static readonly string[] BountyGrades = ["D", "C", "B", "A"];
     private static readonly string[] DailyTasksAddedInV1 = ["pet_feed", "arena_reward", "landlady_quiz"];
-    private const int DailyTasksVersion = 4;
+    private const int DailyTasksVersion = 5;
     private const string WarmSnowTask = "warm_snow";
     private const string WarmSnowMultiTask = "warm_snow_multi";
     private const bool DefaultFamilyBossHelp = true;
@@ -60,6 +60,7 @@ public sealed partial class MainWindow : Window
         public int? Index { get; set; }
         public string? InstanceName { get; set; }
         public int JoinIntervalMs { get; set; } = 30;
+        public bool AutoReconnect { get; set; } = true;
         public int WorkFps { get; set; } = DefaultWorkFps;
         public int RegionalWatchFps { get; set; } = DefaultRegionalWatchFps;
         public int CombatFps { get; set; } = DefaultCombatFps;
@@ -96,7 +97,7 @@ public sealed partial class MainWindow : Window
         public int AbyssPercentValue { get; set; } = 2;
         public bool HideGameWindow { get; set; }
         public bool DailyEnabled { get; set; }
-        public string[] DailyTasks { get; set; } = ["monthly", "limited", "blessing", "weapon", "curse", "bounty_shop", "daily_shop", "village", "house", "bounty", "bounty_s", "rank", .. DailyTasksAddedInV1, "battle_pass", "regional_boss", "mail"];
+        public string[] DailyTasks { get; set; } = ["monthly", "limited", "blessing", "weapon", "curse", "bounty_shop", "daily_shop", "village", "house", "bounty", "bounty_s", "rank", .. DailyTasksAddedInV1, "battle_pass", "regional_boss", "mail", "arena_gale"];
         public int DailyTaskOptionsVersion { get; set; }
         public string BountyGrade { get; set; } = "D";
         public int BountySquad { get; set; }
@@ -235,16 +236,17 @@ public sealed partial class MainWindow : Window
         }
         _defaults = settings with
         {
-            InstanceProfiles = null, AbyssPaidRelayDate = null, FamilyBossHelp = DefaultFamilyBossHelp,
+            InstanceProfiles = null, AbyssPaidRelayDate = null, FamilyBossHelp = DefaultFamilyBossHelp, AutoReconnect = true,
             WorkFps = DefaultWorkFps, RegionalWatchFps = DefaultRegionalWatchFps, CombatFps = DefaultCombatFps
         };
         if (settings.InstanceProfiles is not null)
             foreach (var (key, profile) in settings.InstanceProfiles)
                 _profiles[key] = profile;
         // A root-only legacy opt-out belongs to the saved instance, not to new ones.
-        if (settings is { FamilyBossHelp: false, Index: int index, Folder: { Length: > 0 } folder })
+        if ((!settings.FamilyBossHelp || !settings.AutoReconnect) &&
+            settings is { Index: int index, Folder: { Length: > 0 } folder })
             _profiles.TryAdd(Path.TrimEndingDirectorySeparator(folder) + "|" + index,
-                _defaults with { FamilyBossHelp = false });
+                _defaults with { FamilyBossHelp = settings.FamilyBossHelp, AutoReconnect = settings.AutoReconnect });
         FolderBox.Text = settings.Folder;
         LoadCloseBehaviorSettings(settings);
         ApplyOptions(settings);
@@ -253,6 +255,7 @@ public sealed partial class MainWindow : Window
 
     private void ApplyOptions(Settings settings)
     {
+        AutoReconnectOption.IsChecked = settings.AutoReconnect;
         JoinIntervalBox.Value = settings.JoinIntervalMs is >= 20 and <= 1000 ? settings.JoinIntervalMs : 30;
         WorkFpsBox.Value = CaptureFpsOrDefault(settings.WorkFps, DefaultWorkFps);
         RegionalWatchFpsBox.Value = CaptureFpsOrDefault(settings.RegionalWatchFps, DefaultRegionalWatchFps);
@@ -305,6 +308,8 @@ public sealed partial class MainWindow : Window
             dailyTasks.Add("regional_boss");
         if (settings.DailyTaskOptionsVersion < 4)
             dailyTasks.Add("mail");
+        if (settings.DailyTaskOptionsVersion < 5)
+            dailyTasks.Add("arena_gale");
         foreach (var option in DailyOptionsPanel.Children.OfType<CheckBox>())
             option.IsChecked = dailyTasks.Contains((string)option.Tag);
         WarmSnowExploreSwitch.IsOn = settings.WarmSnowExplore;
@@ -381,6 +386,7 @@ public sealed partial class MainWindow : Window
             Folder = instance.Folder,
             Index = instance.Index,
             InstanceName = instance.InstanceName,
+            AutoReconnect = AutoReconnectOption.IsChecked == true,
             JoinIntervalMs = ValidJoinInterval() ? (int)JoinIntervalBox.Value :
                 _profiles.GetValueOrDefault(instance.Key, _defaults).JoinIntervalMs
         };
@@ -805,6 +811,7 @@ public sealed partial class MainWindow : Window
             if (_selectedInstance?.Key == instance.Key)
             {
                 Settings saved = _profiles.GetValueOrDefault(instance.Key, _defaults);
+                AutoReconnectOption.IsChecked = saved.AutoReconnect;
                 JoinIntervalBox.Value = saved.JoinIntervalMs is >= 20 and <= 1000 ? saved.JoinIntervalMs : 30;
                 WorkFpsBox.Value = CaptureFpsOrDefault(saved.WorkFps, DefaultWorkFps);
                 RegionalWatchFpsBox.Value = CaptureFpsOrDefault(saved.RegionalWatchFps, DefaultRegionalWatchFps);
@@ -864,6 +871,7 @@ public sealed partial class MainWindow : Window
             Index = instance.Index,
             InstanceName = instance.InstanceName,
             JoinIntervalMs = interval,
+            AutoReconnect = AutoReconnectOption.IsChecked == true,
             WorkFps = work,
             RegionalWatchFps = idle,
             CombatFps = combat,
@@ -939,6 +947,7 @@ public sealed partial class MainWindow : Window
             info.ArgumentList.Add(settings.JoinIntervalMs.ToString());
             if (mode == "run")
             {
+                if (!settings.AutoReconnect) info.ArgumentList.Add("--no-auto-reconnect");
                 info.ArgumentList.Add("--work-fps");
                 info.ArgumentList.Add(settings.WorkFps.ToString(CultureInfo.InvariantCulture));
                 info.ArgumentList.Add("--regional-watch-fps");
@@ -1054,7 +1063,7 @@ public sealed partial class MainWindow : Window
                 mode == "hayabusa-debug" ? "场景调试：仅观察所选实例，不发送战斗动作…" :
                 "正在连接模拟器并初始化识别…", session);
             RefreshSession(session);
-            _ = ObserveWorkerAsync(session, process);
+            _ = ObserveWorkerAsync(session, process, settings.Index.Value);
         }
         catch (Exception error) when (error is Win32Exception or IOException or InvalidOperationException or OperationCanceledException or UnauthorizedAccessException)
         {
@@ -1064,24 +1073,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ObserveWorkerAsync(WorkerSession session, Process process)
+    private async Task ObserveWorkerAsync(WorkerSession session, Process process, int index)
     {
-        async Task ReadAsync(StreamReader reader, bool isError)
+        async Task ReadEventsAsync()
         {
-            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+            while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!ReferenceEquals(session.Process, process)) return;
-                    if (isError) AddLog("运行组件：" + line, session);
-                    else HandleWorkerLine(session, line);
+                    HandleWorkerLine(session, line);
                 });
             }
         }
         try
         {
-            var output = ReadAsync(process.StandardOutput, false);
-            var errors = ReadAsync(process.StandardError, true);
+            var output = ReadEventsAsync();
+            var errors = WorkerDiagnostics.DrainAsync(process, index);
             await process.WaitForExitAsync();
             await Task.WhenAll(output, errors);
             int code = process.ExitCode;
@@ -1332,7 +1340,7 @@ public sealed partial class MainWindow : Window
             available && session is { WaitingForGameWindow: false };
         QuickConfigButton.IsEnabled = available && _selectedInstance is not null;
         UpdateGameWindowAction();
-        JoinIntervalBox.IsEnabled = editable;
+        AutoReconnectOption.IsEnabled = JoinIntervalBox.IsEnabled = editable;
         WorkFpsBox.IsEnabled = RegionalWatchFpsBox.IsEnabled = CombatFpsBox.IsEnabled = editable;
         QuickConfigDialog.IsPrimaryButtonEnabled = editable;
         if (_quickConfigKey is not null)

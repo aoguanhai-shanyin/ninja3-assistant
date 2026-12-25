@@ -441,14 +441,13 @@ internal static class SimulationReplay
         using var touch = new TouchLoop(device);
         int confirmed = 0;
         using var policy = new PresetConfirmation(ocr, new PassiveReplayPolicy(), systemAssets: assets,
-            winterSignInConfirmed: () => confirmed++,
-            wallClock: () => new DateTimeOffset(2026, 12, 10, 6, 0, 0, TimeSpan.Zero));
+            winterSignInConfirmed: () => confirmed++);
         using var loop = new FrameLoop(new StepReplay(sequence, device), policy, touch);
         bool done = await Task.Run(() => SpinWait.SpinUntil(() => Volatile.Read(ref device.UpCount) >= 3, 6500));
         await touch.Pause();
         Check(loop.Fault is null && done, $"new sign-in replay failed, presses={device.DownCount}, fault={loop.Fault}");
         ScreenPoint[] points = device.Presses.ToArray();
-        Check(points is [{ X: 247, Y: 375 }, { X: >= 610 and <= 670, Y: >= 620 and <= 669 }, { X: 1186, Y: 66 }],
+        Check(points is [{ X: 247, Y: 375 or 391 }, { X: >= 610 and <= 670, Y: >= 620 and <= 669 }, { X: 1186, Y: 66 }],
             "the sign-in policy must claim, confirm the verified reward, and close the checked calendar");
         Check(confirmed == 1 && ocr.Submissions == 0, "verified receipt is written once without OCR");
         return new { verified = true, presses = points, ocr = ocr.Submissions };
@@ -981,7 +980,7 @@ internal static class SimulationReplay
         }
     }
 
-    public static async Task<object> VerifyDailyBounty(string hub, string tasks, string board, string model, string assets,
+    public static async Task<object> VerifyDailyBounty(string hub, string tasks, string board, string assets,
         string? expectedTaps, bool rapid)
     {
         ScreenPoint[] expected = expectedTaps is null ? [new(155, 675), new(1025, 155), new(930, 400), new(382, 307)] :
@@ -998,7 +997,7 @@ internal static class SimulationReplay
             : [hubPixels, tasksPixels, hubPixels, boardPixels, joined];
         if (rapid)
             expected = [.. expected, join, join, refresh, join, refresh, join];
-        using var rank = await RankModel.Open(model, useGpu: true, requireGpu: true, batchSize: 6);
+        using var rank = new BountyBadgeMatcher(assets);
         await using var ocr = new OcrQueue(assets);
         using var policy = new DailyBounty(assets, ocr, 'S', rank, activeInvite: false, passiveInvite: false, joinInterval: 60);
         ReplayStep[] steps = [.. expected.Select((point, index) => new ReplayStep($"S bounty step {index + 1}",
@@ -1014,7 +1013,7 @@ internal static class SimulationReplay
         await touch.Pause();
         Check(device.Index == expected.Length && loop.Fault is null && touch.Fault is null,
             $"S bounty replay stopped at step {device.Index + 1}: frame={loop.Fault}, touch={touch.Fault}, flow={policy.Completion.Exception}");
-        return new { verified = true, taps = expected, rank.Backend };
+        return new { verified = true, taps = expected, backend = "OpenCV" };
 
         byte[] BoardNotice(string template, int x, int y)
         {

@@ -138,6 +138,8 @@ internal static class IncidentReplay
         if (profile is not ("warm-snow" or "warm-snow-multi"))
         {
             var stamp = new FrameStamp(1, 1, 0);
+            if (reader.ReadFestivalGift(stamp, rgba) is { } festival)
+                return new(festival.Scene.ToString(), festival.Entry ?? festival.Back);
             var scene = reader.ReadBgr(stamp, bgr);
             if (scene.Scene == GameScene.DefaultPreset) return new(scene.Scene.ToString(), null);
             if (profile == "mail" && MailboxRewards.Visible(rgba) && reader.Match("daily-cleanup/mail-title") is not null)
@@ -153,6 +155,8 @@ internal static class IncidentReplay
                 if (watch.Find(rgba) is { } join) return new("RegionalRecruitment", join);
             }
             if (profile is "bounty" or "regional") scene = reader.ReadDailyBounty(stamp, rgba);
+            if (profile == "navigation" && reader.ArenaSettlement(rgba) is { } settlement)
+                return new(nameof(GameScene.Settlement), settlement);
             if (profile == "navigation" && scene.Scene == GameScene.Unknown)
                 scene = reader.ReadDailyMenuExit(stamp) ?? scene;
             return new(scene.Scene.ToString(), scene.Entry ?? scene.Back ?? scene.ConfirmResult ?? scene.BuyWithNinjaCoins);

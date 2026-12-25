@@ -36,6 +36,55 @@ public sealed class TeamBoardJoinTests
     }
 
     [Fact]
+    public async Task FullRoomKeepsPressingTheSameCardPastRefreshUntilAnotherNotice()
+    {
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        var board = new TeamBoardJoin(30);
+        long start = Qpc.Now;
+        long sequence = 0;
+        BoardAction Update(int ms, ScreenPoint? button, JoinFeedback feedback) =>
+            board.Update(Frame(touch, ++sequence), touch, start + Qpc.Milliseconds(ms), button, Refresh, feedback);
+
+        Assert.Equal(BoardAction.Join, Update(0, Sliding, JoinFeedback.None));
+        await Released(device, 1);
+        Assert.Equal(BoardAction.Join, Update(100, Settled, JoinFeedback.RoomFull));
+        await Released(device, 2);
+        Assert.True(board.JoinPressed);
+        Assert.Equal(BoardAction.Join, Update(5100, Settled, JoinFeedback.RoomFull));
+        await Released(device, 3);
+        Assert.Equal(BoardAction.Waiting, Update(5200, null, JoinFeedback.RoomFull));
+        Assert.Equal(BoardAction.Waiting, Update(5300, Other, JoinFeedback.None));
+        Assert.Equal(BoardAction.Join, Update(5400, Settled, JoinFeedback.None));
+        await Released(device, 4);
+        Assert.Equal(BoardAction.Join, Update(10500, Settled, JoinFeedback.RoomFull));
+        await Released(device, 5);
+        Assert.Equal(BoardAction.Refresh, Update(10600, Settled, JoinFeedback.Unavailable));
+        await Released(device, 6);
+        Assert.False(board.Joining);
+        Assert.Equal([Sliding, Settled, Settled, Settled, Settled, Refresh], device.Presses.ToArray());
+    }
+
+    [Fact]
+    public async Task MissingCardEventuallyRefreshesWithoutPressingAnotherSlot()
+    {
+        var device = new MockTouch();
+        using var touch = new TouchLoop(device);
+        await touch.Initialized;
+        var board = new TeamBoardJoin(30);
+        long start = Qpc.Now;
+        Assert.Equal(BoardAction.Join, board.Update(Frame(touch, 1), touch, start, Settled, Refresh, JoinFeedback.None));
+        await Released(device, 1);
+        Assert.Equal(BoardAction.Waiting, board.Update(Frame(touch, 2), touch, start + Qpc.Milliseconds(100),
+            null, Refresh, JoinFeedback.RoomFull));
+        Assert.Equal(BoardAction.Refresh, board.Update(Frame(touch, 3), touch, start + Qpc.Milliseconds(5100),
+            Other, Refresh, JoinFeedback.None));
+        await Released(device, 2);
+        Assert.Equal([Settled, Refresh], device.Presses.ToArray());
+    }
+
+    [Fact]
     public async Task FailureRefreshesOnceAndAnOldToastDoesNotBlockTheNextCard()
     {
         var device = new MockTouch();
@@ -44,7 +93,7 @@ public sealed class TeamBoardJoinTests
         var board = new TeamBoardJoin(30);
         Assert.Equal(BoardAction.Join, board.Update(Frame(touch, 1), touch, Qpc.Now, Settled, null, JoinFeedback.None));
         await Released(device, 1);
-        Assert.Equal(BoardAction.Waiting, board.Update(Frame(touch, 2), touch, Qpc.Now, Settled, null, JoinFeedback.RoomFull));
+        Assert.Equal(BoardAction.Waiting, board.Update(Frame(touch, 2), touch, Qpc.Now, Settled, null, JoinFeedback.RoomFailed));
         Assert.False(board.Joining);
         Assert.Equal(BoardAction.Refresh, board.Update(Frame(touch, 3), touch, Qpc.Now, Settled, Refresh, JoinFeedback.None));
         await Released(device, 2);

@@ -103,7 +103,7 @@ def run_flow(folder, index, control, emit, join_interval_ms=30):
         launched = prepare_game(folder, index, control, status)
         if launched is None:
             return
-        vision = Vision(prewarm=True)
+        vision = Vision()
         emit('backend', vision.backend)
         if control.stop.is_set():
             return

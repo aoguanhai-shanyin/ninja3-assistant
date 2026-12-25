@@ -111,6 +111,7 @@ internal sealed partial class WarmSnowMultiplayer(string assets, OcrQueue ocr, A
         return (page.Panel switch
         {
             WarmSnowPanel.Home => new(WarmSnowMultiPanel.Home, page.Next),
+            WarmSnowPanel.Maintenance => new(WarmSnowMultiPanel.Maintenance),
             WarmSnowPanel.Hall => new(WarmSnowMultiPanel.Hall, page.Next, page.Close),
             WarmSnowPanel.Landing => new(WarmSnowMultiPanel.Landing, M("entry"), page.Close),
             WarmSnowPanel.Reward => new(WarmSnowMultiPanel.Reward, page.Close),
@@ -145,6 +146,11 @@ internal sealed partial class WarmSnowMultiplayer(string assets, OcrQueue ocr, A
     public void Decide(FrameStamp frame, TouchLoop touch)
     {
         if (completion.Task.IsCompleted || Parked) return;
+        if (screen.Panel == WarmSnowMultiPanel.Maintenance)
+        {
+            completion.TrySetException(new ActivityMaintenanceException());
+            return;
+        }
         long now = Qpc.Now;
         if (generation != frame.Generation)
         {
